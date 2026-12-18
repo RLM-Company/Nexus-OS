@@ -61,20 +61,35 @@ export interface RegistrationOptions {
   sendEmailChange?: (email: string, link: string) => Promise<void>;
 }
 
+// The -t option parses recipient lists. Pass only a single plain mailbox.
+function mailRecipient(value: string) {
+  const email = normalizedEmail(value);
+  return email &&
+    !Array.from(email).some(
+      (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 || ',;:<>()"\\[]'.includes(c)
+    )
+    ? email
+    : null;
+}
+
 export const sendWithLocalMta = (
   executable: string,
   from: string,
   purpose: "verify" | "reset" | "email-change" = "verify"
 ) => {
-  const sender = normalizedEmail(from);
+  const sender = mailRecipient(from);
   if (!executable.startsWith("/") || !sender) throw Error("Mail delivery is not configured");
   return (to: string, link: string): Promise<void> =>
     new Promise((resolve, reject) => {
-      const recipient = normalizedEmail(to);
+      const recipient = mailRecipient(to);
       if (!recipient) return reject(Error("INVALID_RECIPIENT"));
-      const child = spawn(executable, ["-t", "-i"], { stdio: ["pipe", "ignore", "ignore"] });
+      const child = spawn(executable, ["-t", "-i"], {
+        stdio: ["pipe", "ignore", "ignore"],
+        // Do not pass API secrets to the delivery process.
+        env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" }
+      });
       const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
-      child.stdin.on("error", () => undefined);
+      child.stdin.on("error", () => reject(Error("MAIL_DELIVERY_FAILED")));
       child.once("error", (cause) => {
         clearTimeout(timer);
         reject(cause);
