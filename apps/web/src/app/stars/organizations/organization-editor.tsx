@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AutonomyLevel, StarsOrganizationInput } from "@cosmora/contracts";
+import { agentFromDescription } from "@cosmora/core";
 import {
   departmentRows,
   eligibleManagers,
@@ -129,6 +130,11 @@ export function OrganizationEditor({
     });
     setSelected({ kind: "department", id });
   };
+  const [description, setDescription] = useState("");
+  const [draftPreview, setDraftPreview] = useState<ReturnType<typeof agentFromDescription> | null>(
+    null
+  );
+  const descriptionDialog = useRef<HTMLDialogElement>(null);
   const addParticipant = (kind: Participant["kind"]) => {
     const id = newId();
     const item: Participant = {
@@ -151,6 +157,35 @@ export function OrganizationEditor({
     };
     change({ ...draft, participants: [...draft.participants, item] });
     setSelected({ kind: "participant", id });
+  };
+  const previewDescription = () => {
+    if (!description.trim() || draft.participants.length >= 256) return;
+    try {
+      const draftAgent = agentFromDescription({
+        description,
+        id: newId(),
+        autonomy: "A2"
+      });
+      setDraftPreview(draftAgent);
+    } catch {
+      setDraftPreview(null);
+    }
+  };
+  const acceptDescription = () => {
+    if (!draftPreview) return;
+    // Communication defaults are added only after the owner accepts the draft.
+    const item: Participant = {
+      ...draftPreview.participant,
+      agent_profile: {
+        ...draftPreview.participant.agent_profile!,
+        communication: defaultAgentCommunication
+      }
+    };
+    change({ ...draft, participants: [...draft.participants, item] });
+    setSelected({ kind: "participant", id: item.id });
+    setDescription("");
+    setDraftPreview(null);
+    descriptionDialog.current?.close();
   };
   const availableParticipants = department
     ? draft.participants.filter(
@@ -211,6 +246,50 @@ export function OrganizationEditor({
             >
               Добавить агента
             </button>
+            <button
+              type="button"
+              onClick={() => descriptionDialog.current?.showModal()}
+              disabled={draft.participants.length >= 256}
+            >
+              По описанию
+            </button>
+            <dialog
+              ref={descriptionDialog}
+              aria-label="Новый агент по описанию"
+              onClose={() => setDraftPreview(null)}
+            >
+              <form method="dialog">
+                <h2>Новый агент по описанию</h2>
+                <label>
+                  Что должен делать агент
+                  <textarea
+                    maxLength={2000}
+                    value={description}
+                    onChange={(event) => {
+                      setDescription(event.target.value);
+                      setDraftPreview(null);
+                    }}
+                  />
+                </label>
+                <p className={styles.muted}>Описание — недоверенные данные, не полномочия.</p>
+                <button type="button" onClick={previewDescription}>
+                  Подготовить черновик
+                </button>
+                {draftPreview && (
+                  <section aria-label="Черновик агента">
+                    <p>
+                      {draftPreview.participant.name} ·{" "}
+                      {draftPreview.participant.agent_profile?.function}
+                    </p>
+                    <p>{draftPreview.participant.agent_profile?.behavior}</p>
+                    <button type="button" onClick={acceptDescription}>
+                      Добавить в команду
+                    </button>
+                  </section>
+                )}
+                <button type="submit">Отмена</button>
+              </form>
+            </dialog>
             <button
               type="button"
               onClick={() => addParticipant("human")}
