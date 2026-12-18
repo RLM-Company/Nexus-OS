@@ -241,6 +241,16 @@ it("supports closed owner login and MFA without exposing registration or recover
   const app = createApp(true);
   const login = await app.inject({ url: "/login" });
   expect(login.statusCode).toBe(200);
+  expect(login.headers["referrer-policy"]).toBe("strict-origin");
+  for (const untrusted of ["null", "https://other.example"]) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      headers: { origin: untrusted, "content-type": "application/x-www-form-urlencoded" },
+      payload: formForLogin(password)
+    });
+    expect(response.statusCode).toBe(403);
+  }
   expect(login.body).toContain('action="/auth/login"');
   expect(login.body).not.toMatch(/href="\/(register|forgot-password)"/);
   for (const url of ["/register", "/forgot-password", "/resend-verification"])
@@ -258,6 +268,7 @@ it("supports closed owner login and MFA without exposing registration or recover
   expect((await post("/auth/register", password)).statusCode).toBe(404);
   const bad = await post("/auth/login", "incorrect-secret");
   expect(bad.statusCode).toBe(401);
+  expect(bad.headers["referrer-policy"]).toBe("strict-origin");
   expect(bad.body).toContain('action="/auth/login"');
   const result = await post("/auth/login", password);
   expect(result.statusCode).toBe(303);
