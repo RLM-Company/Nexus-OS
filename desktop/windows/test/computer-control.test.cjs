@@ -919,3 +919,36 @@ test("grant expiry closes waiting consent and human checkpoints without a resume
       assert.equal(requests, 1);
     });
 });
+
+test("browser challenge never sends an unrelated tab to the planner, even after manual resume", async () => {
+  for (const reason of ["switch", "stop", "disabled"]) {
+    const f = fixture([]);
+    const ready = Promise.withResolvers();
+    let captures = 0,
+      plans = 0;
+    f.session.allowHumanResume = reason !== "disabled";
+    f.session.notify = (event) => {
+      if (event.phase === "awaiting_user") ready.resolve();
+    };
+    f.driver.observe = async () => {
+      if (++captures === 1)
+        throw Object.assign(Error("BROWSER_HUMAN_REQUIRED"), { tabId: "original" });
+      return { ...observation, browser: { tab_id: "other" } };
+    };
+    f.planner.next = async () => {
+      plans++;
+      throw Error("unexpected model request");
+    };
+    const run = f.session.run({ project: context.project, goal: context.goal });
+    if (reason !== "disabled") {
+      await ready.promise;
+      if (reason === "stop") f.session.stop();
+      else assert.equal(f.session.resume(), true);
+    }
+    if (reason === "stop") await assert.rejects(run, /STOPPED/);
+    else assert.equal((await run).status, "needs_user");
+    assert.equal(plans, 0);
+    assert.equal(captures, reason === "switch" ? 2 : 1);
+    assert.equal(f.executions.length, 0);
+  }
+});

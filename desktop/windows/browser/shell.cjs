@@ -221,6 +221,7 @@ function createKosworkBrowser({
       context,
       takeover: () => {
         if (window === ownedWindow && runner?.active) {
+          if (runner.active.phase === "awaiting_user" && runner.active.challengeTab) return;
           stop();
           notice = "Управление у вас. Для новой задачи потребуется новое разрешение.";
           tell();

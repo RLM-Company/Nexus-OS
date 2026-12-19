@@ -106,6 +106,8 @@ function fixture(t, options = {}) {
           if (method === "Page.createIsolatedWorld") return { executionContextId: 12 };
           if (method === "Runtime.callFunctionOn") {
             const values = args.arguments.map((x) => x.value);
+            if (args.functionDeclaration === documentCode.humanCheck)
+              return { result: { value: false } };
             if (args.functionDeclaration === documentCode.capture) {
               web.snapshot = values[0];
               return {

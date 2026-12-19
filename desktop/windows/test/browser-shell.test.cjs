@@ -116,7 +116,10 @@ async function fixture(options = {}) {
       },
       stop() {}
     }),
-    createEngine: () => engine,
+    createEngine: ({ takeover }) => {
+      engine.takeControl = takeover;
+      return engine;
+    },
     createRunner: (input) => {
       runnerOptions = input;
       return (runner = {
@@ -140,6 +143,7 @@ async function fixture(options = {}) {
     calls,
     state,
     window,
+    takeover: () => engine.takeControl(),
     runnerOptions,
     get runner() {
       return runner;
@@ -411,4 +415,16 @@ test("stop and concurrent correction approval cannot commit a late mutation", as
   assert.equal(saved, 0);
   assert.equal((await f.invoke("correction", { taskId: id })).revision, revision);
   f.browser.invalidate();
+});
+
+test("challenge permits human input only during the explicit pause and stop still wins", async () => {
+  const f = await fixture({ mode: "work" });
+  f.runner.active = { phase: "awaiting_user", challengeTab: "one" };
+  f.takeover();
+  assert.ok(f.runner.active);
+  await f.invoke("stop");
+  assert.equal(f.runner.active, null);
+  f.runner.active = { phase: "running", challengeTab: "one" };
+  f.takeover();
+  assert.equal(f.runner.active, null);
 });

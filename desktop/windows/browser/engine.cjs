@@ -591,6 +591,13 @@ function createBrowserEngine({
       });
     }
   }
+  async function checkPage(tab) {
+    if (tab.url === HOME && !tab.search) return;
+    if ((await evaluate(tab, documentCode.humanCheck, [])) === false) return;
+    last = null;
+    wantImage = false;
+    throw Object.assign(Error("BROWSER_HUMAN_REQUIRED"), { tabId: tab.id });
+  }
   async function observe(signal) {
     live();
     if (signal.aborted) throw Error("COMPUTER_SESSION_STOPPED");
@@ -612,6 +619,8 @@ function createBrowserEngine({
       )
         throw Error("BROWSER_STALE");
     };
+    assertObservedTab();
+    await checkPage(tab);
     assertObservedTab();
     const doc =
       tab.url === HOME && !tab.search
@@ -853,6 +862,8 @@ function createBrowserEngine({
     try {
       const tab = tabs.get(active),
         web = tab.view?.webContents;
+      await checkPage(tab);
+      guard();
       switch (action.kind) {
         case "observe":
         case "browser_read":

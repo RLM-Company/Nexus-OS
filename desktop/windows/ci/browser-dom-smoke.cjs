@@ -72,7 +72,10 @@ async function run() {
         received = new URLSearchParams(body).get("query") || "";
         // Make navigation latency explicit: a requested click is not a committed response.
         setTimeout(
-          () => response.end("<h1>RESULT RECEIVED</h1><p>Local fixture completed.</p>"),
+          () =>
+            response.end(
+              "<input name='captcha' value='private-challenge'><h1>RESULT RECEIVED</h1><p>Local fixture completed.</p>"
+            ),
           250
         );
       });
@@ -164,12 +167,16 @@ async function run() {
     let stage = "open",
       sourceScreenshots = 0,
       providerCalls = 0;
+    let paused = Promise.withResolvers();
     const runner = new ComputerSession({
+      allowHumanResume: true,
       executionMode: "browser",
       driver: engine,
       identity: async () => ({ owner: "fixture", origin: "https://example.test" }),
       confirm: async () => true,
-      notify() {},
+      notify(event) {
+        if (event.phase === "awaiting_user") paused.resolve(true);
+      },
       planner: {
         begin: async () => ({ id: "fixture-session" }),
         authorize: async () => ({ authorized: true, valid_for_ms: 10000 }),
@@ -220,11 +227,26 @@ async function run() {
         }
       }
     });
-    const result = await runner.run({
+    const pendingRun = runner.run({
       project: "project",
       goal: "Complete the generated loopback form with its generated fixture attachment",
       maxSteps: 20
     });
+    const waitForPause = async () => {
+      assert.equal(await Promise.race([paused.promise, pendingRun]), true);
+      paused = Promise.withResolvers();
+    };
+    await waitForPause();
+    const callsAtPause = providerCalls;
+    assert.equal(runner.resume(), true);
+    await waitForPause();
+    assert.equal(providerCalls, callsAtPause);
+    const resultPage = views.findLast((v) => !v.webContents.isDestroyed()).webContents.page;
+    await resultPage.locator("input[name=captcha]").evaluate((el) => el.remove());
+    engine.takeControl();
+    assert.equal(runner.resume(), true);
+    const result = await pendingRun;
+    assert.equal(providerCalls, callsAtPause + 1);
     if (result.status !== "completed") process.stderr.write(JSON.stringify(trace) + "\n");
     assert.equal(result.status, "completed");
     assert.equal(received, "Koswork Привет 🌙");
@@ -297,6 +319,27 @@ async function run() {
     ])
       assert.equal(deep.observation.description.includes(forbidden), false, forbidden);
     assert.ok(deep.doc.skipped_frames >= 1);
+    await page.evaluate(() =>
+      document.body.prepend(Object.assign(document.createElement("input"), { name: "captcha" }))
+    );
+    await assert.rejects(
+      engine.execute(
+        { kind: "browser_click", ref: deep.doc.nodes[0].ref },
+        deep.observation,
+        abort
+      ),
+      /BROWSER_HUMAN_REQUIRED/
+    );
+    await page.locator("input[name=captcha]").evaluate((el) => (el.hidden = true));
+    await assert.rejects(
+      engine.execute(
+        { kind: "browser_click", ref: deep.doc.nodes[0].ref },
+        deep.observation,
+        abort
+      ),
+      /BROWSER_STALE/
+    );
+    deep = await observeDeep();
     const protectedSubmit = deep.doc.nodes.find((n) => n.name === "Protected submit");
     assert.ok(protectedSubmit);
     await page.locator("#mutable-form").evaluate((e) => (e.action = "/other-destination"));
@@ -941,6 +984,7 @@ async function run() {
         model: "fixture only, no paid calls",
         verified_form: received,
         form_submissions: submissions,
+        challenge: "two manual resumes, no extra model step, stale click blocked",
         first_party_search:
           "actual Chromium DOM rendered a generated source and opened its link; fixture search provider only",
         search_history: "actual Chromium back/forward restored two distinct cached queries",
