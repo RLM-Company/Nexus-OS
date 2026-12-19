@@ -12,6 +12,7 @@ const {
   WebContentsView,
   dialog,
   ipcMain,
+  powerMonitor,
   Menu,
   Notification,
   screen,
@@ -356,6 +357,7 @@ const computerConsole =
       })
     : null;
 app.on("before-quit", () => {
+  stopWake();
   computerConsole?.stop();
   kosworkBrowser?.stop();
   kosworkWorkCycle?.stop();
@@ -448,8 +450,61 @@ async function openRoute(route) {
   return true;
 }
 
+const voiceRuntime = require("./voice-wake.cjs");
+let wakeAttempt = 0;
+const wake = voiceRuntime.createWake({
+  notify(status) {
+    if (tray && !tray.isDestroyed()) {
+      tray.setToolTip(wake.active() ? "Kosmora · Микрофон включён" : "Kosmora");
+      if (!isQuitting && preferences.get().trayEnabled) refreshTray();
+    }
+    if (
+      !isQuitting &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      !mainWindow.webContents.isDestroyed()
+    ) {
+      if (["wake", "clock", "date"].includes(status)) revealWindow();
+      mainWindow.webContents.send("kosmora:wake-status", status);
+    }
+  }
+});
+function stopWake() {
+  wakeAttempt++;
+  wake.stop();
+}
+ipcMain.handle("kosmora:wake", async (event, name) => {
+  if (!isTrustedRemoteEvent(event)) return "unavailable";
+  if (name === null) {
+    stopWake();
+    return "off";
+  }
+  if (
+    !voiceRuntime.valid(name) ||
+    !voiceRuntime.runtime() ||
+    !tray ||
+    wake.active() ||
+    !mainWindow.isFocused()
+  )
+    return "unavailable";
+  const id = ++wakeAttempt;
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: "question",
+    title: "Микрофон Kosmora",
+    buttons: ["Отмена", "Включить"],
+    defaultId: 0,
+    cancelId: 0,
+    message: "Ждать обращения «" + name + "» в том числе в свёрнутом окне?",
+    detail:
+      "Локальное распознавание на этом ПК до первого обращения или 30 минут. Звук не сохраняется. Остановить можно через значок Kosmora в трее."
+  });
+  if (result.response !== 1 || id !== wakeAttempt || !tray || !isTrustedRemoteEvent(event))
+    return "off";
+  return wake.start(name) ? "starting" : "unavailable";
+});
 function refreshTray() {
   if (!preferences.get().trayEnabled) {
+    stopWake();
     if (tray) {
       tray.destroy();
       tray = null;
@@ -464,6 +519,7 @@ function refreshTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Открыть Kosmora", click: revealWindow },
+      ...(wake.active() ? [{ label: "Выключить микрофон", click: stopWake }] : []),
       {
         label: "Выход",
         click: () => {
@@ -1418,7 +1474,12 @@ async function createMainWindow() {
       mainWindow.hide();
     }
   });
+  mainWindow.webContents.on("did-start-navigation", (_event, _url, _inPlace, main) => {
+    if (main) stopWake();
+  });
+  mainWindow.webContents.on("render-process-gone", stopWake);
   mainWindow.on("closed", () => {
+    stopWake();
     mainWindow = null;
   });
 
@@ -1911,6 +1972,8 @@ if (gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    powerMonitor.on("lock-screen", stopWake);
+    powerMonitor.on("suspend", stopWake);
     app.setAppUserModelId("com.cosmora.desktop");
 
     if (smokeMode) {

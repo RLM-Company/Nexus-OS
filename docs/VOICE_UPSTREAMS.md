@@ -6,7 +6,15 @@ Manual start by default. In the open browser panel, users can explicitly enable 
 
 [Product roadmap and acceptance scenarios](product/JARVIS_ROADMAP_RU.md)
 
-VoiceAssistant accepts a recognitionSource factory. Keep browser recognition as default. A later, separately installed desktop bridge can adapt OpenJarvis TranscriptionResult.text to one final result per active recording. Cancel capture on abort, discard stale callbacks, send no audio before permission. Reuse existing Koswork approvals and emergency stop. Ordinary chat must never gain OS access. No native background wake-word detector, desktop speech bridge or model weights shipped here.
+VoiceAssistant accepts a recognitionSource factory. Keep browser recognition as default. A later, separately installed desktop bridge can adapt OpenJarvis TranscriptionResult.text to one final result per active recording. Cancel capture on abort, discard stale callbacks, send no audio before permission. Reuse existing Koswork approvals and emergency stop. Ordinary chat must never gain OS access. The Windows pilot below is independent of this general-purpose transcription path.
+
+## Windows one-shot wake pilot
+
+Opt-in only. Requires the Windows tray, the matching Electron build and web panel, plus a separate local runtime. In a trusted local folder, create a Python 3.12 x64 virtual environment named `.venv`. Install `vosk==0.3.45` and `sounddevice==0.5.2` in it. Extract the [Russian Vosk model](https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip) into the same folder as `vosk-model-small-ru-0.22`. Verified archive SHA-256 `961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4`. Pass that parent folder as an absolute `KOSMORA_VOICE_HOME` to the desktop process. No dependency installation or download at launch.
+
+Select a Russian name in the voice panel, start background listening and approve the native prompt. The panel may stay minimized. One activation, a 30-minute timeout, manual cancellation, session lock, suspend or navigation ends the lease. Only wake, time and date events reach the UI. No arbitrary text, tool execution, general dictation or authentication by voice. The tray can revoke listening. Custom names depend on the model vocabulary. A 16 kHz mono input device is required.
+
+Synthetic development check with Windows Irina and Pavel, 38 WAV files per name. Космора matched 11/14 positives, 0/24 negative triggers. Луна matched 2/2 positives, 0/36 negative triggers. This tuning set is not a general accuracy benchmark. Real microphone, packaged app, tray, suspend and lock flows still require live acceptance.
 
 ## Source inventory
 

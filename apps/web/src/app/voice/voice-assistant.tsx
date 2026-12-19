@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { DesktopWake, useDesktopWake } from "./desktop-wake";
 import { VoiceOrb } from "../ui/kosmora-controls";
 import { WorkspaceIcon } from "../workspace-icons";
 import {
@@ -90,6 +91,7 @@ export function VoiceAssistant({
   latest.current = { onSend, canSend, busy };
   const [available, setAvailable] = useState(false);
   const [call, setCall] = useState<"idle" | "active" | "muted">("idle");
+  const desktopWake = useDesktopWake();
   const nameKey = ownerScope ? "kosmora:voice-name.v1:" + ownerScope : null;
   const [name, setName] = useState(defaultName);
   const [draftName, setDraftName] = useState(defaultName);
@@ -709,35 +711,41 @@ export function VoiceAssistant({
             </button>
           </div>
           {nameStatus && <small role="status">{nameStatus}</small>}
-          <small>
-            Скажите «{name}, который час?» или назовите имя и произнесите команду в течение 8
-            секунд. При скрытии вкладки микрофон отключается. Браузер может передавать звук службе
-            распознавания.
-          </small>
-          <div className={styles.actions}>
-            <button
-              type="button"
-              disabled={
-                !available ||
-                linkLost ||
-                !canSend ||
-                busy ||
-                waiting ||
-                listening ||
-                speaking ||
-                confirming ||
-                taskConfirmation !== null ||
-                draftName !== name
-              }
-              onClick={() => {
-                setByName(true);
-                setCall("active");
-                listen(true);
-              }}
-            >
-              Ждать обращения
-            </button>
-          </div>
+          {desktopWake ? (
+            <DesktopWake bridge={desktopWake} name={name} dirty={draftName !== name} />
+          ) : (
+            <>
+              <small>
+                Скажите «{name}, который час?» или назовите имя и произнесите команду в течение 8
+                секунд. При скрытии вкладки микрофон отключается. Браузер может передавать звук
+                службе распознавания.
+              </small>
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  disabled={
+                    !available ||
+                    linkLost ||
+                    !canSend ||
+                    busy ||
+                    waiting ||
+                    listening ||
+                    speaking ||
+                    confirming ||
+                    taskConfirmation !== null ||
+                    draftName !== name
+                  }
+                  onClick={() => {
+                    setByName(true);
+                    setCall("active");
+                    listen(true);
+                  }}
+                >
+                  Ждать обращения
+                </button>
+              </div>
+            </>
+          )}
         </details>
       )}
       <section aria-label="Звонок помощнику">
@@ -799,7 +807,7 @@ export function VoiceAssistant({
           </>
         )}
       </section>
-      {!available && (
+      {!available && !desktopWake && (
         <p role="status">
           В этой оболочке распознавание речи недоступно. Используйте текстовый чат.
         </p>
@@ -972,10 +980,12 @@ export function VoiceAssistant({
           {" · "}синтез до начала звука {elapsed(timing.reply, timing.spoken)}
         </small>
       )}
-      <small>
-        Распознавание и озвучивание выполняет браузер. Для ответа используется выбранная модель
-        чата.
-      </small>
+      {!desktopWake && (
+        <small>
+          Распознавание и озвучивание выполняет браузер. Для ответа используется выбранная модель
+          чата.
+        </small>
+      )}
     </dialog>
   );
 }
