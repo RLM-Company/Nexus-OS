@@ -39,3 +39,9 @@ F презентации, G Sites, H Games/Forma, I видео, J UX, K межм
 ## Принцип证据
 
 Каждая строка STATUS обновляется только по проверенному тесту/результату;天宫 synthetic и live разделяются.
+
+## CI ������� head `be85834bb70e792f7bca7ad1df7cd526af5b6065`
+
+PR #1093 Draft, run `50455856161`: Browser scenarios 1�6 + dedicated PASS,
+Verify monorepo PASS (11m57s), sandbox/identity/installer PASS. `CLEAN`.
+������ A04 e2e �������� � ��������� single-worker suite (CI dedicated shard).
