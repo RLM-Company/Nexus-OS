@@ -188,3 +188,21 @@
   margin-top: 10px;
   flex-wrap: wrap;
 }
+.agendaAlert {
+  position: fixed;
+  bottom: 20px;
+  right: 16px;
+  z-index: 1200;
+  max-width: min(370px, calc(100vw - 32px));
+  padding: 18px;
+  border-radius: var(--radius-container);
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-popover);
+  overflow-wrap: anywhere;
+}
+.agendaAlert .actions {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}

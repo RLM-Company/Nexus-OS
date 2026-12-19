@@ -22,7 +22,7 @@ const hundreds = "сто двести триста четыреста пятьс
 "ста двухсот трехсот четырехсот пятисот шестисот семисот восьмисот девятисот"
   .split(" ")
   .forEach((word, i) => genitive.set(word, hundreds[i]!));
-function value(text: string) {
+export function value(text: string) {
   if (/^-?\d{1,7}(?:[.,]\d{1,4})?$/.test(text)) return Number(text.replace(",", "."));
   const words = text.split(" ").map((word) => genitive.get(word) ?? word);
   const h = hundreds.indexOf(words[0] ?? "") + 1;
@@ -113,6 +113,12 @@ export function quickAnswer(raw: string, name: string, now: Date) {
 // Only an explicit prefix prepares a draft. Never execute a transcript.
 export function computerGoal(raw: string, name: string) {
   const text = stripAddress(raw.trim(), name);
+  if (
+    /^(?:открой|запусти) (?:калькулятор|блокнот|проводник|браузер|телеграм|эксель|ворд|хром|chrome|telegram|word|excel)[.!]?$/iu.test(
+      text
+    )
+  )
+    return text;
   const match =
     /^(?:на (?:моем |моём )?(?:компьютере|пк)(?=[,:—]|\s+(?:открой|найди|сделай|создай|запусти|проверь|покажи|подготовь|собери|закрой|сохрани|перемести|скопируй|выполни)(?:\s|$))|задача для (?:компьютера|пк)|поручи компьютеру)(?:[\s,:—-]+|$)/iu.exec(
       text

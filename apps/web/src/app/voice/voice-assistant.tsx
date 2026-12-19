@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type DialogEvent, DesktopWake, useDesktopWake } from "./desktop-wake";
+import { AgendaPanel, useAgendaCommand } from "./voice-agenda-panel";
 import { DesktopComputerButton } from "../desktop-computer-button";
 import { computerGoal, quickAnswer, spokenText } from "./voice-shortcuts";
 import { VoiceOrb } from "../ui/kosmora-controls";
@@ -174,6 +175,7 @@ export function VoiceAssistant({
   const [speaking, setSpeaking] = useState(false);
   const [taskConfirmation, setTaskConfirmation] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const agendaCommand = useAgendaCommand();
   const [pcGoal, setPcGoal] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [alarm, setAlarm] = useState<{ deadline: number; done: boolean } | null>(null);
@@ -496,7 +498,7 @@ export function VoiceAssistant({
       }
       return;
     }
-    const quick = quickAnswer(content, alias, new Date());
+    const quick = agendaCommand(content, alias) ?? quickAnswer(content, alias, new Date());
     if (quick) {
       transition({ type: "local_handled" });
       setNotice(quick);
@@ -1047,6 +1049,7 @@ export function VoiceAssistant({
         </p>
       )}
       {!canSend && !busy && <p role="status">Отправьте или очистите черновик перед разговором.</p>}
+      <AgendaPanel />
       {alarm && (
         <section aria-label="Таймер помощника">
           <span role="status">

@@ -24,6 +24,7 @@ import { AnswerTools, ChatResponse } from "./chat-response";
 import chatCodeStyles from "./chat-code.module.css";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
+import { VoiceAgenda } from "./voice/voice-agenda-panel";
 import { VoiceAssistant } from "./voice/voice-assistant";
 import { meetingStarsDraftKey } from "./voice/meeting-stars-handoff";
 import { LoadingDots } from "./ui/feedback";
@@ -705,6 +706,7 @@ export default function Home() {
   const focusedHistoryTarget = useRef<string | null>(null);
   const [fileDragActive, setFileDragActive] = useState(false);
 
+  const [voiceOwner, setVoiceOwner] = useState<string | null>(null);
   const [voiceAssistantOpen, setVoiceAssistantOpen] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [searchVisible, showSearch] = useState(false);
@@ -1151,23 +1153,24 @@ export default function Home() {
         loadGeneralChats(),
         // The Windows bridge owns its draft identity. A browser scope changing
         // while its IPC read is pending must not restart native hydration.
-        desktopDraftBridge(window)
-          ? Promise.resolve()
-          : api<{ scope?: unknown } | null>("/api/v1/ui/composer-draft-scope", {
+        api<{ scope?: unknown } | null>("/api/v1/ui/composer-draft-scope", {
               cache: "no-store",
               signal: AbortSignal.timeout(3000)
             })
               .then((data) => {
                 if (scopeRequest !== draftScopeRequestRef.current) return;
                 const scope = data?.scope;
-                setDraftOwnerScope(
-                  typeof scope === "string" && (scope === "local" || /^[a-f0-9]{64}$/u.test(scope))
+                const validScope = typeof scope === "string" && (scope === "local" || /^[a-f0-9]{64}$/u.test(scope))
                     ? scope
-                    : null
-                );
+                    : null;
+                setVoiceOwner(validScope);
+                if (!desktopDraftBridge(window)) setDraftOwnerScope(validScope);
               })
               .catch(() => {
-                if (scopeRequest === draftScopeRequestRef.current) setDraftOwnerScope(null);
+                if (scopeRequest === draftScopeRequestRef.current) {
+                  setVoiceOwner(null);
+                  if (!desktopDraftBridge(window)) setDraftOwnerScope(null);
+                }
               }),
         api<ModelRuntimeStatus>("/api/v1/model-runtime").then(setRuntime),
         api<{ settings?: GreetingProfile }>("/api/v1/personal-settings")
@@ -4365,11 +4368,12 @@ export default function Home() {
             ))}
           </div>
         )}
+        <VoiceAgenda key={voiceOwner ?? "session"} owner={voiceOwner} open={voiceAssistantOpen}>
         {voiceAssistantOpen && (
           <VoiceAssistant
             key={JSON.stringify([activeProject?.id, draftOwnerScope,chatMode])}
             workMode={chatMode==="work"}
-            ownerScope={draftOwnerScope ?? null}
+            ownerScope={voiceOwner}
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
             onReconnect={async (signal) => {
@@ -4447,6 +4451,7 @@ export default function Home() {
             })()}
           />
         )}
+        </VoiceAgenda>
 
         {surface !== "manager" && (
           <WorkspaceSections

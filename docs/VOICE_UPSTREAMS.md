@@ -48,3 +48,9 @@ Use the same local Vosk environment as the wake pilot. The separate “Позв�
 Arithmetic, percentages and relative dates are parsed locally from a single complete phrase. Examples include «Посчитай пятнадцать процентов от двухсот» and «Какое число завтра?». Other questions follow normal chat routing. Speech output skips fenced code and URL targets, and the voice panel supports previewing available voices.
 
 In a Windows Koswork project, «Задача для компьютера найти таблицу» ends the call and opens an editable local draft. Only the explicit action button invokes the existing desktop consent flow. Ordinary chat has no voice handoff to the computer. The browser test used a simulated desktop bridge; no real file operation was performed.
+
+## Device agenda
+
+«Напомни через пять минут проверить отчёт», «Будильник на семь тридцать» and «Запусти секундомер» are handled locally during foreground dialogue. The page owns its one-shot alarms, reminder list and stopwatch, separately from the existing panel timer and server schedules. Device storage uses the authenticated draft scope; without it, data is in memory only. Reminder labels are stored in plain text on this device. No cross-device synchronization. Due items remain until dismissed or snoozed. The page must be running for an on-time alert. With the app closed, missed items appear on return. Audio and system notifications depend on browser policy and existing permission.
+
+Direct commands such as «Открой калькулятор» and «Запусти блокнот» use the same review path as explicit PC goals. They do not issue shell commands. Test the voice handoff with a permitted Koswork project and the Windows consent window. A mock handoff does not verify actual program launch.

@@ -36,7 +36,7 @@ const numbers = new Map<string, number>(
     пятьдесят: 50
   })
 );
-function duration(raw: string) {
+export function duration(raw: string) {
   let input = raw
     .replace(/^полчаса(?=\s|$)/u, "30 минут")
     .replace(/^полтора часа(?=\s|$)/u, "90 минут");
