@@ -25,7 +25,7 @@ const add = (operationId: string, version: number, description = "Ночной �
   expected_version: version,
   action: "add" as const,
   description,
-  duration_seconds: 5
+  duration_seconds: 5 as const
 });
 
 describe("I — video storyboard durability", () => {
