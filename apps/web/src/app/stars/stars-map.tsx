@@ -44,6 +44,7 @@ export function StarsMap({
   children?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
+  const [view, setView] = useState<"planets" | "list">("planets");
   const [offset, setOffset] = useState<number | null>(null);
   // A new selection follows the agent even if the user had paged elsewhere;
   // the explicit page then becomes the stable anchor until the next selection.
@@ -65,6 +66,15 @@ export function StarsMap({
   return (
     <section aria-label="Карта команды" className={styles.workspaceMap}>
       <h2>Карта команды</h2>
+      {agents.length > 1 && (
+        <button
+          type="button"
+          onClick={() => setView(view === "planets" ? "list" : "planets")}
+          aria-pressed={view === "list"}
+        >
+          {view === "planets" ? "Компактный список" : "Планеты"}
+        </button>
+      )}
       {agents.length > 0 ? (
         <label>
           Поиск по карте
@@ -79,7 +89,7 @@ export function StarsMap({
       ) : (
         <p>В этой миссии пока нет назначенных участников.</p>
       )}
-      <div className={styles.map}>
+      <div className={styles.map} data-view={view}>
         {matches.slice(first, last).map((agent) => (
           <button
             key={agent.id}
@@ -87,6 +97,7 @@ export function StarsMap({
             className={styles.agent}
             data-role={agent.role}
             data-status={agent.status}
+            data-view={view}
             aria-pressed={selected === agent.id}
             onClick={() => onSelect(agent.id)}
           >
