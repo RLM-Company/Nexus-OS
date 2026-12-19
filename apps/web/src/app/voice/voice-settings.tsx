@@ -4,6 +4,10 @@ import styles from "./voice-assistant.module.css";
 import { useEffect, useState } from "react";
 
 type RecognitionLanguage = "ru-RU" | "en-US";
+const brevityKey = "kosmora:voice-brief.v1";
+export function briefReplies() {
+  return read(brevityKey) === "1";
+}
 const languageKey = "kosmora:voice-language.v1";
 const voiceKey = "kosmora:voice-uri.v1";
 
@@ -42,9 +46,11 @@ export function VoiceSettings({
   preview: () => void;
 }) {
   const [language, setLanguage] = useState<RecognitionLanguage>("ru-RU");
+  const [brief, setBrief] = useState(false);
   const [selection, setSelection] = useState("");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
+    setBrief(briefReplies());
     setLanguage(recognitionLanguage());
     setSelection(read(voiceKey));
     const refresh = () => setVoices(window.speechSynthesis?.getVoices?.() ?? []);
@@ -60,6 +66,20 @@ export function VoiceSettings({
   return (
     <details className={styles.activation}>
       <summary>Язык и голос</summary>
+      <label>
+        <input
+          type="checkbox"
+          checked={brief}
+          disabled={disabled}
+          onChange={(event) => {
+            const enabled = event.target.checked;
+            write(brevityKey, enabled ? "1" : "0");
+            setBrief(briefReplies());
+          }}
+        />
+        Озвучивать только начало длинных ответов
+      </label>
+      <small>Весь ответ остаётся в чате. Скажите «Прочитай ответ», чтобы услышать больше.</small>
       {desktop ? (
         <small>Локальное распознавание · Русский</small>
       ) : (

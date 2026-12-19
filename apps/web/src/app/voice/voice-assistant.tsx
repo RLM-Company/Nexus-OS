@@ -15,7 +15,17 @@ import {
 } from "./browser-recognition";
 import { playBrowserSpeech, stopBrowserSpeech, stopVoicePlayback } from "./browser-playback";
 import { defaultName, validName, wakePhrase } from "./activation";
-import { answerLocal, localCommand, type LocalCommand } from "./local-commands";
+import {
+  briefSpeech,
+  bookCommand,
+  lookup,
+  searchVoice,
+  type Source,
+  type Lookup
+} from "./voice-tools";
+import { useVoiceBook } from "./voice-agenda-panel";
+import { replaceTimer } from "./voice-agenda";
+import { stripAddress, answerLocal, localCommand, type LocalCommand } from "./local-commands";
 import { recognizeVoiceIntent } from "./voice-intents-core";
 import {
   applyVoiceAgentEvent,
@@ -26,7 +36,7 @@ import {
 import { MeetingPanel } from "./meeting-panel";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
-import { recognitionLanguage, VoiceSettings } from "./voice-settings";
+import { briefReplies, recognitionLanguage, VoiceSettings } from "./voice-settings";
 
 const workProgress = {
   queued: "В очереди Koswork",
@@ -175,6 +185,11 @@ export function VoiceAssistant({
   const [speaking, setSpeaking] = useState(false);
   const [taskConfirmation, setTaskConfirmation] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const library = useVoiceBook();
+  const [showBook, setShowBook] = useState(false);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [searched, setSearched] = useState("");
+  const lookupRequest = useRef<AbortController | null>(null);
   const agendaCommand = useAgendaCommand();
   const [pcGoal, setPcGoal] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -209,7 +224,12 @@ export function VoiceAssistant({
     setSpeaking(false);
   }
 
+  function cancelLookup() {
+    lookupRequest.current?.abort();
+    lookupRequest.current = null;
+  }
   function finishCall() {
+    cancelLookup();
     closeNative();
     reconnecting.current?.abort();
     reconnecting.current = null;
@@ -286,6 +306,7 @@ export function VoiceAssistant({
       window.removeEventListener("popstate", historyChanged);
       devices?.removeEventListener?.("devicechange", deviceChanged);
       alive.current = false;
+      cancelLookup();
       sendGeneration.current++;
       reconnecting.current?.abort();
       releaseRecording();
@@ -302,7 +323,7 @@ export function VoiceAssistant({
     setWaiting(false);
     if (machineRef.current.state === "executing") transition({ type: "task_finished" });
     setTiming((item) => (item ? { ...item, reply: performance.now() } : item));
-    speak(reply.text);
+    speak(briefReplies() ? briefSpeech(reply.text) : reply.text);
   }, [reply]);
 
   useEffect(() => {
@@ -311,6 +332,7 @@ export function VoiceAssistant({
   }, [error]);
 
   function loseConnection(reason: string) {
+    cancelLookup();
     if (nativeActive.current) {
       closeNative();
       setCall("idle");
@@ -461,8 +483,17 @@ export function VoiceAssistant({
   }, [alarm]);
 
   function runLocal(command: LocalCommand, desktop = false) {
-    const result = answerLocal(command, Date.now(), alarm?.deadline ?? null);
-    if (result.deadline === null) setAlarm(null);
+    const deadline = library
+      ? (library.data.entries.find((e) => e.kind === "timer")?.due ?? null)
+      : (alarm?.deadline ?? null);
+    const result = answerLocal(command, Date.now(), deadline);
+    if (library) {
+      if (result.deadline !== deadline) {
+        const next = replaceTimer(library.data, result.deadline);
+        if (!next) result.answer = "Сначала удалите ненужные записи.";
+        else if (!library.save(next)) result.answer += " Только в текущем сеансе.";
+      }
+    } else if (result.deadline === null) setAlarm(null);
     else if (command.kind === "start" && result.deadline !== alarm?.deadline)
       setAlarm({ deadline: result.deadline, done: false });
     const answer =
@@ -473,6 +504,46 @@ export function VoiceAssistant({
     speak(answer, answer, desktop);
   }
 
+  async function find(info: Lookup) {
+    cancelLookup();
+    const request = new AbortController();
+    lookupRequest.current = request;
+    setSources([]);
+    setWaiting(true);
+    setNotice("Ищу…");
+    try {
+      const results = await searchVoice(
+        info,
+        AbortSignal.any([request.signal, AbortSignal.timeout(15000)])
+      );
+      if (request.signal.aborted) return;
+      setSources(results);
+      setSearched(new Date().toLocaleString("ru-RU"));
+      const answer = !results.length
+        ? "Совпадений не найдено."
+        : info.kind === "history"
+          ? "Нашёл совпадения в истории чатов."
+          : info.kind === "weather"
+            ? "Нашёл источники о погоде. Проверьте город и дату в прогнозе."
+            : "Результаты поиска готовы.";
+      setNotice(answer);
+      speak(answer, answer);
+    } catch {
+      if (!request.signal.aborted) {
+        const msg =
+          info.kind === "history"
+            ? "Не удалось проверить историю чатов."
+            : "Поиск недоступен. Данные не получены.";
+        setNotice(msg);
+        speak(msg, msg);
+      }
+    } finally {
+      if (lookupRequest.current === request) {
+        lookupRequest.current = null;
+        setWaiting(false);
+      }
+    }
+  }
   function handlePhrase(content: string, timestamps: Timing, addressed: boolean) {
     setText(content);
     setTiming(timestamps);
@@ -481,6 +552,38 @@ export function VoiceAssistant({
       return;
     }
     const alias = addressed ? "" : name;
+    const phrase = stripAddress(content.trim(), alias);
+    if (!taskConfirmation) {
+      const info = lookup(phrase);
+      if (info) {
+        transition({ type: "local_handled" });
+        void find(info);
+        return;
+      }
+      const note = library && bookCommand(phrase, library.book);
+      if (note && library) {
+        transition({ type: "local_handled" });
+        if (note.command) {
+          const cmd = localCommand(note.command, "");
+          if (cmd) {
+            runLocal(cmd);
+            return;
+          }
+          const answer = quickAnswer(note.command, "", new Date());
+          if (answer) {
+            setNotice(answer);
+            speak(answer, answer);
+          }
+          return;
+        }
+        setShowBook(true);
+        const saved = note.next === library.book || library.writeBook(note.next);
+        const answer = note.answer + (saved ? "" : " До закрытия приложения.");
+        setNotice(answer);
+        speak(answer, answer, true);
+        return;
+      }
+    }
     const goal = computerGoal(content, alias);
     if (goal !== null) {
       transition({ type: "local_handled" });
@@ -528,7 +631,7 @@ export function VoiceAssistant({
           setNotice("Текст добавлен в черновик.");
           return;
         case "find_chat":
-          setNotice("Для поиска по названию откройте поиск чатов.");
+          if (payload.query && !taskConfirmation) void find({ kind: "history", q: payload.query });
           return;
         case "speak_reply":
           if (payload.target === "work") speakWorkResult();
@@ -1049,6 +1152,34 @@ export function VoiceAssistant({
         </p>
       )}
       {!canSend && !busy && <p role="status">Отправьте или очистите черновик перед разговором.</p>}
+      {lookupRequest.current && waiting && (
+        <button
+          type="button"
+          onClick={() => {
+            cancelLookup();
+            setWaiting(false);
+            setNotice("Поиск остановлен.");
+          }}
+        >
+          Остановить поиск
+        </button>
+      )}
+      {sources.length > 0 && (
+        <section className={styles.activation} aria-label="Результаты поиска">
+          <small>Поиск выполнен {searched}</small>
+          {sources.map((s, i) => (
+            <p key={i}>
+              <a href={s.url} target="_blank" rel="noopener noreferrer">
+                {s.title}
+              </a>
+              <small>{s.snippet}</small>
+            </p>
+          ))}
+          <button type="button" onClick={() => setSources([])}>
+            Скрыть результаты
+          </button>
+        </section>
+      )}
       <AgendaPanel />
       {alarm && (
         <section aria-label="Таймер помощника">
@@ -1161,6 +1292,58 @@ export function VoiceAssistant({
             Остановить задачу
           </button>
         </div>
+      )}
+      {library && (
+        <details
+          className={styles.activation}
+          open={showBook}
+          onToggle={(e) => setShowBook(e.currentTarget.open)}
+        >
+          <summary>Заметки и свои команды</summary>
+          <small>
+            Скажите «Запиши заметку купить кофе» или «Запомни команду отдых это таймер на пять
+            минут». Записи хранятся на этом устройстве.
+          </small>
+          {library.book.notes.map((note, i) => (
+            <p key={i}>
+              {note}{" "}
+              <button
+                type="button"
+                aria-label={"Удалить заметку " + (i + 1)}
+                onClick={() => {
+                  if (
+                    !library.writeBook({
+                      ...library.book,
+                      notes: library.book.notes.filter((_, n) => n !== i)
+                    })
+                  )
+                    setNotice("Изменения только в памяти.");
+                }}
+              >
+                Удалить
+              </button>
+            </p>
+          ))}
+          {library.book.aliases.map((a) => (
+            <p key={a.name}>
+              «Выполни команду {a.name}» — {a.command}{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    !library.writeBook({
+                      ...library.book,
+                      aliases: library.book.aliases.filter((b) => b.name !== a.name)
+                    })
+                  )
+                    setNotice("Изменения только в памяти.");
+                }}
+              >
+                Удалить
+              </button>
+            </p>
+          ))}
+        </details>
       )}
       <VoiceSettings
         desktop={!!desktopWake}

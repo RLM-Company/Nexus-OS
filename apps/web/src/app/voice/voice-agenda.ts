@@ -1,7 +1,7 @@
 import { value } from "./voice-shortcuts";
 import { duration, stripAddress } from "./local-commands";
 
-export type Entry = { kind: "alarm" | "reminder"; due: number; label: string };
+export type Entry = { kind: "alarm" | "reminder" | "timer"; due: number; label: string };
 export type Agenda = { entries: Entry[]; started: number | null; elapsed: number };
 export const empty: Agenda = { entries: [], started: null, elapsed: 0 };
 const time = (when: number) =>
@@ -30,7 +30,7 @@ export function restoreAgenda(source: string | null): Agenda {
       entries: a.entries.filter(
         (e) =>
           e &&
-          (e.kind === "alarm" || e.kind === "reminder") &&
+          (e.kind === "alarm" || e.kind === "reminder" || e.kind === "timer") &&
           typeof e.label === "string" &&
           e.label.length <= 300 &&
           Number.isSafeInteger(e.due) &&
@@ -41,6 +41,14 @@ export function restoreAgenda(source: string | null): Agenda {
   } catch {
     return empty;
   }
+}
+export function replaceTimer(data: Agenda, due: number | null): Agenda | null {
+  const entries = data.entries.filter((e) => e.kind !== "timer");
+  if (due !== null) {
+    if (entries.length >= 100) return null;
+    entries.push({ kind: "timer", label: "Таймер", due });
+  }
+  return { ...data, entries: entries.sort((a, b) => a.due - b.due) };
 }
 export function stopwatch(a: Agenda, now: number) {
   const s = Math.floor(

@@ -3,14 +3,14 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { spawn } = require("node:child_process");
 
+function voiceDirectory(dir) {
+  return path.basename(dir) === "app.asar" ? dir + ".unpacked" : dir;
+}
 function runtime(home = process.env.KOSMORA_VOICE_HOME) {
   if (!home || !path.isAbsolute(home)) return null;
   const exe = path.join(home, ".venv", "Scripts", "python.exe");
   const model = path.join(home, "vosk-model-small-ru-0.22");
-  const helper = path.join(
-    __dirname.replace(/app\.asar(?=[\\/])/, "app.asar.unpacked"),
-    "voice-wake.py"
-  );
+  const helper = path.join(voiceDirectory(__dirname), "voice-wake.py");
   if (![exe, helper, path.join(model, "am", "final.mdl")].every((f) => fs.existsSync(f)))
     return null;
   return { exe, model, helper };
@@ -105,4 +105,4 @@ function createWake({ notify, launch = spawn, resolve = runtime, timeout = 30 * 
   }
   return { start, stop, active: () => !!current };
 }
-module.exports = { createWake, runtime, valid };
+module.exports = { createWake, runtime, valid, voiceDirectory };

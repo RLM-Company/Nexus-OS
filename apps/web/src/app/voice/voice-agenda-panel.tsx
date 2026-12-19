@@ -8,13 +8,19 @@ import {
   type Agenda,
   type Entry
 } from "./voice-agenda";
+import { blankBook, restoreBook, type Book } from "./voice-tools";
 import styles from "./voice-assistant.module.css";
 
 const Context = createContext<null | {
+  book: Book;
+  writeBook: (next: Book) => boolean;
   data: Agenda;
   save: (a: Agenda) => boolean;
   persist: boolean;
 }>(null);
+export function useVoiceBook() {
+  return useContext(Context);
+}
 export function useAgendaCommand() {
   const context = useContext(Context);
   return (raw: string, name: string) => {
@@ -36,6 +42,31 @@ export function VoiceAgenda({
   children: ReactNode;
 }) {
   const key = owner ? "kosmora:agenda.v1:" + owner : null;
+  const bookKey = owner ? "kosmora:voice-book.v1:" + owner : null;
+  const [book, setBook] = useState<Book>(blankBook);
+  useEffect(() => {
+    if (!bookKey) return;
+    try {
+      setBook(restoreBook(localStorage.getItem(bookKey)));
+    } catch {
+      return;
+    }
+    function sync(e: StorageEvent) {
+      if (e.key === bookKey || e.key === null) setBook(restoreBook(e.newValue));
+    }
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [bookKey]);
+  function writeBook(next: Book) {
+    setBook(next);
+    if (!bookKey) return false;
+    try {
+      localStorage.setItem(bookKey, JSON.stringify(next));
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const [data, setData] = useState<Agenda>(empty);
   const [persist, setPersist] = useState(false);
   const [now, setNow] = useState(0);
@@ -125,7 +156,7 @@ export function VoiceAgenda({
     }
   }, [due]);
   return (
-    <Context.Provider value={{ data, save, persist }}>
+    <Context.Provider value={{ data, save, persist, book, writeBook }}>
       {!open && due.length > 0 && (
         <section className={styles.agendaAlert} role="alert">
           <EntryRow item={due[0]!} due />
@@ -153,7 +184,7 @@ function EntryRow({ item, due }: { item: Entry; due: boolean }) {
           </button>
         )}
         <button type="button" onClick={() => update(0)}>
-          {due ? "Готово" : "Отменить"}
+          {due ? "Готово" : item.kind === "timer" ? "Отменить таймер" : "Отменить"}
         </button>
       </div>
     </div>

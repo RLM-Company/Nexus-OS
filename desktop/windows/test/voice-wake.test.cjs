@@ -97,3 +97,12 @@ test("timeout or manual stop after name suppresses late actions", () => {
     assert.deepEqual(signals, ["ready", "prompt", code]);
   }
 });
+
+test("native Python workers run from real unpacked files in the packaged app", () => {
+  const { voiceDirectory } = require("../voice-wake.cjs");
+  const { join } = require("node:path");
+  const dir = join("Kosmora", "resources", "app.asar");
+  assert.equal(voiceDirectory(dir), dir + ".unpacked");
+  assert.equal(voiceDirectory(dir + ".unpacked"), dir + ".unpacked");
+  assert.equal(voiceDirectory(__dirname), __dirname);
+});
