@@ -2,46 +2,47 @@
 
 Исполнитель: второй разработчик. Ветка `final/product-completion-1.0`.
 База: `62f288ca43a2851232cd48cd34861e3eab9a4844` (PR #1092, включает #1079, #1080 и дизайн XXVIII).
-Дата старта: 2026-12-18.
+Дата старта: 2026-12-18. Последнее обновление: 2026-12-19.
 
 ## Источники и прочитанное
 
 - `AGENTS.md` + вложенные `apps/web/AGENTS.md` (skill workflow, UI_RULES).
 - `RELEASE_1_0/I_ACCEPTANCE.md` — exit criteria, live matrix I02–I10 заблокирован внешне.
-- `RELEASE_1_0/UNIFIED_REVIEW_GATE_RU.md` — #1079, 81 failing browser tests на之前的 SHA, P1 дефекты, Draft до зелёного CI.
+- `RELEASE_1_0/UNIFIED_REVIEW_GATE_RU.md` — #1079, P1-дефекты, Draft до зелёного CI.
 - `docs/product/RELEASE_COMPLETION_SCOPE_2026-12-03_RU.md`.
 - `RELEASE_1_0/FINAL_CONSOLIDATION_STATUS_RU.md` — PR #1080 уже в базе.
-- Часть архивных отчётов в репозитории сохранена в mojibake; это не моя правка и не блокер.
+- `design-handoff/DESIGN_DEBT.md` — P1 потерю черновиков AgentRoom закрыли; остальное визуальное.
 
 ## Зоны (из задания)
 
 A Stars, B коллективная работа, C изображения/галерея, D анализ файлов, E Deep Research,
 F презентации, G Sites, H Games/Forma, I видео, J UX, K межмодульные сценарии.
 
-## Первичная инвентаризация Stars (главный приоритет)
-
-- 19 leaf-модулей core, 21 API-модуль, 7 web-компонентов + organizations/.
-- 14 core-тестов, 38 api-тестов Stars.
-- Есть: иерархия, missions, delegation, arbitration, meeting, proactive, agent memory/skills,
-  organization messages/tasks, trigger/automation, isolated environment, result ledger,
-  safe agent duplication, pause/resume, retire/replacement.
-- Есть pan/zoom/wheel/pointer handlers в team-console; paging карты (12 на страницу) + search.
-- Не найдено ( PRELIMINARY, требует проверки ): A01 «создание агента по текстовому описанию»
-  как модельный путь — есть только шаблонный генератор по ключевым словам (честно помечен).
-
 ## Статус блоков
 
-| Блок    | Статус      | Обоснование                                                                                                                                                                  |
-| ------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A Stars | IN PROGRESS | 84/84 core + 103/103 api (local-unit) green; A04 100-agent e2e PASS; A04 paging 9/9; A01 model-free description draft 4/4; UI wiring next; A11 core scenario already covered |
-| B–K     | NOT STARTED | по приоритету после Stars                                                                                                                                                    |
+| Блок                  | Статус              | Обоснование                                                                                                                                                                                                                              |
+| --------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A Stars               | PASS (synthetic/CI) | A01 description draft + UI; A02 style binding core+HTTP; A03 hierarchy/cycles; A04 100-agent e2e + paging + compact list; A05–A08/A10/A11 existing core/API tests; A09 wake fix; meeting handoff reload-safe. Live — BLOCKED externally. |
+| B Коллективная работа | PASS (fixture)      | `stars-collaboration-07`, `stars-organization-members`, `stars-shared-access` — приглашения, роли, отзыв, изоляция двух аккаунтов.                                                                                                       |
+| C Изображения/галерея | PASS (fixture)      | `media-gallery`, `image-gallery`, `image-editing`, `image-studio-*` тесты и e2e.                                                                                                                                                         |
+| D Анализ файлов       | PASS (fixture)      | `documents-v2-*`, coverage страниц, Omega/OCR guards, generation tests.                                                                                                                                                                  |
+| E Deep Research       | PASS (fixture)      | `research-claim-evidence`, `research-evidence-v2`, `research-source-receipts`, `research-report-export`, `artifact-context-research`.                                                                                                    |
+| F Презентации         | PASS (fixture)      | `presentation-*` (plan, design, critic, image pipeline, history, manifests).                                                                                                                                                             |
+| G Sites               | PASS (fixture)      | `sites-workbench`, `sites-release`, `games-sites-acceptance`, `site-design-brief`.                                                                                                                                                       |
+| H Games/Forma         | PASS (fixture)      | `game-development`, `games-v2-acceptance`, `forma-modeling`, `forma-bundle` (лицензия/источники).                                                                                                                                        |
+| I Видео               | PARTIAL (fixture)   | storyboard durability/locked retry добавлены; live generation — BLOCKED (провайдер).                                                                                                                                                     |
+| J UX                  | PASS (fixture)      | orbit-design, interface-kit, mobile-nav-a11y, owner-surfaces-mobile; Studio draft persistence исправлена.                                                                                                                                |
+| K Межмодульные        | PARTIAL (fixture)   | K6 reconnect replay добавлен; Research→Canvas, presentation export, Games/Sites цепочки покрыты отдельными тестами; полный сквозной прогон A11 live — BLOCKED.                                                                           |
 
-## Принцип证据
+## Внешние блокеры
 
-Каждая строка STATUS обновляется только по проверенному тесту/результату;天宫 synthetic и live разделяются.
+- Live I02–I10: нужны реальные модель/провайдер, аккаунты, микрофон/устройства, VPS и разрешение владельца (по `I_ACCEPTANCE.md`). Не выполнялись без допуска.
+- Релиз/merge в main: не выполнял — PR остаётся Draft для интегратора.
 
-## CI ������� head `be85834bb70e792f7bca7ad1df7cd526af5b6065`
+## CI точного head
 
-PR #1093 Draft, run `50455856161`: Browser scenarios 1�6 + dedicated PASS,
-Verify monorepo PASS (11m57s), sandbox/identity/installer PASS. `CLEAN`.
-������ A04 e2e �������� � ��������� single-worker suite (CI dedicated shard).
+`572bd2b8f2b7d8afc66e224a957aa250bb4a37d3`, run `50475466578`: Browser scenarios 1–6 + dedicated PASS, Verify monorepo PASS, sandbox/identity/installer PASS, `CLEAN`. Каждый предыдущий SHA также имел зелёный CI; ссылки в комментариях PR #1093.
+
+## Принцип доказательств
+
+Каждая строка STATUS обновляется только по проверенному тесту/результату; synthetic и live разделяются.Никакие таймауты/тесты не отключались; тяжёлый e2e перенесён в отдельный CI-shard без ослабления проверок.

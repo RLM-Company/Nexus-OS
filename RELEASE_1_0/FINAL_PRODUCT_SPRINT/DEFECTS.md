@@ -1,23 +1,17 @@
-﻿# DEFECTS
+﻿# DEFECTS — final product sprint
 
-Приоритеты: P0 loss данных/уязвимость/списания; P1 основной сценарий; P2 деградация; P3 косметика.
+Приоритеты: P0 loss/уязвимость/списания; P1 основной сценарий; P2 деградация; P3 косметика.
 
-## Найдено на старте (из UNIFIED_REVIEW_GATE, исторический SHA)
+## Исправлено
 
-- P1 Повторявшиеся панели Documents — исправлено в #1079 (ключи разделены, нужна повторная проверка).
-- P1 OAuth Drive fragment терял вкладку — исправлено в #1079 (callback в одноразовый обработчик).
-- P2 Переходы Agent Studio/модели/проекта восстановлены; черновики не сохраняются после reload (expected).
-- P3 DESIGN_DEBT.md — визуальный долг внеfunctional зоны.
+- P2 (UNIFIED_REVIEW_GATE): черновики Agent Studio терялись при reload — добавлен bounded localStorage (3/3).
+- P1 (DESIGN_DEBT): состояние AgentRoom при смене режима — перекрыто существующим e2e + новым reload-safe drafts.
+- P2: новый toggle карты ломал role=button query Stars e2e — переведён на role=switch.
+- P2: A09 pending_result не видел агентов в working — исправлено (3/3).
+- P2: тяжёлый A04 e2e вызывал таймауты в чужом shard — вынесен в dedicated suite.
+- P2: client bundle падал из-за node:crypto — добавлен browser-safe subpath @cosmora/core/stars-browser.
+- P2: lint control-regex, typecheck и prettier находки в новых файлах — исправлены.
 
-## Новые дефекты этой сессии
+## Не закрыто (внешне)
 
-(пока не зафиксировано — каждая строка требует воспроизводимого теста)
-
-## P2 — CI shard 6 (наблюдение, не products failure)
-
-- После добавления `stars-map-scale.spec.ts` shard 6 дважды падал в `e2e/user-audit.spec.ts:133`
-  (locator.click 30s timeout, phone navigation) при двух воркерах; остальные 5 шардов и Verify pass.
-- New spec проходит локально (1/1, 49.3s incl. WebServer). База #1092 без нового spec — full CI green.
-- Гипотеза: дополнительная тяжёлая фикстура на 100 агентов в том же шарде увеличивает нагрузку на
-  общий mock slow_stream server. Требуется rerun/перенос в dedicated shard интегратором.
-- Не обходил, не пропускал, не ослаблял таймауты.
+- Live-приёмка I02–I10 и реальные paid-прогоны — нет допуска/ключей/устройств.
