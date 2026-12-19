@@ -27,7 +27,9 @@ def detector(model, name):
     if not names:
         raise ValueError("unsupported name")
     actions = ACTIONS
-    negatives = ["космос", "кошмара", "кошмары", "джарвис", "луна", "моя луна",
+    # Use the singular distractor. Inflected forms displaced the wake name
+    # in the small Russian model. Never accept these words as a wake token.
+    negatives = ["космос", "кошмар", "космодром", "джарвис", "луна", "моя луна",
                  "привет", "открой чат", "москва", "кошка", "[unk]"]
     grammar = list(dict.fromkeys(names + list(actions) + negatives))
     # The stock Russian model has no Космора token. Weight its spoken form

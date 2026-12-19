@@ -191,6 +191,7 @@ export function VoiceAssistant({
   const [searched, setSearched] = useState("");
   const lookupRequest = useRef<AbortController | null>(null);
   const agendaCommand = useAgendaCommand();
+  const [pcDispatched, setPcDispatched] = useState(false);
   const [pcGoal, setPcGoal] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [alarm, setAlarm] = useState<{ deadline: number; done: boolean } | null>(null);
@@ -1033,16 +1034,26 @@ export function VoiceAssistant({
             Задача для компьютера
             <textarea
               value={pcGoal}
+              readOnly={pcDispatched}
               rows={3}
               maxLength={2000}
               onChange={(e) => setPcGoal(e.target.value)}
             />
           </label>
           <div className={styles.actions}>
+            {pcDispatched && (
+              <p role="status">
+                Проверьте результат в окне Koswork. Остановить работу можно там же. Закрытие этой
+                карточки не отменяет задачу.
+              </p>
+            )}
             <DesktopComputerButton
               goal={pcGoal}
+              onDispatch={() => setPcDispatched(true)}
+              onReadStatus={(status) => speak(status, status, true)}
               projectId={projectId}
               disabled={
+                pcDispatched ||
                 !allowCreate ||
                 !canSend ||
                 busy ||
@@ -1057,6 +1068,7 @@ export function VoiceAssistant({
             <button
               type="button"
               onClick={() => {
+                setPcDispatched(false);
                 setPcGoal(null);
                 setNotice("");
               }}

@@ -60,3 +60,18 @@ Direct commands such as «Открой калькулятор» and «Запус
 - The active account has a local agenda and a separate notebook on this device. Try «Заметка купить кофе», «Прочитай заметки», «Запомни команду отдых это таймер на пять минут» and «Выполни команду отдых». Reload, inspect the same deadline, switch accounts, return and cancel. The agenda signals while the app is running and shows overdue entries on return. It cannot wake a powered-off machine. Browser recognition may use an external speech service. Notebook entries use localStorage, not a secure vault.
 - «Найди чат смета» uses chat history. «Найди в интернете Марс», «Новости науки» and «Какая погода в Москве» use web search. Weather links are search results, not validated measurements. Check live search availability separately. Only automatic reply playback can be shortened. «Прочитай ответ» uses normal playback.
 - The Windows client loads native workers from resources/app.asar.unpacked. The Python environment and Russian model remain separate. Before shipping, verify the actual installed client against the matching web revision, microphone permissions, wake and stop, lock and resume, device change, echo, refusal and offline behavior. A synthetic replay does not test physical capture.
+
+## Windows voice regression, 2026-12-19
+
+Run the following from desktop/windows with the local voice runtime in PowerShell.
+
+```powershell
+$python = Join-Path $env:KOSMORA_VOICE_HOME '.venv/Scripts/python.exe'
+$model = Join-Path $env:KOSMORA_VOICE_HOME 'vosk-model-small-ru-0.22'
+& $python -I -B -X utf8 ci/wake-replay.py $model --worker dist/win-unpacked/resources/app.asar.unpacked/voice-wake.py
+& $python -I -B -X utf8 ci/voice-mic-check.py $model --worker dist/win-unpacked/resources/app.asar.unpacked/voice-wake.py
+```
+
+Replay requires pwsh, Microsoft Irina and Microsoft Pavel. It synthesizes 32 phrases at five speeds per voice in memory. The previous packaged worker missed five isolated name calls and activated once on «космодром». The revised worker passed 50 addressed and 270 negative cases on this machine. This is a tuning set, not an estimate of real-world accuracy. The separate mic check requires explicit input and makes no desktop actions. Real speech, sleep/resume, and live control remain unverified.
+
+In the Chromium fixture, a voice desktop draft required a user click in Koswork. Only one dispatch was allowed per card. Cancellation for the same project and request was readable locally, unrelated results were ignored. Closing the card does not stop native execution. Use Stop in the Koswork window.
