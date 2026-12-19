@@ -10,6 +10,7 @@ import {
   type Recognition
 } from "./browser-recognition";
 import { playBrowserSpeech, stopBrowserSpeech, stopVoicePlayback } from "./browser-playback";
+import { answerLocal, localCommand } from "./local-commands";
 import { recognizeVoiceIntent } from "./voice-intents-core";
 import {
   applyVoiceAgentEvent,
@@ -40,6 +41,7 @@ type Timing = {
 };
 
 export function VoiceAssistant({
+  recognitionSource = browserRecognition,
   onClose,
   onSend,
   onReconnect,
@@ -53,6 +55,8 @@ export function VoiceAssistant({
   reply,
   error
 }: {
+  /** Session-scoped recognizer. A desktop STT bridge must support abort and final results. */
+  recognitionSource?: typeof browserRecognition;
   onClose: () => void;
   onSend: (text: string) => Promise<void>;
   onReconnect: (signal: AbortSignal) => Promise<void>;
@@ -89,6 +93,7 @@ export function VoiceAssistant({
   const [taskConfirmation, setTaskConfirmation] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [text, setText] = useState("");
+  const [alarm, setAlarm] = useState<{ deadline: number; done: boolean } | null>(null);
   const [notice, setNotice] = useState("");
   const [timing, setTiming] = useState<Timing>();
   const [checkingLink, setCheckingLink] = useState(false);
@@ -181,8 +186,10 @@ export function VoiceAssistant({
   });
 
   useEffect(() => {
+    setAvailable(Boolean(recognitionSource()));
+  }, [recognitionSource]);
+  useEffect(() => {
     alive.current = true;
-    setAvailable(Boolean(browserRecognition()));
     dialog.current?.showModal();
     const devices = navigator.mediaDevices;
     const deviceChanged = () => pauseForDeviceChange();
@@ -339,11 +346,46 @@ export function VoiceAssistant({
     );
   }
 
+  const onAlarm = useEffectEvent((deadline: number) => {
+    if (!alive.current || alarm?.deadline !== deadline || alarm.done) return;
+    setAlarm({ deadline, done: true });
+    // Never cut off dictation or a reply, or unmute a paused call.
+    if (
+      !listening &&
+      !speaking &&
+      !waiting &&
+      !busy &&
+      !confirming &&
+      call === "idle" &&
+      machineRef.current.state === "idle"
+    )
+      speak("Время вышло.", "Время вышло.");
+  });
+  useEffect(() => {
+    if (!alarm || alarm.done) return;
+    const timeout = setTimeout(
+      () => onAlarm(alarm.deadline),
+      Math.max(0, alarm.deadline - Date.now())
+    );
+    return () => clearTimeout(timeout);
+  }, [alarm]);
+
   function handlePhrase(content: string, timestamps: Timing) {
     setText(content);
     setTiming(timestamps);
     if (machineRef.current.state === "link_lost") {
       setNotice("Связь потеряна. Фраза не отправлена. Дождитесь восстановления.");
+      return;
+    }
+    const command = localCommand(content);
+    if (command) {
+      transition({ type: "local_handled" });
+      const result = answerLocal(command, Date.now(), alarm?.deadline ?? null);
+      if (result.deadline === null) setAlarm(null);
+      else if (command.kind === "start" && result.deadline !== alarm?.deadline)
+        setAlarm({ deadline: result.deadline, done: false });
+      setNotice(result.answer);
+      speak(result.answer, result.answer);
       return;
     }
     const recognized = recognizeVoiceIntent(content);
@@ -423,7 +465,7 @@ export function VoiceAssistant({
   function listen() {
     if (machineRef.current.state === "link_lost") return;
     if (recognition.current || pending.current || latest.current.busy || confirming) return;
-    const Constructor = browserRecognition();
+    const Constructor = recognitionSource();
     if (!Constructor) return;
     stopVoicePlayback();
     stop();
@@ -607,6 +649,26 @@ export function VoiceAssistant({
         </p>
       )}
       {!canSend && !busy && <p role="status">Отправьте или очистите черновик перед разговором.</p>}
+      {alarm && (
+        <section aria-label="Таймер помощника">
+          <span role="status">
+            {alarm.done
+              ? "Время вышло."
+              : "Таймер до " +
+                new Date(alarm.deadline).toLocaleTimeString("ru-RU") +
+                " · Пока открыто окно помощника"}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setAlarm(null);
+              setNotice(alarm.done ? "" : "Таймер отменён.");
+            }}
+          >
+            {alarm.done ? "Закрыть таймер" : "Отменить таймер"}
+          </button>
+        </section>
+      )}
       {text && <blockquote>{text}</blockquote>}
       {(notice || error) && <p role="status">{notice || error}</p>}
       {taskConfirmation !== null && (
