@@ -31,6 +31,10 @@ async function run() {
   await new Promise((resolve) => otherServer.listen(0, "127.0.0.1", resolve));
   const server = http.createServer((request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
+    if (["/worker-a", "/worker-b"].includes(request.url)) {
+      response.end("<h1>" + request.url + "</h1><input value='original'>");
+      return;
+    }
     if (request.url === "/deep") {
       response.end(`<!doctype html><body style="margin:20px"><h1>Complex fixture</h1>
         <div id="host"></div><div id="closed"></div>
@@ -622,6 +626,43 @@ async function run() {
     assert.equal(boundedSource.total_characters, 256000);
     assert.equal(boundedSource.source_truncated, true);
     assert.equal(boundedSource.complete_document, false);
+    for (const tab of engine.state().tabs.slice(1)) await engine.close(tab.id, true);
+    const pair = async (urls, labels) => {
+      const handles = [];
+      for (const address of urls) {
+        const tab = await engine.open(address);
+        await tab.view.webContents.ready;
+        await tab.view.webContents.page.locator("h1").first().waitFor({ timeout: 10000 });
+        handles.push(tab);
+      }
+      const selected = engine.state().active;
+      const results = await Promise.all(
+        handles.map((tab) =>
+          engine.tabReader(
+            tab.id,
+            abort
+          )({ kind: "browser_read_text", offset_utf16: 0, expected_version: null })
+        )
+      );
+      assert.equal(engine.state().active, selected);
+      results.forEach((r, i) => {
+        assert.equal(r.tab_id, handles[i].id);
+        assert.ok(!r.content.includes(labels[1 - i]));
+        assert.ok(r.content.replace(/\s+/g, " ").includes(labels[i]), labels[i]);
+        assert.equal(new URL(r.url).hostname, new URL(urls[i]).hostname);
+      });
+      return handles;
+    };
+    const local = await pair([url + "worker-a", url + "worker-b"], ["worker-a", "worker-b"]);
+    await local[0].view.webContents.page.locator("input").fill("");
+    await assert.rejects(engine.close(local[0].id), /BROWSER_DIRTY_TAB/);
+    for (const tab of local) await engine.close(tab.id, true);
+    const publicRead = process.env.KOSWORK_PUBLIC_READ_SMOKE === "1";
+    if (publicRead)
+      await pair(
+        ["https://www.iana.org/", "https://www.w3.org/"],
+        ["Management of the DNS Root Zone", "Making the web work"]
+      );
     const preview = await browser.newPage({ viewport: { width: 1280, height: 840 } });
     await preview.addInitScript(() => {
       const state = {
@@ -983,6 +1024,8 @@ async function run() {
         engine: "real headless Chromium CDP via fixture adapter",
         model: "fixture only, no paid calls",
         verified_form: received,
+        parallel_local_reads: 2,
+        public_reads: publicRead ? 2 : 0,
         form_submissions: submissions,
         challenge: "two manual resumes, no extra model step, stale click blocked",
         first_party_search:

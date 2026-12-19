@@ -67,3 +67,22 @@ test("a released tab has no owner until claimed again", () => {
   ownership.claim("tab-a", OWNERS.HUMAN, "local-user");
   assert.equal(ownership.get("tab-a").owner, "human");
 });
+
+test("settled queues release their tab and forgotten work cannot resurrect it", async () => {
+  const q = createTabOwnership();
+  q.claim("a", OWNERS.AGENT, "one");
+  const run = (fn) => q.enqueue("a", OWNERS.AGENT, "one", "read", fn);
+  await assert.rejects(
+    run(() => {
+      throw Error("cancel");
+    }),
+    /cancel/
+  );
+  assert.equal(q.pending("a"), false);
+  const late = run(() => {
+    q.forget("a");
+    return 1;
+  });
+  await assert.rejects(late, /BROWSER_STALE/);
+  assert.deepEqual(q.list(), []);
+});

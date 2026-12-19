@@ -1503,3 +1503,35 @@ test("reload after a foreground renderer crash creates a fresh view with the sam
     false
   );
 });
+
+test("parallel read grants are document-bound, cancellable and protect busy renderers", async (t) => {
+  const { engine } = fixture(t);
+  const a = await engine.open("https://example.test/a"),
+    b = await engine.open("https://example.test/b");
+  const stop = new AbortController();
+  const readA = engine.tabReader(a.id, stop.signal),
+    readB = engine.tabReader(b.id, stop.signal);
+  const action = { kind: "browser_read_text", offset_utf16: 0, expected_version: null };
+  await assert.rejects(readA({ kind: "browser_click", ref: "e1" }), /ACTION_INVALID/);
+  const hold = Promise.withResolvers(),
+    started = Promise.withResolvers();
+  a.view.webContents.readerHook = () => {
+    started.resolve();
+    return hold.promise;
+  };
+  const pending = readA(action);
+  await started.promise;
+  await assert.rejects(readA(action), /TAB_OWNED/);
+  assert.equal((await readB(action)).tab_id, b.id);
+  await engine.open("https://example.test/c");
+  await engine.open("https://example.test/d");
+  assert.ok(a.view);
+  await assert.rejects(readB(action), /STALE/);
+  stop.abort();
+  hold.resolve();
+  await assert.rejects(pending, /STOPPED/);
+  assert.equal(a.reading, false);
+  const later = engine.tabReader(a.id, new AbortController().signal);
+  engine.cancel();
+  await assert.rejects(later(action), /STOPPED/);
+});
