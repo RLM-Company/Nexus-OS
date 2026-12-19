@@ -8,6 +8,7 @@ import { ChatResponse } from "./chat-response";
 import { Pet } from "./pet";
 import { WorkspaceIcon as Icon } from "./workspace-icons";
 import { prepareChatImage } from "./prepare-chat-image";
+import { readStudioAgentDraft, writeStudioAgentDraft } from "./studio-agent-drafts";
 import "./studio-agent.css";
 const modes = {
   sites: {
@@ -118,7 +119,9 @@ export function AgentRoom({
   const viewer = useRef<HTMLDialogElement>(null);
   const spec = modes[mode],
     [tools, setTools] = useState(false),
-    [draft, setDraft] = useState(() => (roomKey && drafts?.get(roomKey)) || ""),
+    [draft, setDraft] = useState(
+      () => (roomKey && drafts?.get(roomKey)) || readStudioAgentDraft(roomKey) || ""
+    ),
     [turns, setTurns] = useState<Turn[]>([]),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -137,11 +140,15 @@ export function AgentRoom({
     abort = useRef<AbortController | null>(null),
     last = useRef<HTMLDivElement>(null),
     pending = useRef({ data: "", id: "" });
-  // Text only, kept for this page lifetime. An unmounted request cannot erase a newer draft.
+  // Text only. Keep the in-memory map for this page and the bounded copy for
+  // reload recovery. An unmounted request cannot erase a newer draft.
   useEffect(() => {
-    if (!drafts || !roomKey) return;
-    if (draft) drafts.set(roomKey, draft);
-    else drafts.delete(roomKey);
+    if (!roomKey) return;
+    if (drafts) {
+      if (draft) drafts.set(roomKey, draft);
+      else drafts.delete(roomKey);
+    }
+    writeStudioAgentDraft(roomKey, draft);
   }, [draft, drafts, roomKey]);
   useEffect(() => {
     try {
