@@ -464,7 +464,7 @@ const wake = voiceRuntime.createWake({
       !mainWindow.isDestroyed() &&
       !mainWindow.webContents.isDestroyed()
     ) {
-      if (["wake", "clock", "date"].includes(status)) revealWindow();
+      if (!["ready", "off", "timeout", "error"].includes(status)) revealWindow();
       mainWindow.webContents.send("kosmora:wake-status", status);
     }
   }
@@ -496,7 +496,7 @@ ipcMain.handle("kosmora:wake", async (event, name) => {
     cancelId: 0,
     message: "Ждать обращения «" + name + "» в том числе в свёрнутом окне?",
     detail:
-      "Локальное распознавание на этом ПК до первого обращения или 30 минут. Звук не сохраняется. Остановить можно через значок Kosmora в трее."
+      "Локальное распознавание на этом ПК до одной команды или 30 минут. После имени ожидает команду до 8 секунд. Звук не сохраняется. Остановить можно через значок Kosmora в трее."
   });
   if (result.response !== 1 || id !== wakeAttempt || !tray || !isTrustedRemoteEvent(event))
     return "off";

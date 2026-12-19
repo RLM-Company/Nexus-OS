@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
-import { answerLocal } from "./local-commands";
+import { useEffect, useState, useEffectEvent } from "react";
+import type { LocalCommand } from "./local-commands";
 import styles from "./voice-assistant.module.css";
 
 type WakeBridge = {
@@ -15,20 +15,34 @@ export function useDesktopWake() {
 export function DesktopWake({
   bridge,
   name,
-  dirty
+  dirty,
+  onCommand,
+  disabled
 }: {
   bridge: WakeBridge;
   name: string;
   dirty: boolean;
+  disabled: boolean;
+  onCommand: (command: LocalCommand) => void;
 }) {
   const [state, setState] = useState("off");
   const [message, setMessage] = useState("");
-  const active = ["pending", "starting", "ready"].includes(state);
+  const active = ["pending", "starting", "ready", "prompt"].includes(state);
+  const respond = useEffectEvent((command: LocalCommand) => onCommand(command));
   useEffect(() => {
     const unsubscribe = bridge.subscribe((status) => {
       setState(status);
-      if (status === "clock" || status === "date")
-        setMessage(answerLocal({ kind: status }, Date.now(), null).answer);
+      if (
+        status === "clock" ||
+        status === "date" ||
+        status === "remaining" ||
+        status === "cancel" ||
+        status === "help"
+      )
+        respond({ kind: status });
+      else if (/^timer-(60|120|300|600|900|1800|3600)$/.test(status))
+        respond({ kind: "start", seconds: Number(status.slice(6)) });
+      else if (status === "timeout") setMessage("Не услышал команду. Микрофон выключен.");
       else if (status === "wake") setMessage("Я здесь. Микрофон выключен.");
       else if (status === "error")
         setMessage("Проверьте микрофон, языковую модель и поддержку имени.");
@@ -56,21 +70,28 @@ export function DesktopWake({
   return (
     <>
       <small>
-        Windows · Локально до первого обращения или 30 минут, даже в свёрнутом окне. Скажите «{name}
-        , который час?» или «{name}, какое сегодня число?».
+        Windows · Локально до одной команды или 30 минут, даже в свёрнутом окне. Скажите «{name},
+        который час?» или «{name}, таймер на пять минут». Можно назвать имя и сказать команду в
+        течение 8 секунд.
       </small>
       {!russian && <small>Для локального режима выберите имя на русском.</small>}
       <div className={styles.actions}>
         <button
           type="button"
-          disabled={state === "pending" || (!active && (dirty || !russian))}
+          disabled={state === "pending" || (!active && (disabled || dirty || !russian))}
           onClick={() => void toggle()}
         >
           {active ? "Отключить ожидание" : "Ждать в фоне"}
         </button>
       </div>
       <p role="status">
-        {state === "ready" ? "Микрофон включён · " + name : active ? "Подключение…" : message}
+        {state === "prompt"
+          ? "Слушаю команду · до 8 секунд"
+          : state === "ready"
+            ? "Микрофон включён · " + name
+            : active
+              ? "Подключение…"
+              : message}
       </p>
     </>
   );

@@ -68,3 +68,32 @@ test("background lease expires without restarting", async () => {
   assert.equal(children.length, 1);
   assert.ok(children[0].killed);
 });
+
+test("name followed by one local command is one bounded session", () => {
+  const { wake, children, signals } = fixture();
+  wake.start("Космора");
+  children[0].stdout.write("ready\nprompt\n");
+  assert.ok(wake.active());
+  children[0].stdout.write("timer-300\ncancel\n");
+  assert.deepEqual(signals, ["ready", "prompt", "timer-300"]);
+  assert.equal(wake.active(), false);
+});
+test("prompt cannot extend its window or forward unapproved durations", () => {
+  for (const code of ["prompt", "timer-0", "timer-301", "timer-Infinity", "draft"]) {
+    const { wake, children, signals } = fixture();
+    wake.start("Луна");
+    children[0].stdout.write("ready\nprompt\n" + code + "\n");
+    assert.deepEqual(signals, ["ready", "prompt", "error"]);
+  }
+});
+test("timeout or manual stop after name suppresses late actions", () => {
+  for (const code of ["timeout", "off"]) {
+    const { wake, children, signals } = fixture();
+    wake.start("Луна");
+    children[0].stdout.write("ready\nprompt\n");
+    if (code === "timeout") children[0].stdout.write("timeout\n");
+    else wake.stop();
+    children[0].stdout.write("clock\n");
+    assert.deepEqual(signals, ["ready", "prompt", code]);
+  }
+});

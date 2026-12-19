@@ -31,6 +31,7 @@ function createWake({ notify, launch = spawn, resolve = runtime, timeout = 30 * 
     if (!child) return;
     current = null;
     clearTimeout(child.deadline);
+    clearTimeout(child.followup);
     child.stdin.destroy();
     child.kill();
     notify(signal);
@@ -44,6 +45,7 @@ function createWake({ notify, launch = spawn, resolve = runtime, timeout = 30 * 
       stdio: ["pipe", "pipe", "ignore"]
     });
     current = child;
+    let prompted = false;
     let buffer = "",
       ready = false;
     const fail = () => {
@@ -65,7 +67,33 @@ function createWake({ notify, launch = spawn, resolve = runtime, timeout = 30 * 
         if (!ready && msg === "ready") {
           ready = true;
           notify("ready");
-        } else if (ready && ["wake", "clock", "date"].includes(msg)) stop(msg);
+        } else if (ready && !prompted && msg === "prompt") {
+          prompted = true;
+          clearTimeout(child.followup);
+          child.followup = setTimeout(() => {
+            if (current === child) stop("timeout");
+          }, 9000);
+          notify("prompt");
+        } else if (
+          ready &&
+          ([
+            "wake",
+            "clock",
+            "date",
+            "help",
+            "remaining",
+            "cancel",
+            "timer-60",
+            "timer-120",
+            "timer-300",
+            "timer-600",
+            "timer-900",
+            "timer-1800",
+            "timer-3600"
+          ].includes(msg) ||
+            (prompted && msg === "timeout"))
+        )
+          stop(msg);
         else return fail();
       }
     });

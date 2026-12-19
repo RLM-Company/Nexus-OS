@@ -66,3 +66,11 @@ describe("manually activated voice shortcuts", () => {
     });
   });
 });
+
+it("uses spoken Russian units and a single final period", () => {
+  expect(answerLocal({ kind: "remaining" }, 0, 3721000).answer).toBe(
+    "На таймере 1 час 2 минуты 1 секунда."
+  );
+  expect(answerLocal({ kind: "remaining" }, 0, 300000).answer).toBe("На таймере 5 минут.");
+  expect(answerLocal({ kind: "date" }, 0, null).answer).not.toContain("..");
+});

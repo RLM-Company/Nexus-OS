@@ -109,6 +109,23 @@ export function localCommand(text: string, name?: string): LocalCommand | null {
   return seconds ? { kind: "start", seconds } : { kind: "invalid" };
 }
 
+function remainingTime(seconds: number) {
+  const parts: string[] = [];
+  const plural = new Intl.PluralRules("ru");
+  for (const [size, one, few, many] of [
+    [3600, "час", "часа", "часов"],
+    [60, "минута", "минуты", "минут"],
+    [1, "секунда", "секунды", "секунд"]
+  ] as const) {
+    const n = Math.floor(seconds / size);
+    seconds %= size;
+    if (!n) continue;
+    const form = plural.select(n);
+    parts.push(n + " " + (form === "one" ? one : form === "few" ? few : many));
+  }
+  return "На таймере " + parts.join(" ") + ".";
+}
+
 export function answerLocal(cmd: LocalCommand, now: number, deadline: number | null) {
   const date = new Date(now);
   const active = deadline !== null && deadline > now;
@@ -121,12 +138,14 @@ export function answerLocal(cmd: LocalCommand, now: number, deadline: number | n
     case "date":
       return keep(
         "Сегодня " +
-          date.toLocaleDateString("ru-RU", {
-            weekday: "long",
-            day: "numeric",
-            month: "long",
-            year: "numeric"
-          }) +
+          date
+            .toLocaleDateString("ru-RU", {
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+              year: "numeric"
+            })
+            .replace(/\s*г\.?$/u, " года") +
           "."
       );
     case "help":
@@ -138,7 +157,7 @@ export function answerLocal(cmd: LocalCommand, now: number, deadline: number | n
     case "remaining":
       return keep(
         active
-          ? "Осталось " + Math.ceil((deadline - now) / 1000) + " сек."
+          ? remainingTime(Math.ceil((deadline - now) / 1000))
           : deadline === null
             ? "Таймер не запущен."
             : "Время вышло."

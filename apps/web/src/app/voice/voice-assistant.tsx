@@ -12,7 +12,7 @@ import {
 } from "./browser-recognition";
 import { playBrowserSpeech, stopBrowserSpeech, stopVoicePlayback } from "./browser-playback";
 import { defaultName, validName, wakePhrase } from "./activation";
-import { answerLocal, localCommand } from "./local-commands";
+import { answerLocal, localCommand, type LocalCommand } from "./local-commands";
 import { recognizeVoiceIntent } from "./voice-intents-core";
 import {
   applyVoiceAgentEvent,
@@ -187,7 +187,7 @@ export function VoiceAssistant({
     onClose();
   });
 
-  function speak(answer: string, unavailable = "Ответ доступен в чате.") {
+  function speak(answer: string, unavailable = "Ответ доступен в чате.", localOnly = false) {
     if (machineRef.current.state === "link_lost") return;
     if (machineRef.current.state !== "idle" && machineRef.current.state !== "executing") stop();
     transition({ type: "speak_started" });
@@ -195,6 +195,7 @@ export function VoiceAssistant({
     const current = playBrowserSpeech(
       answer.replace(/```[\s\S]*?```/g, " Код приведён в чате. ").slice(0, 12000),
       {
+        localOnly,
         onStart: () => {
           if (alive.current)
             setTiming((item) => (item?.reply ? { ...item, spoken: performance.now() } : item));
@@ -405,7 +406,7 @@ export function VoiceAssistant({
       call === "idle" &&
       machineRef.current.state === "idle"
     )
-      speak("Время вышло.", "Время вышло.");
+      speak("Время вышло.", "Время вышло.", Boolean(desktopWake));
   });
   useEffect(() => {
     if (!alarm || alarm.done) return;
@@ -415,6 +416,19 @@ export function VoiceAssistant({
     );
     return () => clearTimeout(timeout);
   }, [alarm]);
+
+  function runLocal(command: LocalCommand, desktop = false) {
+    const result = answerLocal(command, Date.now(), alarm?.deadline ?? null);
+    if (result.deadline === null) setAlarm(null);
+    else if (command.kind === "start" && result.deadline !== alarm?.deadline)
+      setAlarm({ deadline: result.deadline, done: false });
+    const answer =
+      desktop && command.kind === "help"
+        ? "Спросите время или дату, поставьте таймер на пять минут или скажите «Отмени таймер»."
+        : result.answer;
+    setNotice(answer);
+    speak(answer, answer, desktop);
+  }
 
   function handlePhrase(content: string, timestamps: Timing, addressed: boolean) {
     setText(content);
@@ -426,12 +440,7 @@ export function VoiceAssistant({
     const command = localCommand(content, addressed ? "" : name);
     if (command) {
       transition({ type: "local_handled" });
-      const result = answerLocal(command, Date.now(), alarm?.deadline ?? null);
-      if (result.deadline === null) setAlarm(null);
-      else if (command.kind === "start" && result.deadline !== alarm?.deadline)
-        setAlarm({ deadline: result.deadline, done: false });
-      setNotice(result.answer);
-      speak(result.answer, result.answer);
+      runLocal(command);
       return;
     }
     const recognized = recognizeVoiceIntent(content, addressed ? "" : name);
@@ -712,7 +721,13 @@ export function VoiceAssistant({
           </div>
           {nameStatus && <small role="status">{nameStatus}</small>}
           {desktopWake ? (
-            <DesktopWake bridge={desktopWake} name={name} dirty={draftName !== name} />
+            <DesktopWake
+              onCommand={(cmd) => runLocal(cmd, true)}
+              disabled={speaking || busy || waiting || confirming || !!taskConfirmation}
+              bridge={desktopWake}
+              name={name}
+              dirty={draftName !== name}
+            />
           ) : (
             <>
               <small>
