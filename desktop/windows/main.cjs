@@ -452,6 +452,64 @@ async function openRoute(route) {
 
 const voiceRuntime = require("./voice-wake.cjs");
 let wakeAttempt = 0;
+let dialogAttempt = 0;
+function endVoiceDialog() {
+  dialogAttempt++;
+  voiceDialog.close();
+}
+function foregroundVoice() {
+  return (
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    !mainWindow.webContents.isDestroyed() &&
+    mainWindow.isVisible() &&
+    !mainWindow.isMinimized() &&
+    mainWindow.isFocused()
+  );
+}
+const voiceDialog = require("./voice-dialog.cjs").createDialog({
+  notify(event) {
+    if (
+      isQuitting ||
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      mainWindow.webContents.isDestroyed()
+    )
+      return;
+    if (voiceDialog.active() && !foregroundVoice()) return endVoiceDialog();
+    mainWindow.webContents.send("kosmora:voice-dialog-event", event);
+  }
+});
+ipcMain.handle("kosmora:voice-dialog", async (event, action) => {
+  if (!isTrustedRemoteEvent(event)) return false;
+  if (action === "close") {
+    endVoiceDialog();
+    return true;
+  }
+  if (!foregroundVoice() || wake.active()) return false;
+  if (action !== "start") return voiceDialog.mode(action);
+  if (voiceDialog.active() || !voiceRuntime.runtime()) return false;
+  const id = ++dialogAttempt;
+  const result = await dialog.showMessageBox(mainWindow, {
+    type: "question",
+    title: "Голосовой разговор",
+    buttons: ["Отмена", "Начать разговор"],
+    defaultId: 0,
+    cancelId: 0,
+    message: "Разрешить диалог через микрофон на 15 минут?",
+    detail:
+      "Речь распознаётся на ПК. Обычные фразы автоматически отправляются в текущий чат и могут расходовать токены. При озвучивании доступны только команды прерывания. При потере фокуса разговор завершится."
+  });
+  if (
+    result.response !== 1 ||
+    id !== dialogAttempt ||
+    !isTrustedRemoteEvent(event) ||
+    !foregroundVoice() ||
+    wake.active()
+  )
+    return false;
+  return voiceDialog.start();
+});
 const wake = voiceRuntime.createWake({
   notify(status) {
     if (tray && !tray.isDestroyed()) {
@@ -470,16 +528,19 @@ const wake = voiceRuntime.createWake({
   }
 });
 function stopWake() {
+  endVoiceDialog();
   wakeAttempt++;
   wake.stop();
 }
 ipcMain.handle("kosmora:wake", async (event, name) => {
   if (!isTrustedRemoteEvent(event)) return "unavailable";
   if (name === null) {
-    stopWake();
+    wakeAttempt++;
+    wake.stop();
     return "off";
   }
   if (
+    voiceDialog.active() ||
     !voiceRuntime.valid(name) ||
     !voiceRuntime.runtime() ||
     !tray ||
@@ -498,7 +559,13 @@ ipcMain.handle("kosmora:wake", async (event, name) => {
     detail:
       "Локальное распознавание на этом ПК до одной команды или 30 минут. После имени ожидает команду до 8 секунд. Звук не сохраняется. Остановить можно через значок Kosmora в трее."
   });
-  if (result.response !== 1 || id !== wakeAttempt || !tray || !isTrustedRemoteEvent(event))
+  if (
+    result.response !== 1 ||
+    voiceDialog.active() ||
+    id !== wakeAttempt ||
+    !tray ||
+    !isTrustedRemoteEvent(event)
+  )
     return "off";
   return wake.start(name) ? "starting" : "unavailable";
 });
@@ -1464,6 +1531,9 @@ async function createMainWindow() {
   installNavigationGuards(mainWindow);
   if (savedWindow.maximized) mainWindow.maximize();
   mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.on("blur", () => voiceDialog.close());
+  mainWindow.on("hide", endVoiceDialog);
+  mainWindow.on("minimize", endVoiceDialog);
   mainWindow.on("resize", deferWindowState);
   mainWindow.on("move", deferWindowState);
   mainWindow.on("close", (event) => {

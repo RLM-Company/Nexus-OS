@@ -25,6 +25,12 @@ if (window.location.protocol === "https:" || window.location.protocol === "http:
   contextBridge.exposeInMainWorld(
     "kosmoraWake",
     Object.freeze({
+      dialog: (action) => ipcRenderer.invoke("kosmora:voice-dialog", action),
+      onDialog: (listener) => {
+        const handler = (_event, message) => listener(message);
+        ipcRenderer.on("kosmora:voice-dialog-event", handler);
+        return () => ipcRenderer.removeListener("kosmora:voice-dialog-event", handler);
+      },
       set: (name) => ipcRenderer.invoke("kosmora:wake", name),
       subscribe: (listener) => {
         const handler = (_event, status) => listener(status);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { DesktopWake, useDesktopWake } from "./desktop-wake";
+import { type DialogEvent, DesktopWake, useDesktopWake } from "./desktop-wake";
 import { VoiceOrb } from "../ui/kosmora-controls";
 import { WorkspaceIcon } from "../workspace-icons";
 import {
@@ -92,6 +92,30 @@ export function VoiceAssistant({
   const [available, setAvailable] = useState(false);
   const [call, setCall] = useState<"idle" | "active" | "muted">("idle");
   const desktopWake = useDesktopWake();
+  const native = desktopWake?.onDialog ? desktopWake.dialog : undefined;
+  const [nativeState, setNativeState] = useState<"off" | "loading" | "ready">("off");
+  const nativeActive = useRef(false);
+  const [turn, setTurn] = useState(0);
+  function closeNative() {
+    if (!nativeActive.current) return;
+    nativeActive.current = false;
+    setNativeState("off");
+    void native?.("close").catch(() => {});
+  }
+  async function beginNative() {
+    if (!native || nativeActive.current) return;
+    stop();
+    setNotice("");
+    nativeActive.current = true;
+    setNativeState("loading");
+    const ok = await native("start").catch(() => false);
+    if (!ok && alive.current && nativeActive.current) {
+      closeNative();
+      setNotice(
+        "Разговор не начат. Проверьте локальный модуль, фокус окна и разрешение микрофона."
+      );
+    }
+  }
   const nameKey = ownerScope ? "kosmora:voice-name.v1:" + ownerScope : null;
   const [name, setName] = useState(defaultName);
   const [draftName, setDraftName] = useState(defaultName);
@@ -169,6 +193,7 @@ export function VoiceAssistant({
   }
 
   function finishCall() {
+    closeNative();
     reconnecting.current?.abort();
     reconnecting.current = null;
     setCheckingLink(false);
@@ -195,7 +220,7 @@ export function VoiceAssistant({
     const current = playBrowserSpeech(
       answer.replace(/```[\s\S]*?```/g, " Код приведён в чате. ").slice(0, 12000),
       {
-        localOnly,
+        localOnly: localOnly || nativeActive.current,
         onStart: () => {
           if (alive.current)
             setTiming((item) => (item?.reply ? { ...item, spoken: performance.now() } : item));
@@ -272,6 +297,10 @@ export function VoiceAssistant({
   }, [error]);
 
   function loseConnection(reason: string) {
+    if (nativeActive.current) {
+      closeNative();
+      setCall("idle");
+    }
     transition({ type: "link_lost", reason });
     sendGeneration.current++;
     pending.current = false;
@@ -617,9 +646,101 @@ export function VoiceAssistant({
     document.addEventListener("visibilitychange", changed);
     return () => document.removeEventListener("visibilitychange", changed);
   }, []);
+  const nativeEvent = useEffectEvent((event: DialogEvent) => {
+    if (!alive.current || !nativeActive.current) return;
+    if (event.kind === "ready") {
+      setNativeState("ready");
+      setCall("active");
+      return;
+    }
+    if (event.kind === "interrupt") {
+      if (speaking && call === "active") stop();
+      return;
+    }
+    if (event.kind === "text") {
+      setListening(false);
+      setTurn((t) => t + 1);
+      if (
+        call !== "active" ||
+        !listening ||
+        speaking ||
+        waiting ||
+        busy ||
+        !canSend ||
+        linkLost ||
+        confirming ||
+        taskConfirmation !== null ||
+        document.hidden
+      )
+        return;
+      transition({ type: "speech_ended", transcript: event.text });
+      handlePhrase(event.text, { recognized: performance.now() }, false);
+      return;
+    }
+    finishCall();
+    if (event.kind === "timeout") setNotice("Время ожидания истекло. Микрофон выключен.");
+    if (event.kind === "error")
+      setNotice("Не удалось распознать речь. Проверьте устройство ввода.");
+  });
+  useEffect(() => {
+    if (!desktopWake?.onDialog) return;
+    const unsubscribe = desktopWake.onDialog((event) => nativeEvent(event));
+    return () => {
+      unsubscribe();
+      if (nativeActive.current) {
+        nativeActive.current = false;
+        void desktopWake.dialog?.("close").catch(() => {});
+      }
+    };
+  }, [desktopWake]);
+  useEffect(() => {
+    if (!native || nativeState !== "ready") return;
+    const mode =
+      call !== "active" || linkLost || waiting || busy || confirming || taskConfirmation !== null
+        ? "pause"
+        : speaking
+          ? "interrupt"
+          : canSend
+            ? "listen"
+            : "pause";
+    let cancelled = false;
+    function sendMode() {
+      if (!nativeActive.current || !native) return;
+      setListening(mode === "listen");
+      if (mode === "listen") {
+        transition({ type: "mic_granted" });
+        transition({ type: "speech_started" });
+      }
+      void native(mode)
+        .catch(() => false)
+        .then((ok) => {
+          if (!ok && !cancelled) nativeEvent({ kind: "error" });
+        });
+    }
+    const delay = mode === "listen" ? setTimeout(sendMode, 300) : null;
+    if (!delay) sendMode();
+    return () => {
+      cancelled = true;
+      if (delay) clearTimeout(delay);
+    };
+  }, [
+    native,
+    nativeState,
+    call,
+    linkLost,
+    waiting,
+    busy,
+    confirming,
+    taskConfirmation,
+    speaking,
+    canSend,
+    turn
+  ]);
+
   const listenNext = useEffectEvent(() => listen(byName));
   useEffect(() => {
     if (
+      nativeState !== "off" ||
       call !== "active" ||
       linkLost ||
       !available ||
@@ -636,6 +757,7 @@ export function VoiceAssistant({
     const rearm = setTimeout(() => listenNext(), 250);
     return () => clearTimeout(rearm);
   }, [
+    nativeState,
     call,
     linkLost,
     available,
@@ -764,7 +886,26 @@ export function VoiceAssistant({
         </details>
       )}
       <section aria-label="Звонок помощнику">
-        {call === "idle" ? (
+        {call === "idle" && native ? (
+          <div className={styles.actions}>
+            <button
+              type="button"
+              disabled={
+                nativeState === "loading" ||
+                linkLost ||
+                !canSend ||
+                busy ||
+                waiting ||
+                speaking ||
+                confirming ||
+                taskConfirmation !== null
+              }
+              onClick={() => void beginNative()}
+            >
+              {nativeState === "loading" ? "Подключение…" : "Позвонить помощнику"}
+            </button>
+          </div>
+        ) : call === "idle" ? (
           <button
             type="button"
             disabled={
@@ -791,7 +932,9 @@ export function VoiceAssistant({
                 ? "Микрофон выключен"
                 : byName
                   ? "Активация по имени · " + name
-                  : "Звонок активен"}
+                  : nativeActive.current && speaking
+                    ? "Скажите «Стоп», чтобы прервать ответ"
+                    : "Звонок активен"}
             </p>
             <div className={styles.actions}>
               <button

@@ -34,3 +34,11 @@ Links pin reference snapshots. Only the xarmaq grammar is adapted. Ship [the MIT
 | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/tree/5c2d86aa783709481a41b3a118e9faf75b67c11a)                         | Apache-2.0                     | Reference only                 |
 | [livekit/agents](https://github.com/livekit/agents/tree/35ad2fe58cfece5de1b05b0d4d8036a86267e4e2)                                 | Apache-2.0                     | Reference only                 |
 | [alphacep/vosk-api](https://github.com/alphacep/vosk-api/tree/62eff59f481bed86f32c16f0b5748902fee6a8f6)                           | Apache-2.0                     | Reference only                 |
+
+## Windows foreground conversation
+
+Use the same local Vosk environment as the wake pilot. The separate “Позвонить помощнику” button requires a native opt-in for up to 15 minutes. Stay in the foreground. The desktop client holds one Russian model per call. The Python worker opens the input stream only for listening or interruption detection. It saves no audio. A completed utterance goes through the existing voice intent and chat handlers. Ordinary questions use the current chat provider and may consume tokens. The wake-only consent grants no permission for this path.
+
+- While waiting for a chat reply the microphone pauses. During playback only стоп, тихо, замолчи, хватит and остановись can signal interruption. Wait for listening to resume before speaking the next request. Other speech during playback is discarded.
+- Mute invalidates the current turn. Closing, losing focus, minimizing, changing document, locking Windows, suspending or losing the worker ends the conversation. A 60-second capture timeout closes the session without sending partial speech. Reopening requires fresh consent. Previously submitted chat requests may still complete.
+- Verify with Node tests in desktop/windows/test/voice-dialog.test.cjs and Python unittest discovery for test_voice*.py. The development replay used synthetic Pavel/Irina WAV input through the worker and Node controller into the Chromium panel, with simulated IPC, chat response and speech output. It exercised two interruptions, three user phrases, two chat sends and a local date answer. No physical audio device, installed Electron build, live provider or real acoustic echo was tested in this replay.

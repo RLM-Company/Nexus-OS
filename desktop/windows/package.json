@@ -44,6 +44,8 @@
       "work-retry-guard.cjs",
       "computer-policy.cjs",
       "computer-preload.cjs",
+      "voice-dialog.cjs",
+      "voice-dialog.py",
       "voice-wake.cjs",
       "voice-wake.py",
       "computer-helper.ps1",
@@ -138,6 +140,7 @@
       "forma-journal.cjs"
     ],
     "asarUnpack": [
+      "voice-dialog.py",
       "voice-wake.py",
       "computer-helper.ps1"
     ],

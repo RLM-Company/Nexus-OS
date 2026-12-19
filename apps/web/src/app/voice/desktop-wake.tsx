@@ -3,7 +3,11 @@ import { useEffect, useState, useEffectEvent } from "react";
 import type { LocalCommand } from "./local-commands";
 import styles from "./voice-assistant.module.css";
 
+export type DialogEvent =
+  { kind: "text"; text: string } | { kind: "ready" | "error" | "timeout" | "off" | "interrupt" };
 type WakeBridge = {
+  dialog?: (action: "start" | "listen" | "interrupt" | "pause" | "close") => Promise<boolean>;
+  onDialog?: (cb: (event: DialogEvent) => void) => () => void;
   set: (name: string | null) => Promise<string>;
   subscribe: (fn: (status: string) => void) => () => void;
 };
