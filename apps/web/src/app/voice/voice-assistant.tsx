@@ -10,6 +10,7 @@ import {
   type Recognition
 } from "./browser-recognition";
 import { playBrowserSpeech, stopBrowserSpeech, stopVoicePlayback } from "./browser-playback";
+import { defaultName, validName, wakePhrase } from "./activation";
 import { answerLocal, localCommand } from "./local-commands";
 import { recognizeVoiceIntent } from "./voice-intents-core";
 import {
@@ -41,6 +42,7 @@ type Timing = {
 };
 
 export function VoiceAssistant({
+  ownerScope,
   recognitionSource = browserRecognition,
   onClose,
   onSend,
@@ -56,6 +58,7 @@ export function VoiceAssistant({
   error
 }: {
   /** Session-scoped recognizer. A desktop STT bridge must support abort and final results. */
+  ownerScope?: string | null;
   recognitionSource?: typeof browserRecognition;
   onClose: () => void;
   onSend: (text: string) => Promise<void>;
@@ -87,6 +90,45 @@ export function VoiceAssistant({
   latest.current = { onSend, canSend, busy };
   const [available, setAvailable] = useState(false);
   const [call, setCall] = useState<"idle" | "active" | "muted">("idle");
+  const nameKey = ownerScope ? "kosmora:voice-name.v1:" + ownerScope : null;
+  const [name, setName] = useState(defaultName);
+  const [draftName, setDraftName] = useState(defaultName);
+  const [nameStatus, setNameStatus] = useState("");
+  const [byName, setByName] = useState(false);
+  const [until, setUntil] = useState(0);
+  useEffect(() => {
+    let selected = defaultName;
+    try {
+      if (nameKey) selected = validName(localStorage.getItem(nameKey) ?? "") ?? defaultName;
+    } catch {
+      /* Session only */
+    }
+    setName(selected);
+    setDraftName(selected);
+  }, [nameKey]);
+  useEffect(() => {
+    if (!until) return;
+    if (call !== "active") {
+      setUntil(0);
+      return;
+    }
+    const expiry = setTimeout(() => setUntil(0), Math.max(0, until - performance.now()));
+    return () => clearTimeout(expiry);
+  }, [call, until]);
+  function saveName(value: string) {
+    const selected = validName(value);
+    if (!selected) return;
+    setName(selected);
+    setDraftName(selected);
+    setNameStatus("Имя действует до закрытия окна.");
+    if (nameKey)
+      try {
+        localStorage.setItem(nameKey, selected);
+        setNameStatus("Имя сохранено в этом браузере.");
+      } catch {
+        /* Session only */
+      }
+  }
   const [listening, setListening] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -133,6 +175,8 @@ export function VoiceAssistant({
     stop();
     setWaiting(false);
     setCall("idle");
+    setByName(false);
+    setUntil(0);
     setNotice("Звонок завершён.");
   }
 
@@ -370,14 +414,14 @@ export function VoiceAssistant({
     return () => clearTimeout(timeout);
   }, [alarm]);
 
-  function handlePhrase(content: string, timestamps: Timing) {
+  function handlePhrase(content: string, timestamps: Timing, addressed: boolean) {
     setText(content);
     setTiming(timestamps);
     if (machineRef.current.state === "link_lost") {
       setNotice("Связь потеряна. Фраза не отправлена. Дождитесь восстановления.");
       return;
     }
-    const command = localCommand(content);
+    const command = localCommand(content, addressed ? "" : name);
     if (command) {
       transition({ type: "local_handled" });
       const result = answerLocal(command, Date.now(), alarm?.deadline ?? null);
@@ -388,7 +432,7 @@ export function VoiceAssistant({
       speak(result.answer, result.answer);
       return;
     }
-    const recognized = recognizeVoiceIntent(content);
+    const recognized = recognizeVoiceIntent(content, addressed ? "" : name);
     if (recognized.matched) {
       transition({ type: "local_handled" });
       const { kind, payload } = recognized.intent;
@@ -462,7 +506,7 @@ export function VoiceAssistant({
     });
   }
 
-  function listen() {
+  function listen(named = false) {
     if (machineRef.current.state === "link_lost") return;
     if (recognition.current || pending.current || latest.current.busy || confirming) return;
     const Constructor = recognitionSource();
@@ -493,15 +537,27 @@ export function VoiceAssistant({
     instance.onresult = ({ results }) => {
       if (recognition.current !== instance) return;
       const result = results[results.length - 1];
-      const content = result?.[0]?.transcript?.trim();
-      if (!content || result?.isFinal === false) return;
+      const raw = result?.[0]?.transcript?.trim();
+      if (!raw || result?.isFinal === false) return;
       releaseRecording();
       setListening(false);
+      const now = performance.now();
+      const content = named ? wakePhrase(raw, name, until, now) : raw;
+      if (!content) {
+        transition({ type: "stop" });
+        setUntil(content === "" ? now + 8000 : 0);
+        return;
+      }
+      setUntil(0);
       transition({ type: "speech_ended", transcript: content });
-      handlePhrase(content, {
-        ...(speechEnd === undefined ? {} : { speechEnd }),
-        recognized: performance.now()
-      });
+      handlePhrase(
+        content,
+        {
+          ...(speechEnd === undefined ? {} : { speechEnd }),
+          recognized: performance.now()
+        },
+        named
+      );
     };
     const failed = (message: string) => {
       if (recognition.current !== instance) return;
@@ -511,7 +567,15 @@ export function VoiceAssistant({
       transition({ type: "mic_error", code: "RECOGNITION_FAILED" });
       setNotice(message);
     };
-    instance.onerror = ({ error }) => failed(recognitionNotice(error));
+    instance.onerror = ({ error }) => {
+      if (named && error === "no-speech" && recognition.current === instance) {
+        releaseRecording();
+        setListening(false);
+        transition({ type: "stop" });
+        return;
+      }
+      failed(recognitionNotice(error));
+    };
     instance.onend = () => failed(recognitionNotice("no-speech"));
     // Leave time after interrupting playback for its acoustic tail to clear.
     timer.current = setTimeout(
@@ -529,7 +593,20 @@ export function VoiceAssistant({
     );
   }
 
-  const listenNext = useEffectEvent(() => listen());
+  const pauseHidden = useEffectEvent(() => {
+    if (byName && call === "active" && document.hidden) {
+      releaseRecording();
+      setListening(false);
+      setUntil(0);
+      setCall("muted");
+    }
+  });
+  useEffect(() => {
+    const changed = () => pauseHidden();
+    document.addEventListener("visibilitychange", changed);
+    return () => document.removeEventListener("visibilitychange", changed);
+  }, []);
+  const listenNext = useEffectEvent(() => listen(byName));
   useEffect(() => {
     if (
       call !== "active" ||
@@ -581,7 +658,11 @@ export function VoiceAssistant({
           active={listening || speaking}
           label={
             listening
-              ? "Слушаю…"
+              ? byName
+                ? until
+                  ? "Слушаю команду…"
+                  : "Жду обращения «" + name + "»"
+                : "Слушаю…"
               : waiting || busy
                 ? "Подготавливаю ответ…"
                 : speaking
@@ -590,6 +671,75 @@ export function VoiceAssistant({
           }
         />
       </div>
+      {call === "idle" && (
+        <details className={styles.activation}>
+          <summary>Активация по имени · {name}</summary>
+          <label>
+            Имя помощника
+            <input
+              disabled={listening}
+              autoComplete="off"
+              maxLength={32}
+              value={draftName}
+              onChange={(e) => {
+                setDraftName(e.target.value);
+                setNameStatus("");
+              }}
+            />
+          </label>
+          {!validName(draftName) && (
+            <small role="alert">
+              Введите от 2 до 32 символов. Допустимы буквы, пробелы и дефис, до трёх слов.
+            </small>
+          )}
+          <div className={styles.actions}>
+            <button
+              type="button"
+              disabled={listening || !validName(draftName) || draftName === name}
+              onClick={() => saveName(draftName)}
+            >
+              Сохранить имя
+            </button>
+            <button
+              type="button"
+              disabled={listening || (name === defaultName && draftName === defaultName)}
+              onClick={() => saveName(defaultName)}
+            >
+              Сбросить
+            </button>
+          </div>
+          {nameStatus && <small role="status">{nameStatus}</small>}
+          <small>
+            Скажите «{name}, который час?» или назовите имя и произнесите команду в течение 8
+            секунд. При скрытии вкладки микрофон отключается. Браузер может передавать звук службе
+            распознавания.
+          </small>
+          <div className={styles.actions}>
+            <button
+              type="button"
+              disabled={
+                !available ||
+                linkLost ||
+                !canSend ||
+                busy ||
+                waiting ||
+                listening ||
+                speaking ||
+                confirming ||
+                taskConfirmation !== null ||
+                draftName !== name
+              }
+              onClick={() => {
+                setByName(true);
+                setCall("active");
+                listen(true);
+              }}
+            >
+              Ждать обращения
+            </button>
+          </div>
+        </details>
+      )}
       <section aria-label="Звонок помощнику">
         {call === "idle" ? (
           <button
@@ -613,7 +763,13 @@ export function VoiceAssistant({
           </button>
         ) : (
           <>
-            <p role="status">{call === "muted" ? "Микрофон выключен" : "Звонок активен"}</p>
+            <p role="status">
+              {call === "muted"
+                ? "Микрофон выключен"
+                : byName
+                  ? "Активация по имени · " + name
+                  : "Звонок активен"}
+            </p>
             <div className={styles.actions}>
               <button
                 type="button"
@@ -790,7 +946,7 @@ export function VoiceAssistant({
           <button
             type="button"
             disabled={!available || busy || waiting || confirming}
-            onClick={listen}
+            onClick={() => listen()}
           >
             <WorkspaceIcon name="microphone" />
             {speaking ? "Прервать и говорить" : "Говорить"}

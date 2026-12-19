@@ -1,12 +1,12 @@
 # Kosmora voice assistant
 
-Manual activation only. The browser may send audio to its recognition service. Quick commands bypass the chat model. A single timer (1 second to 24 hours) lasts only while the assistant stays open. Suspended devices can deliver alarms late.
+Manual start by default. In the open browser panel, users can explicitly enable name-gated listening. The default is Космора (also Kosmora), replaced by one chosen name stored per browser owner. Saying the name alone allows one follow-up within eight seconds. The gate filters final transcripts before chat dispatch, not audio before browser recognition. Hiding the tab mutes this mode. The browser may send audio to its recognition service. Quick commands bypass the chat model. A single timer (1 second to 24 hours) lasts only while the assistant stays open. Suspended devices can deliver alarms late.
 
 ## Upgrade path
 
 [Product roadmap and acceptance scenarios](product/JARVIS_ROADMAP_RU.md)
 
-VoiceAssistant accepts a recognitionSource factory. Keep browser recognition as default. A later, separately installed desktop bridge can adapt OpenJarvis TranscriptionResult.text to one final result per active recording. Cancel capture on abort, discard stale callbacks, send no audio before permission. Reuse existing Koswork approvals and emergency stop. Ordinary chat must never gain OS access. No native bridge, wake word or model weights shipped here.
+VoiceAssistant accepts a recognitionSource factory. Keep browser recognition as default. A later, separately installed desktop bridge can adapt OpenJarvis TranscriptionResult.text to one final result per active recording. Cancel capture on abort, discard stale callbacks, send no audio before permission. Reuse existing Koswork approvals and emergency stop. Ordinary chat must never gain OS access. No native background wake-word detector, desktop speech bridge or model weights shipped here.
 
 ## Source inventory
 

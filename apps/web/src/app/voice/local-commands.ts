@@ -1,6 +1,7 @@
 // Time and timer grammar adapted from xarmaq/Jarvis core/reflexes.py (MIT).
 // Copyright (c) 2026 Sviatoslav Akimov. See apps/web/public/third-party/jarvis.txt.
 // TypeScript port: consume the entire command, reject mixed actions, no OS calls.
+import { addressedText } from "./activation";
 export type LocalCommand =
   | { kind: "clock" | "date" | "help" | "cancel" | "remaining" | "invalid" }
   | { kind: "start"; seconds: number };
@@ -69,15 +70,13 @@ function duration(raw: string) {
   return total;
 }
 
-export function stripAddress(text: string) {
-  return text
-    .replace(/^(?:эй[,\s]+)?(?:космора|kosmora|джарвис|jarvis)[,\s]+/iu, "")
-    .replace(/^пожалуйста[,\s]+/iu, "");
+export function stripAddress(text: string, name?: string) {
+  return (addressedText(text, name) ?? text).replace(/^пожалуйста[,\s]+/iu, "");
 }
 
-export function localCommand(text: string): LocalCommand | null {
+export function localCommand(text: string, name?: string): LocalCommand | null {
   if (text.length > 500) return null;
-  const t = stripAddress(text.trim())
+  const t = stripAddress(text.trim(), name)
     .toLowerCase()
     .replaceAll("ё", "е")
     .replace(/[.?!]+$/u, "")

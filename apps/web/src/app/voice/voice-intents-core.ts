@@ -104,10 +104,10 @@ export type VoiceIntentResult =
 
 /** Recognize one final utterance. Only intents with explicit confirmation
  * requirements may reach a working mode; everything else stays local. */
-export function recognizeVoiceIntent(utterance: string): VoiceIntentResult {
+export function recognizeVoiceIntent(utterance: string, name?: string): VoiceIntentResult {
   const text = utterance.trim();
   if (!text || text.length > 500) return { matched: false, reason: "unknown" };
-  const phrase = stripAddress(text);
+  const phrase = stripAddress(text, name);
   for (const rule of RULES) {
     const match = rule.test.exec(phrase);
     if (match)
