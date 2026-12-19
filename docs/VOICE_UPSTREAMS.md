@@ -4,6 +4,8 @@ Manual activation only. The browser may send audio to its recognition service. Q
 
 ## Upgrade path
 
+[Product roadmap and acceptance scenarios](product/JARVIS_ROADMAP_RU.md)
+
 VoiceAssistant accepts a recognitionSource factory. Keep browser recognition as default. A later, separately installed desktop bridge can adapt OpenJarvis TranscriptionResult.text to one final result per active recording. Cancel capture on abort, discard stale callbacks, send no audio before permission. Reuse existing Koswork approvals and emergency stop. Ordinary chat must never gain OS access. No native bridge, wake word or model weights shipped here.
 
 ## Source inventory
