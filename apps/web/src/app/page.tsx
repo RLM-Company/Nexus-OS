@@ -25,7 +25,7 @@ import chatCodeStyles from "./chat-code.module.css";
 import { VoiceComposer } from "./voice/voice-composer";
 import { CompactVoicePlayback } from "./voice/voice-playback";
 import { VoiceAssistant } from "./voice/voice-assistant";
-import { meetingStarsDraftKey } from "./voice/meeting-stars-handoff";
+import { writeMeetingStarsDraft } from "./voice/meeting-stars-handoff";
 import { LoadingDots } from "./ui/feedback";
 import { ModelPicker, SystemMessage } from "./ui/kosmora-controls";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
@@ -4409,14 +4409,7 @@ export default function Home() {
               activeProject
                 ? (meetingId, taskIndex) => {
                     try {
-                      sessionStorage.setItem(
-                        meetingStarsDraftKey,
-                        JSON.stringify({
-                          meetingId,
-                          taskIndex,
-                          projectId: activeProject.id
-                        })
-                      );
+                      writeMeetingStarsDraft({ meetingId, taskIndex, projectId: activeProject.id });
                     } catch {
                       return false;
                     }

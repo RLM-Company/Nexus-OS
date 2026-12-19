@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { meetingStarsDraftKey, readMeetingStarsDraft } from "./meeting-stars-handoff";
+import {
+  meetingStarsDraftKey,
+  readMeetingStarsDraft,
+  writeMeetingStarsDraft
+} from "./meeting-stars-handoff";
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -17,21 +21,35 @@ class MemoryStorage {
   }
 }
 
-const storage = new MemoryStorage();
-Object.defineProperty(globalThis, "sessionStorage", { value: storage, configurable: true });
+const session = new MemoryStorage();
+const local = new MemoryStorage();
+Object.defineProperty(globalThis, "sessionStorage", { value: session, configurable: true });
+Object.defineProperty(globalThis, "localStorage", { value: local, configurable: true });
+
+const draft = {
+  meetingId: "meeting-" + "a".repeat(64),
+  projectId: "project-1",
+  taskIndex: 2
+};
 
 describe("Stars handoff from a meeting", () => {
-  beforeEach(() => storage.clear());
+  beforeEach(() => {
+    session.clear();
+    local.clear();
+  });
 
-  it("returns a bounded, one-shot draft written by the meeting", () => {
-    const draft = {
-      meetingId: "meeting-" + "a".repeat(64),
-      projectId: "project-1",
-      taskIndex: 2
-    };
-    storage.setItem(meetingStarsDraftKey, JSON.stringify(draft));
+  it("returns a bounded, one-shot draft and clears both storages", () => {
+    expect(writeMeetingStarsDraft(draft)).toBe(true);
     expect(readMeetingStarsDraft()).toEqual(draft);
-    expect(storage.getItem(meetingStarsDraftKey)).toBeNull();
+    expect(session.getItem(meetingStarsDraftKey)).toBeNull();
+    expect(local.getItem(meetingStarsDraftKey)).toBeNull();
+  });
+
+  it("survives a reload when session storage is gone", () => {
+    writeMeetingStarsDraft(draft);
+    session.clear();
+    expect(readMeetingStarsDraft()).toEqual(draft);
+    expect(local.getItem(meetingStarsDraftKey)).toBeNull();
   });
 
   it("refuses a malformed or foreign-shaped draft without throwing", () => {
@@ -42,9 +60,10 @@ describe("Stars handoff from a meeting", () => {
       JSON.stringify({ meetingId: "meeting-" + "a".repeat(64), projectId: "p", taskIndex: -1 })
     ];
     for (const value of bad) {
-      storage.setItem(meetingStarsDraftKey, value);
+      session.setItem(meetingStarsDraftKey, value);
       expect(readMeetingStarsDraft()).toBeNull();
-      storage.setItem(meetingStarsDraftKey, value);
+      local.setItem(meetingStarsDraftKey, value);
+      expect(readMeetingStarsDraft()).toBeNull();
     }
   });
 });

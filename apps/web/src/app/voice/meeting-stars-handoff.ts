@@ -6,11 +6,21 @@ export type MeetingStarsDraft = {
   taskIndex: number;
 };
 
-export function readMeetingStarsDraft(): MeetingStarsDraft | null {
+export function writeMeetingStarsDraft(draft: MeetingStarsDraft): boolean {
   try {
-    const raw = sessionStorage.getItem(meetingStarsDraftKey);
-    if (!raw) return null;
-    sessionStorage.removeItem(meetingStarsDraftKey);
+    const raw = JSON.stringify(draft);
+    sessionStorage.setItem(meetingStarsDraftKey, raw);
+    // A reload clears sessionStorage; the handoff must survive it until read.
+    localStorage.setItem(meetingStarsDraftKey, raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parse(raw: string | null): MeetingStarsDraft | null {
+  if (!raw) return null;
+  try {
     const draft = JSON.parse(raw) as Partial<MeetingStarsDraft> | null;
     if (
       !draft ||
@@ -25,6 +35,20 @@ export function readMeetingStarsDraft(): MeetingStarsDraft | null {
     )
       return null;
     return { meetingId: draft.meetingId, projectId: draft.projectId, taskIndex: draft.taskIndex };
+  } catch {
+    return null;
+  }
+}
+
+export function readMeetingStarsDraft(): MeetingStarsDraft | null {
+  try {
+    // Session copy wins; persistent copy is a restart-safe fallback.
+    const raw = sessionStorage.getItem(meetingStarsDraftKey);
+    const persistent = localStorage.getItem(meetingStarsDraftKey);
+    const draft = parse(raw) ?? parse(persistent);
+    sessionStorage.removeItem(meetingStarsDraftKey);
+    localStorage.removeItem(meetingStarsDraftKey);
+    return draft;
   } catch {
     return null;
   }
