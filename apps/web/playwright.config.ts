@@ -9,7 +9,9 @@ export default defineConfig({
   testIgnore: [
     "**/github-issues.spec.ts",
     "**/history-compaction.spec.ts",
-    "**/context-memory.spec.ts"
+    "**/context-memory.spec.ts",
+    // Heavy 100-agent fixture runs in its own single-worker dedicated suite.
+    "**/stars-map-scale.spec.ts"
   ],
   timeout: 30_000,
   expect: { timeout: 15_000 },
