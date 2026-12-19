@@ -34,6 +34,7 @@ import {
   type VoiceAgentSnapshot
 } from "./voice-agent-core";
 import { MeetingPanel } from "./meeting-panel";
+import { verifyVoiceFiles } from "./verified-work";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
 import { briefReplies, recognitionLanguage, VoiceSettings } from "./voice-settings";
@@ -189,6 +190,7 @@ export function VoiceAssistant({
   const [showBook, setShowBook] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
   const [searched, setSearched] = useState("");
+  const [checkingFiles, setCheckingFiles] = useState(false);
   const lookupRequest = useRef<AbortController | null>(null);
   const agendaCommand = useAgendaCommand();
   const [pcDispatched, setPcDispatched] = useState(false);
@@ -226,6 +228,7 @@ export function VoiceAssistant({
   }
 
   function cancelLookup() {
+    if (alive.current) setCheckingFiles(false);
     lookupRequest.current?.abort();
     lookupRequest.current = null;
   }
@@ -391,7 +394,7 @@ export function VoiceAssistant({
 
   const confirmTask = async () => {
     const task = taskConfirmation?.trim();
-    if (!task || !allowCreate || confirming || activeWork) return;
+    if (!task || !allowCreate || confirming || activeWork || waiting) return;
     if (approval.current?.task !== task)
       approval.current = { task, requestId: crypto.randomUUID() };
     setConfirming(true);
@@ -443,20 +446,41 @@ export function VoiceAssistant({
       ? workProgress[workStatus]
       : null;
 
-  function speakWorkResult() {
-    if (!completedFiles?.length) {
+  async function speakWorkResult() {
+    if (lookupRequest.current || waiting || busy || confirming) return;
+    if (!projectId || !voiceWork.work || !completedFiles?.length) {
       setNotice("Нет подтверждённого результата Koswork для озвучивания.");
       return;
     }
-    const document = completedFiles.find(({ name }) => /\.(?:md|txt)$/iu.test(name));
-    const opening = document
-      ? ` Начало файла ${document.name}: ${document.content.slice(0, 1200)}`
-      : "";
     stop();
-    speak(
-      `Задача Koswork завершена. Готовые файлы: ${completedFiles.map(({ name }) => name).join(", ")}.${opening}`,
-      "Результат сохранён в Koswork."
-    );
+    const request = new AbortController();
+    lookupRequest.current = request;
+    setCheckingFiles(true);
+    setWaiting(true);
+    setNotice("Сверяю содержимое файлов Koswork…");
+    try {
+      const answer = await verifyVoiceFiles(
+        projectId,
+        voiceWork.work.id,
+        completedFiles,
+        AbortSignal.any([request.signal, AbortSignal.timeout(15000)])
+      );
+      if (!request.signal.aborted && alive.current) {
+        setNotice("Содержимое файлов совпадает с результатом Koswork.");
+        speak(answer, "Содержимое совпадает. Откройте файлы в Koswork.", true);
+      }
+    } catch {
+      if (!request.signal.aborted && alive.current)
+        setNotice(
+          "Не удалось подтвердить содержимое файлов. Проверьте доступ и результат в Koswork."
+        );
+    } finally {
+      if (lookupRequest.current === request) {
+        lookupRequest.current = null;
+        setWaiting(false);
+        setCheckingFiles(false);
+      }
+    }
   }
 
   const onAlarm = useEffectEvent((deadline: number) => {
@@ -635,7 +659,7 @@ export function VoiceAssistant({
           if (payload.query && !taskConfirmation) void find({ kind: "history", q: payload.query });
           return;
         case "speak_reply":
-          if (payload.target === "work") speakWorkResult();
+          if (payload.target === "work") void speakWorkResult();
           else if (reply) speak(reply.text);
           else setNotice("В этом чате пока нет ответа для озвучивания.");
           return;
@@ -1170,10 +1194,10 @@ export function VoiceAssistant({
           onClick={() => {
             cancelLookup();
             setWaiting(false);
-            setNotice("Поиск остановлен.");
+            setNotice(checkingFiles ? "Проверка файлов остановлена." : "Поиск остановлен.");
           }}
         >
-          Остановить поиск
+          {checkingFiles ? "Остановить проверку" : "Остановить поиск"}
         </button>
       )}
       {sources.length > 0 && (
@@ -1229,7 +1253,7 @@ export function VoiceAssistant({
           <div className={styles.actions}>
             <button
               type="button"
-              disabled={confirming || !allowCreate || !taskConfirmation.trim()}
+              disabled={confirming || waiting || !allowCreate || !taskConfirmation.trim()}
               onClick={() => void confirmTask()}
             >
               Поставить задачу
@@ -1282,7 +1306,11 @@ export function VoiceAssistant({
               )}
               {progress && <p>{progress}</p>}
               {Boolean(completedFiles?.length) && (
-                <button type="button" disabled={listening} onClick={speakWorkResult}>
+                <button
+                  type="button"
+                  disabled={listening || waiting || busy || confirming}
+                  onClick={() => void speakWorkResult()}
+                >
                   Озвучить результат Koswork
                 </button>
               )}

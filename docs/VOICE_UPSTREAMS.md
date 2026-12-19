@@ -75,3 +75,9 @@ $model = Join-Path $env:KOSMORA_VOICE_HOME 'vosk-model-small-ru-0.22'
 Replay requires pwsh, Microsoft Irina and Microsoft Pavel. It synthesizes 32 phrases at five speeds per voice in memory. The previous packaged worker missed five isolated name calls and activated once on «космодром». The revised worker passed 50 addressed and 270 negative cases on this machine. This is a tuning set, not an estimate of real-world accuracy. The separate mic check requires explicit input and makes no desktop actions. Real speech, sleep/resume, and live control remain unverified.
 
 In the Chromium fixture, a voice desktop draft required a user click in Koswork. Only one dispatch was allowed per card. Cancellation for the same project and request was readable locally, unrelated results were ignored. Closing the card does not stop native execution. Use Stop in the Koswork window.
+
+## Voice readback of Koswork files
+
+«Прочитай результат» checks the completed task's files using the owner-scoped download route. All downloads must match the draft bytes, including line endings. Missing access, redirects, incomplete data or cancellation suppress readback. Only local speech is allowed for this content. A match establishes download consistency, not factual quality or successful saving to a user's folder.
+
+Local acceptance on 2026-12-19 covered 92 voice tests and 99 manager-work tests. A separate Fastify injection run with the synthetic manager-work fixture connected the web verifier to the download handler for result.md and checked wrong-project and changed-content refusals. Chromium with simulated speech and HTTP exercised match, mismatch and cancellation at 360 and 1100 px. Live owner, physical desktop and provider acceptance remain separate.
