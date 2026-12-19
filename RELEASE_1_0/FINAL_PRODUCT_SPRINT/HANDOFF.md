@@ -18,6 +18,7 @@
   нужна проверка интегратора/перенос в dedicated shard. Не обходил.
 
 ## CI blocker (A04 e2e)
+
 - PR #1093 head `309d436f`: Verify monorepo PASS (10m27s), shards 1–5 + dedicated PASS,
   shard 6 FAIL in `e2e/user-audit.spec.ts:133` (phone nav, 30s click timeout).
 - Base PR #1092 (`62f288ca`) full CI green. New heavy `stars-map-scale.spec.ts`
