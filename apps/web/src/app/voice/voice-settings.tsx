@@ -5,8 +5,12 @@ import { useEffect, useState } from "react";
 
 type RecognitionLanguage = "ru-RU" | "en-US";
 const brevityKey = "kosmora:voice-brief.v1";
-export function briefReplies() {
-  return read(brevityKey) === "1";
+type Scope = string | null | undefined;
+function scoped(key: string, owner: Scope) {
+  return owner ? key + ":" + encodeURIComponent(owner) : key;
+}
+export function briefReplies(owner?: Scope) {
+  return read(scoped(brevityKey, owner)) === "1";
 }
 const languageKey = "kosmora:voice-language.v1";
 const voiceKey = "kosmora:voice-uri.v1";
@@ -19,46 +23,54 @@ function read(key: string) {
   }
 }
 
-function write(key: string, value: string) {
+function save(key: string, value: string) {
   try {
-    localStorage.setItem(key, value);
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+    return true;
   } catch {
-    // Voice remains available without persistent preferences.
+    return false;
   }
 }
 
-export function recognitionLanguage(): RecognitionLanguage {
-  return read(languageKey) === "en-US" ? "en-US" : "ru-RU";
+export function recognitionLanguage(owner?: Scope): RecognitionLanguage {
+  return read(scoped(languageKey, owner)) === "en-US" ? "en-US" : "ru-RU";
 }
 
-export function preferredBrowserVoice() {
-  const uri = read(voiceKey);
+export function preferredBrowserVoice(owner?: Scope) {
+  const uri = read(scoped(voiceKey, owner));
   return window.speechSynthesis?.getVoices?.().find((voice) => voice.voiceURI === uri);
 }
 
 export function VoiceSettings({
+  owner,
   desktop,
   disabled,
   preview
 }: {
+  owner?: Scope;
   desktop: boolean;
   disabled: boolean;
   preview: () => void;
 }) {
+  const [storageError, setStorageError] = useState(false);
+  function write(key: string, value: string) {
+    setStorageError(!save(key, value));
+  }
   const [language, setLanguage] = useState<RecognitionLanguage>("ru-RU");
   const [brief, setBrief] = useState(false);
   const [selection, setSelection] = useState("");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
-    setBrief(briefReplies());
-    setLanguage(recognitionLanguage());
-    setSelection(read(voiceKey));
+    setBrief(briefReplies(owner));
+    setLanguage(recognitionLanguage(owner));
+    setSelection(read(scoped(voiceKey, owner)));
     const refresh = () => setVoices(window.speechSynthesis?.getVoices?.() ?? []);
     const synthesis = window.speechSynthesis;
     refresh();
     synthesis?.addEventListener?.("voiceschanged", refresh);
     return () => synthesis?.removeEventListener?.("voiceschanged", refresh);
-  }, []);
+  }, [owner]);
 
   const choices = desktop
     ? voices.filter((v) => v.localService && /^ru(-|$)/i.test(v.lang))
@@ -73,8 +85,8 @@ export function VoiceSettings({
           disabled={disabled}
           onChange={(event) => {
             const enabled = event.target.checked;
-            write(brevityKey, enabled ? "1" : "0");
-            setBrief(briefReplies());
+            write(scoped(brevityKey, owner), enabled ? "1" : "0");
+            setBrief(briefReplies(owner));
           }}
         />
         Озвучивать только начало длинных ответов
@@ -89,8 +101,8 @@ export function VoiceSettings({
             value={language}
             onChange={(event) => {
               const selected = event.target.value === "en-US" ? "en-US" : "ru-RU";
-              setLanguage(selected);
-              write(languageKey, selected);
+              write(scoped(languageKey, owner), selected);
+              setLanguage(recognitionLanguage(owner));
             }}
           >
             <option value="ru-RU">Русский</option>
@@ -104,8 +116,8 @@ export function VoiceSettings({
           value={choices.some(({ voiceURI }) => voiceURI === selection) ? selection : ""}
           disabled={!choices.length}
           onChange={(event) => {
-            setSelection(event.target.value);
-            write(voiceKey, event.target.value);
+            write(scoped(voiceKey, owner), event.target.value);
+            setSelection(read(scoped(voiceKey, owner)));
           }}
         >
           <option value="">Автоматически</option>
@@ -120,7 +132,25 @@ export function VoiceSettings({
         <button type="button" disabled={disabled || (desktop && !choices.length)} onClick={preview}>
           Прослушать голос
         </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            const saved = [languageKey, voiceKey, brevityKey].map((k) =>
+              save(scoped(k, owner), "")
+            );
+            setStorageError(!saved.every(Boolean));
+            setLanguage(recognitionLanguage(owner));
+            setSelection(read(scoped(voiceKey, owner)));
+            setBrief(briefReplies(owner));
+          }}
+        >
+          Сбросить язык и голос
+        </button>
       </div>
+      {storageError && (
+        <small role="alert">Сохранение недоступно. Проверьте настройки хранилища браузера.</small>
+      )}
       {desktop && !choices.length && (
         <small>В Windows нет доступного русского голоса. Ответы будут показаны текстом.</small>
       )}

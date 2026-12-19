@@ -9,9 +9,11 @@ import {
   type Entry
 } from "./voice-agenda";
 import { blankBook, restoreBook, type Book } from "./voice-tools";
+import { useFollowup, WorkAlert } from "./voice-followup-panel";
 import styles from "./voice-assistant.module.css";
 
 const Context = createContext<null | {
+  followup: ReturnType<typeof useFollowup> | null;
   book: Book;
   writeBook: (next: Book) => boolean;
   data: Agenda;
@@ -41,6 +43,7 @@ export function VoiceAgenda({
   open: boolean;
   children: ReactNode;
 }) {
+  const followup = useFollowup(owner, open);
   const key = owner ? "kosmora:agenda.v1:" + owner : null;
   const bookKey = owner ? "kosmora:voice-book.v1:" + owner : null;
   const [book, setBook] = useState<Book>(blankBook);
@@ -156,7 +159,10 @@ export function VoiceAgenda({
     }
   }, [due]);
   return (
-    <Context.Provider value={{ data, save, persist, book, writeBook }}>
+    <Context.Provider
+      value={{ data, save, persist, book, writeBook, followup: owner ? followup : null }}
+    >
+      {!open && !due.length && <WorkAlert state={followup} />}
       {!open && due.length > 0 && (
         <section className={styles.agendaAlert} role="alert">
           <EntryRow item={due[0]!} due />

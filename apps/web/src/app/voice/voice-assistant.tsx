@@ -34,6 +34,7 @@ import {
   type VoiceAgentSnapshot
 } from "./voice-agent-core";
 import { MeetingPanel } from "./meeting-panel";
+import { collectWatches, workQuestion, workAnswer } from "./voice-followup";
 import { verifyVoiceFiles } from "./verified-work";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
@@ -110,7 +111,7 @@ export function VoiceAssistant({
   const reconnecting = useRef<AbortController | null>(null);
   const previousReply = useRef(reply?.id);
   const approval = useRef<{ task: string; requestId: string } | null>(null);
-  const voiceWork = useVoiceWork(projectId);
+  const voiceWork = useVoiceWork(projectId, ownerScope);
   const activeWork = voiceWork.work && !terminalVoiceWork(voiceWork.work.status);
   const allowCreate = Boolean(projectId && canCreateTask);
   const latest = useRef({ onSend, canSend, busy });
@@ -259,6 +260,7 @@ export function VoiceAssistant({
     transition({ type: "speak_started" });
     const generation = sendGeneration.current;
     const current = playBrowserSpeech(spokenText(answer), {
+      owner: ownerScope ?? null,
       localOnly: localOnly || nativeActive.current,
       onStart: () => {
         if (alive.current)
@@ -327,7 +329,7 @@ export function VoiceAssistant({
     setWaiting(false);
     if (machineRef.current.state === "executing") transition({ type: "task_finished" });
     setTiming((item) => (item ? { ...item, reply: performance.now() } : item));
-    speak(briefReplies() ? briefSpeech(reply.text) : reply.text);
+    speak(briefReplies(ownerScope) ? briefSpeech(reply.text) : reply.text);
   }, [reply]);
 
   useEffect(() => {
@@ -446,6 +448,52 @@ export function VoiceAssistant({
       ? workProgress[workStatus]
       : null;
 
+  async function reportWork(kind: "plan" | "status") {
+    if (waiting || lookupRequest.current || confirming) return;
+    const saved =
+      !voiceWork.receipt && ownerScope && projectId && library?.followup?.enabled
+        ? collectWatches(ownerScope).filter((item) => item.project === projectId)
+        : [];
+    const receipt = voiceWork.receipt ?? (saved.length === 1 ? saved[0]?.receipt : null);
+    if (saved.length > 1) {
+      const message = "В проекте несколько поручений. Выберите задачу в Koswork.";
+      setNotice(message);
+      speak(message, message, true);
+      return;
+    }
+    if (!projectId || !receipt) {
+      const msg = "В этом проекте нет голосового поручения.";
+      setNotice(msg);
+      speak(msg, msg, true);
+      return;
+    }
+    const request = new AbortController();
+    lookupRequest.current = request;
+    setWaiting(true);
+    setCheckingFiles(true);
+    setNotice("Уточняю состояние задачи…");
+    try {
+      const answer = await workAnswer(
+        kind,
+        projectId,
+        receipt,
+        AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
+      );
+      if (!request.signal.aborted && alive.current) {
+        setNotice(answer);
+        speak(answer, answer, true);
+      }
+    } catch {
+      if (!request.signal.aborted && alive.current)
+        setNotice("Не удалось проверить задачу. Откройте Koswork.");
+    } finally {
+      if (lookupRequest.current === request) {
+        lookupRequest.current = null;
+        setWaiting(false);
+        setCheckingFiles(false);
+      }
+    }
+  }
   async function speakWorkResult() {
     if (lookupRequest.current || waiting || busy || confirming) return;
     if (!projectId || !voiceWork.work || !completedFiles?.length) {
@@ -579,6 +627,12 @@ export function VoiceAssistant({
     const alias = addressed ? "" : name;
     const phrase = stripAddress(content.trim(), alias);
     if (!taskConfirmation) {
+      const question = workQuestion(phrase);
+      if (question) {
+        transition({ type: "local_handled" });
+        void reportWork(question);
+        return;
+      }
       const info = lookup(phrase);
       if (info) {
         transition({ type: "local_handled" });
@@ -734,7 +788,7 @@ export function VoiceAssistant({
     }
     recognition.current = instance;
     setListening(true);
-    instance.lang = recognitionLanguage();
+    instance.lang = recognitionLanguage(ownerScope);
     instance.continuous = false;
     instance.interimResults = false;
     let speechEnd: number | undefined;
@@ -1194,7 +1248,7 @@ export function VoiceAssistant({
           onClick={() => {
             cancelLookup();
             setWaiting(false);
-            setNotice(checkingFiles ? "Проверка файлов остановлена." : "Поиск остановлен.");
+            setNotice(checkingFiles ? "Проверка остановлена." : "Поиск остановлен.");
           }}
         >
           {checkingFiles ? "Остановить проверку" : "Остановить поиск"}
@@ -1305,6 +1359,22 @@ export function VoiceAssistant({
                 </ul>
               )}
               {progress && <p>{progress}</p>}
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  disabled={listening || waiting || busy || confirming}
+                  onClick={() => void reportWork("status")}
+                >
+                  Статус задачи
+                </button>
+                <button
+                  type="button"
+                  disabled={listening || waiting || busy || confirming}
+                  onClick={() => void reportWork("plan")}
+                >
+                  План задачи
+                </button>
+              </div>
               {Boolean(completedFiles?.length) && (
                 <button
                   type="button"
@@ -1385,7 +1455,28 @@ export function VoiceAssistant({
           ))}
         </details>
       )}
+      {library?.followup && (
+        <details className={styles.activation}>
+          <summary>Уведомления Koswork</summary>
+          <label>
+            <input
+              type="checkbox"
+              checked={library.followup.enabled}
+              onChange={(e) => library.followup?.toggle(e.target.checked)}
+            />{" "}
+            Сообщать о задачах Koswork
+          </label>
+          <small>
+            Проверим задачи, когда вы вернётесь в Kosmora. На этом устройстве сохранятся
+            идентификаторы поручений. Отключение удалит сохранённые для уведомлений идентификаторы.
+          </small>
+          {library.followup.error && (
+            <small role="alert">Не удалось сохранить настройку на устройстве.</small>
+          )}
+        </details>
+      )}
       <VoiceSettings
+        owner={ownerScope}
         desktop={!!desktopWake}
         disabled={
           call !== "idle" || nativeState !== "off" || listening || waiting || busy || speaking

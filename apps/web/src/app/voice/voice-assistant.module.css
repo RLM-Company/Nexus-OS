@@ -189,6 +189,7 @@
   flex-wrap: wrap;
 }
 .agendaAlert {
+  box-sizing: border-box;
   position: fixed;
   bottom: 20px;
   right: 16px;
@@ -203,6 +204,7 @@
   overflow-wrap: anywhere;
 }
 .agendaAlert .actions {
+  align-items: center;
   margin-top: 10px;
   flex-wrap: wrap;
 }
