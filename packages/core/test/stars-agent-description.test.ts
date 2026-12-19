@@ -61,6 +61,31 @@ describe("A01: agent draft from a text description", () => {
     expect(draft.participant.kind).toBe("agent");
   });
 
+  it("maps the owner's style words into bounded communication preferences", () => {
+    const draft = agentFromDescription({
+      description: "Коротко и по-русски, обращайся на вы, без эмодзи",
+      id: "agent-style",
+      autonomy: "A2"
+    });
+    expect(draft.participant.agent_profile?.communication).toMatchObject({
+      verbosity: "concise",
+      address: "formal",
+      language: "ru",
+      emoji: "none"
+    });
+    const neutral = agentFromDescription({
+      description: "Исследователь",
+      id: "agent-neutral",
+      autonomy: "A2"
+    });
+    expect(neutral.participant.agent_profile?.communication).toMatchObject({
+      tone: "professional",
+      verbosity: "balanced",
+      address: "auto",
+      language: "auto"
+    });
+  });
+
   it("rejects an unsafe id or empty description", () => {
     expect(() =>
       agentFromDescription({ description: "   ", id: "agent-4", autonomy: "A2" })

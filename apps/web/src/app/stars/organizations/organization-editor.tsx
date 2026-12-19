@@ -173,14 +173,9 @@ export function OrganizationEditor({
   };
   const acceptDescription = () => {
     if (!draftPreview) return;
-    // Communication defaults are added only after the owner accepts the draft.
-    const item: Participant = {
-      ...draftPreview.participant,
-      agent_profile: {
-        ...draftPreview.participant.agent_profile!,
-        communication: defaultAgentCommunication
-      }
-    };
+    // Communication from the confirmed deterministic draft is kept; it is a
+    // style preference extracted from the owner's own description.
+    const item: Participant = { ...draftPreview.participant };
     change({ ...draft, participants: [...draft.participants, item] });
     setSelected({ kind: "participant", id: item.id });
     setDescription("");
