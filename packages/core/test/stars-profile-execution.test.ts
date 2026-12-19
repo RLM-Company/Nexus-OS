@@ -80,4 +80,25 @@ describe("A02 — saved profile instructions affect delegation", () => {
     const goal = delegateMission(mission, longOrg, "p1", { researcher: "research" }).nodes[0]!.goal;
     expect(goal.length).toBeLessThanOrEqual(4000);
   });
+
+  it("never exceeds the Work DAG limit even with an oversized brief", () => {
+    const brief = "Подробное требование. ".repeat(400); // > 4000 chars before the task line
+    let mission = createStarsMission({ id: "m3", team_scope: "team" });
+    mission = applyStarsMissionEvent(mission, {
+      type: "brief",
+      goal: "Сверить",
+      criteria: [brief]
+    });
+    mission = applyStarsMissionEvent(mission, {
+      type: "plan",
+      agents: [
+        { id: "chief", role: "manager", task: "Координировать", context_scopes: ["team"] },
+        { id: "researcher", role: "executor", task: "Собрать", context_scopes: ["team"] },
+        { id: "senior", role: "senior", task: "Проверить", context_scopes: ["team"] }
+      ]
+    });
+    const goal = delegateMission(mission, org(), "p1", { researcher: "research" }).nodes[0]!.goal;
+    expect(goal.length).toBeLessThanOrEqual(4000);
+    expect(goal).toContain("Задача: Собрать");
+  });
 });
