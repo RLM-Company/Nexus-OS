@@ -2,6 +2,8 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type DialogEvent, DesktopWake, useDesktopWake } from "./desktop-wake";
+import { DesktopComputerButton } from "../desktop-computer-button";
+import { computerGoal, quickAnswer, spokenText } from "./voice-shortcuts";
 import { VoiceOrb } from "../ui/kosmora-controls";
 import { WorkspaceIcon } from "../workspace-icons";
 import {
@@ -42,8 +44,19 @@ type Timing = {
   spoken?: number;
 };
 
+function windowHasComputer() {
+  const w = window as Window & {
+    kosmoraDesktopWork?: { open?: unknown };
+    kosmoraDesktopComputer?: { open?: unknown };
+  };
+  return (
+    typeof w.kosmoraDesktopWork?.open === "function" ||
+    typeof w.kosmoraDesktopComputer?.open === "function"
+  );
+}
 export function VoiceAssistant({
   ownerScope,
+  workMode = false,
   recognitionSource = browserRecognition,
   onClose,
   onSend,
@@ -59,6 +72,7 @@ export function VoiceAssistant({
   error
 }: {
   /** Session-scoped recognizer. A desktop STT bridge must support abort and final results. */
+  workMode?: boolean;
   ownerScope?: string | null;
   recognitionSource?: typeof browserRecognition;
   onClose: () => void;
@@ -160,6 +174,7 @@ export function VoiceAssistant({
   const [speaking, setSpeaking] = useState(false);
   const [taskConfirmation, setTaskConfirmation] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [pcGoal, setPcGoal] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [alarm, setAlarm] = useState<{ deadline: number; done: boolean } | null>(null);
   const [notice, setNotice] = useState("");
@@ -217,26 +232,23 @@ export function VoiceAssistant({
     if (machineRef.current.state !== "idle" && machineRef.current.state !== "executing") stop();
     transition({ type: "speak_started" });
     const generation = sendGeneration.current;
-    const current = playBrowserSpeech(
-      answer.replace(/```[\s\S]*?```/g, " Код приведён в чате. ").slice(0, 12000),
-      {
-        localOnly: localOnly || nativeActive.current,
-        onStart: () => {
-          if (alive.current)
-            setTiming((item) => (item?.reply ? { ...item, spoken: performance.now() } : item));
-        },
-        onFinish: (reason) => {
-          if (!alive.current || generation !== sendGeneration.current) return;
-          transition({ type: "speak_finished" });
-          utterance.current = null;
-          setSpeaking(false);
-          if (reason === "error") {
-            setCall((current) => (current === "active" ? "muted" : current));
-            setNotice(`Не удалось озвучить. ${unavailable}`);
-          }
+    const current = playBrowserSpeech(spokenText(answer), {
+      localOnly: localOnly || nativeActive.current,
+      onStart: () => {
+        if (alive.current)
+          setTiming((item) => (item?.reply ? { ...item, spoken: performance.now() } : item));
+      },
+      onFinish: (reason) => {
+        if (!alive.current || generation !== sendGeneration.current) return;
+        transition({ type: "speak_finished" });
+        utterance.current = null;
+        setSpeaking(false);
+        if (reason === "error") {
+          setCall((current) => (current === "active" ? "muted" : current));
+          setNotice(`Не удалось озвучить. ${unavailable}`);
         }
       }
-    );
+    });
     utterance.current = current;
     setSpeaking(Boolean(current));
     if (!current) {
@@ -466,7 +478,32 @@ export function VoiceAssistant({
       setNotice("Связь потеряна. Фраза не отправлена. Дождитесь восстановления.");
       return;
     }
-    const command = localCommand(content, addressed ? "" : name);
+    const alias = addressed ? "" : name;
+    const goal = computerGoal(content, alias);
+    if (goal !== null) {
+      transition({ type: "local_handled" });
+      if (!workMode || !projectId) setNotice("Для работы на ПК откройте проект в Koswork.");
+      else if (!windowHasComputer())
+        setNotice("Для управления ПК требуется приложение Kosmora для Windows.");
+      else if (!allowCreate || activeWork || taskConfirmation || confirming || busy || !canSend)
+        setNotice("Завершите текущую задачу или освободите поле ввода.");
+      else if (!goal || goal.length > 2000) setNotice("Уточните поручение для компьютера.");
+      else {
+        finishCall();
+        setText("");
+        setPcGoal(goal);
+        setNotice("Проверьте поручение. Доступ к компьютеру подтверждается отдельно в приложении.");
+      }
+      return;
+    }
+    const quick = quickAnswer(content, alias, new Date());
+    if (quick) {
+      transition({ type: "local_handled" });
+      setNotice(quick);
+      speak(quick, quick);
+      return;
+    }
+    const command = localCommand(content, alias);
     if (command) {
       transition({ type: "local_handled" });
       runLocal(command);
@@ -804,7 +841,7 @@ export function VoiceAssistant({
           }
         />
       </div>
-      {call === "idle" && (
+      {pcGoal === null && call === "idle" && (
         <details className={styles.activation}>
           <summary>Активация по имени · {name}</summary>
           <label>
@@ -885,7 +922,46 @@ export function VoiceAssistant({
           )}
         </details>
       )}
-      <section aria-label="Звонок помощнику">
+      {pcGoal !== null && projectId && workMode && (
+        <section className={styles.activation} aria-label="Поручение на компьютере">
+          <label>
+            Задача для компьютера
+            <textarea
+              value={pcGoal}
+              rows={3}
+              maxLength={2000}
+              onChange={(e) => setPcGoal(e.target.value)}
+            />
+          </label>
+          <div className={styles.actions}>
+            <DesktopComputerButton
+              goal={pcGoal}
+              projectId={projectId}
+              disabled={
+                !allowCreate ||
+                !canSend ||
+                busy ||
+                !!activeWork ||
+                confirming ||
+                linkLost ||
+                listening ||
+                waiting ||
+                speaking
+              }
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setPcGoal(null);
+                setNotice("");
+              }}
+            >
+              Закрыть поручение
+            </button>
+          </div>
+        </section>
+      )}
+      <section aria-label="Звонок помощнику" hidden={pcGoal !== null}>
         {call === "idle" && native ? (
           <div className={styles.actions}>
             <button
@@ -1083,7 +1159,19 @@ export function VoiceAssistant({
           </button>
         </div>
       )}
-      <VoiceSettings />
+      <VoiceSettings
+        desktop={!!desktopWake}
+        disabled={
+          call !== "idle" || nativeState !== "off" || listening || waiting || busy || speaking
+        }
+        preview={() =>
+          speak(
+            "Привет! Я " + name + ". Чем могу помочь?",
+            "Выберите доступный голос.",
+            !!desktopWake
+          )
+        }
+      />
       <MeetingPanel
         onPrepareStars={onPrepareStars}
         onPrepareTask={
@@ -1108,7 +1196,7 @@ export function VoiceAssistant({
             {checkingLink ? "Проверяем соединение…" : "Проверить и восстановить связь"}
           </button>
         )}
-        {call === "idle" && !listening && !linkLost && (
+        {pcGoal === null && call === "idle" && !listening && !linkLost && (
           <button
             type="button"
             disabled={!available || busy || waiting || confirming}

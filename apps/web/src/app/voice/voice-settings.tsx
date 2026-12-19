@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "./voice-assistant.module.css";
 import { useEffect, useState } from "react";
 
 type RecognitionLanguage = "ru-RU" | "en-US";
@@ -31,7 +32,15 @@ export function preferredBrowserVoice() {
   return window.speechSynthesis?.getVoices?.().find((voice) => voice.voiceURI === uri);
 }
 
-export function VoiceSettings() {
+export function VoiceSettings({
+  desktop,
+  disabled,
+  preview
+}: {
+  desktop: boolean;
+  disabled: boolean;
+  preview: () => void;
+}) {
   const [language, setLanguage] = useState<RecognitionLanguage>("ru-RU");
   const [selection, setSelection] = useState("");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -45,41 +54,56 @@ export function VoiceSettings() {
     return () => synthesis?.removeEventListener?.("voiceschanged", refresh);
   }, []);
 
+  const choices = desktop
+    ? voices.filter((v) => v.localService && /^ru(-|$)/i.test(v.lang))
+    : voices;
   return (
-    <details>
+    <details className={styles.activation}>
       <summary>Язык и голос</summary>
+      {desktop ? (
+        <small>Локальное распознавание · Русский</small>
+      ) : (
+        <label>
+          Язык распознавания
+          <select
+            value={language}
+            onChange={(event) => {
+              const selected = event.target.value === "en-US" ? "en-US" : "ru-RU";
+              setLanguage(selected);
+              write(languageKey, selected);
+            }}
+          >
+            <option value="ru-RU">Русский</option>
+            <option value="en-US">English</option>
+          </select>
+        </label>
+      )}
       <label>
-        Язык распознавания
+        {desktop ? "Голос Windows" : "Голос браузера"}
         <select
-          value={language}
-          onChange={(event) => {
-            const selected = event.target.value === "en-US" ? "en-US" : "ru-RU";
-            setLanguage(selected);
-            write(languageKey, selected);
-          }}
-        >
-          <option value="ru-RU">Русский</option>
-          <option value="en-US">English</option>
-        </select>
-      </label>
-      <label>
-        Голос браузера
-        <select
-          value={voices.some(({ voiceURI }) => voiceURI === selection) ? selection : ""}
-          disabled={!voices.length}
+          value={choices.some(({ voiceURI }) => voiceURI === selection) ? selection : ""}
+          disabled={!choices.length}
           onChange={(event) => {
             setSelection(event.target.value);
             write(voiceKey, event.target.value);
           }}
         >
           <option value="">Автоматически</option>
-          {voices.map((voice) => (
+          {choices.map((voice) => (
             <option key={voice.voiceURI} value={voice.voiceURI}>
               {voice.name} · {voice.lang}
             </option>
           ))}
         </select>
       </label>
+      <div className={styles.actions}>
+        <button type="button" disabled={disabled || (desktop && !choices.length)} onClick={preview}>
+          Прослушать голос
+        </button>
+      </div>
+      {desktop && !choices.length && (
+        <small>В Windows нет доступного русского голоса. Ответы будут показаны текстом.</small>
+      )}
     </details>
   );
 }

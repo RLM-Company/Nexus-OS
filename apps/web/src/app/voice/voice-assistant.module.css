@@ -170,6 +170,8 @@
   margin-top: 10px;
   overflow-wrap: anywhere;
 }
+.activation select,
+.activation textarea,
 .activation input {
   display: block;
   box-sizing: border-box;

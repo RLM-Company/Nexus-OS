@@ -42,3 +42,9 @@ Use the same local Vosk environment as the wake pilot. The separate “Позв�
 - While waiting for a chat reply the microphone pauses. During playback only стоп, тихо, замолчи, хватит and остановись can signal interruption. Wait for listening to resume before speaking the next request. Other speech during playback is discarded.
 - Mute invalidates the current turn. Closing, losing focus, minimizing, changing document, locking Windows, suspending or losing the worker ends the conversation. A 60-second capture timeout closes the session without sending partial speech. Reopening requires fresh consent. Previously submitted chat requests may still complete.
 - Verify with Node tests in desktop/windows/test/voice-dialog.test.cjs and Python unittest discovery for test_voice*.py. The development replay used synthetic Pavel/Irina WAV input through the worker and Node controller into the Chromium panel, with simulated IPC, chat response and speech output. It exercised two interruptions, three user phrases, two chat sends and a local date answer. No physical audio device, installed Electron build, live provider or real acoustic echo was tested in this replay.
+
+## Voice shortcuts and Koswork desktop handoff
+
+Arithmetic, percentages and relative dates are parsed locally from a single complete phrase. Examples include «Посчитай пятнадцать процентов от двухсот» and «Какое число завтра?». Other questions follow normal chat routing. Speech output skips fenced code and URL targets, and the voice panel supports previewing available voices.
+
+In a Windows Koswork project, «Задача для компьютера найти таблицу» ends the call and opens an editable local draft. Only the explicit action button invokes the existing desktop consent flow. Ordinary chat has no voice handoff to the computer. The browser test used a simulated desktop bridge; no real file operation was performed.

@@ -4367,7 +4367,8 @@ export default function Home() {
         )}
         {voiceAssistantOpen && (
           <VoiceAssistant
-            key={JSON.stringify([activeProject?.id, draftOwnerScope])}
+            key={JSON.stringify([activeProject?.id, draftOwnerScope,chatMode])}
+            workMode={chatMode==="work"}
             ownerScope={draftOwnerScope ?? null}
             onClose={() => setVoiceAssistantOpen(false)}
             onSend={(text) => submit(undefined, text)}
