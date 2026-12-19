@@ -48,14 +48,14 @@ test("Stars map switches between planets and a compact list without losing selec
   await page.goto("/stars?mission=" + id);
   const map = page.getByRole("region", { name: "Карта команды" });
   await expect(map.getByRole("button", { name: /^worker\b/ })).toBeVisible();
-  await map.getByRole("button", { name: "Компактный список" }).click();
+  await map.getByRole("switch", { name: "Компактный список" }).click();
   await expect(map.locator('[data-view="list"]')).toHaveCount(4);
   await map.getByRole("button", { name: /^worker\b/ }).click();
   await expect(map.getByRole("button", { name: /^worker\b/ })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
-  await map.getByRole("button", { name: "Планеты" }).click();
+  await map.getByRole("switch", { name: "Планеты" }).click();
   await expect(map.getByRole("button", { name: /^worker\b/ })).toHaveAttribute(
     "aria-pressed",
     "true"

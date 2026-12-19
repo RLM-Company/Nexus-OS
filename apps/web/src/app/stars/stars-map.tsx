@@ -69,8 +69,9 @@ export function StarsMap({
       {agents.length > 1 && (
         <button
           type="button"
+          role="switch"
+          aria-checked={view === "list"}
           onClick={() => setView(view === "planets" ? "list" : "planets")}
-          aria-pressed={view === "list"}
         >
           {view === "planets" ? "Компактный список" : "Планеты"}
         </button>
