@@ -63,10 +63,17 @@ export function delegateMission(
       skipped.push({ agent_id: member.id, reason: "Неизвестная зависимость в поручении." });
       continue;
     }
+    // Approved permanent agent instructions reach the actual Work DAG input.
+    // This is how a saved profile parameter affects execution rather than only
+    // being persisted. The slice keeps the bounded WorkDagNodeInput goal valid.
+    const base = [prefix, `Задача: ${member.task}`, `Зона: ${zone}`].filter(Boolean).join("\n");
+    const approved = assignee.agent_config?.instructions?.trim();
+    const limit = 4000 - base.length - "\nИнструкции агента: ".length;
+    const instructions = approved && limit > 0 ? approved.slice(0, limit) : "";
     nodes.push({
       id: member.id,
       title: member.task,
-      goal: [prefix, `Задача: ${member.task}`, `Зона: ${zone}`].filter(Boolean).join("\n"),
+      goal: instructions ? `${base}\nИнструкции агента: ${instructions}` : base,
       depends_on: [...depends],
       requires_critic: false
     });
