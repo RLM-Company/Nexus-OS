@@ -22,7 +22,9 @@ test("creates a project, streams, restores history and cancels a run", async ({ 
   const stream = await streamResponse;
   expect(stream.status()).toBe(200);
 
-  await expect(page.getByRole("heading", { name: createdBody.project.title })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: createdBody.project.title, level: 1 })
+  ).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: "Главный чат проекта" })
@@ -39,7 +41,7 @@ test("creates a project, streams, restores history and cancels a run", async ({ 
   await expect(projectFacts).toContainText("A0");
   await expect(projectFacts).toContainText("Решения владельца");
   await expect(projectFacts).toContainText("Нет");
-  await expect(projectFacts).toContainText("Recovery");
+  await expect(projectFacts).toContainText("Восстановление");
   await expect(projectFacts).toContainText("Не требуется");
   await expect(projectFacts).toContainText("Сообщений");
   await page.getByLabel("Аккаунт владельца").click();
@@ -56,7 +58,9 @@ test("creates a project, streams, restores history and cancels a run", async ({ 
   await page.reload();
   const restored = await restoredProjects;
   expect(restored.status()).toBe(200);
-  await expect(page.getByRole("heading", { name: createdBody.project.title })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: createdBody.project.title, level: 1 })
+  ).toBeVisible();
   await expect(page.getByRole("tab", { name: "Проект" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("region", { name: "Информация о проекте" })).toContainText("A0");
   await page.getByRole("tab", { name: "Чат" }).click();
@@ -210,7 +214,7 @@ test("surfaces server-confirmed owner decisions and recovery in the Manager Cons
     "href",
     `/control-center?project=${createdBody.project.id}#pending-confirmations`
   );
-  await expect(attention.getByRole("link", { name: "Сверить recovery" })).toHaveAttribute(
+  await expect(attention.getByRole("link", { name: "Проверить результат" })).toHaveAttribute(
     "href",
     `/control-center?project=${createdBody.project.id}#policy-recovery-required-title`
   );

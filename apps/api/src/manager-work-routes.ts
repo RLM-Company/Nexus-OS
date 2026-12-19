@@ -181,6 +181,19 @@ export function registerManagerWorkRoutes(options: {
     async (request, reply) => {
       const identity = identityFor(request);
       if (!owned(request)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
+      const output = request.body.output_contract;
+      if (
+        output?.kind === "game_project" &&
+        output.edit_file &&
+        (output.runtime || request.body.drive_source)
+      )
+        return reply.code(400).send({ error: "INVALID_GAME_EDIT_SCOPE" });
+      if (
+        output?.kind === "website" &&
+        output.edit_file &&
+        (output.page_slugs || output.design || request.body.drive_source)
+      )
+        return reply.code(400).send({ error: "INVALID_WEBSITE_EDIT_SCOPE" });
       const ref = request.body.drive_source;
       if (ref && !driveOwner(identity)) return reply.code(404).send({ error: "PROJECT_NOT_FOUND" });
       try {

@@ -41,7 +41,7 @@ export function delegateMission(
   projectId: string,
   zoneByAgent: Record<string, string>
 ): DelegationPlan {
-  const manager = accountableManager(org, projectId);
+  const manager = mission.team_scope === org.team_scope ? accountableManager(org, projectId) : null;
   const nodes: DelegatedNode[] = [];
   const skipped: DelegationPlan["skipped"] = [];
   const prefix = briefLine(mission);
@@ -71,11 +71,31 @@ export function delegateMission(
       requires_critic: false
     });
   }
+  // A skipped or non-executor prerequisite must not leave a dangling edge.
+  // Resolve transitively, then exclude dependency cycles without inventing work.
+  const ready = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of nodes) {
+      if (!ready.has(node.id) && node.depends_on.every((dep) => ready.has(dep))) {
+        ready.add(node.id);
+        changed = true;
+      }
+    }
+  }
+  for (const node of nodes) {
+    if (!ready.has(node.id))
+      skipped.push({
+        agent_id: node.id,
+        reason: "Недоступная или циклическая зависимость в поручении."
+      });
+  }
   return {
     project_id: projectId,
     composition_version: org.version,
     mission_version: mission.version,
-    nodes,
+    nodes: nodes.filter((node) => ready.has(node.id)),
     skipped
   };
 }

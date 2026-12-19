@@ -1,4 +1,5 @@
 "use client";
+import { ImageBoard } from "./image-board";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CHAT_ATTACHMENT_LIMITS, type ChatImageAttachment } from "@cosmora/contracts";
 import { imageDimensions } from "@cosmora/contracts/chat-attachments";
@@ -26,6 +27,7 @@ import type { ImageRatio } from "./media-image-options";
 import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
+import { StudioCover } from "../studio-cover";
 export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
   const video = surface === "video";
   const [gallery, setGallery] = useState(false);
@@ -55,6 +57,12 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
   }, [gallery, section]);
   const [studioProfile, setStudioProfile] = useState<StudioProfile | null>(null);
   const [prompt, setPrompt] = useState("");
+  const [beforeSample, rememberPrompt] = useState<string | null>(null);
+  const sample = (next: string) => {
+    if (next === prompt) return;
+    rememberPrompt(prompt);
+    setPrompt(next);
+  };
   const [ratio, setRatio] = useState("1:1");
   const [quality, setQuality] = useState("low");
   const [format, setFormat] = useState("png");
@@ -399,13 +407,13 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
           }}
         />
       ) : (
-        <div className={styles.layout}>
+        <div className={styles.layout} data-image-layout>
           <section className={styles.controls} aria-label="Параметры генерации">
             <label className={styles.field}>
               {video ? "Описание сцены" : "Описание изображения"}
               <textarea
                 aria-label={video ? "Описание сцены" : "Описание изображения"}
-                rows={7}
+                rows={5}
                 maxLength={1800}
                 disabled={!hydrated}
                 value={prompt}
@@ -414,9 +422,29 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                     ? "Что происходит в кадре, как движется камера…"
                     : "Что изобразить: объект, окружение, свет, настроение…"
                 }
-                onChange={(event) => setPrompt(event.target.value)}
+                onChange={(event) => {
+                  rememberPrompt(null);
+                  setPrompt(event.target.value);
+                }}
               />
             </label>
+            {!video && (
+              <div className="prompt26">
+                {beforeSample !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrompt(beforeSample);
+                      rememberPrompt(null);
+                    }}
+                  >
+                    <WorkspaceIcon name="repeat" />
+                    Вернуть описание
+                  </button>
+                )}
+                <small>{prompt.length} / 1800</small>
+              </div>
+            )}
             {!video && <ImageStudioWorkBrief onApply={setPrompt} />}
             {!video && studioProfile && (
               <p role="status">
@@ -437,7 +465,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
               />
             )}
             {!video && (
-              <div className={styles.presets} aria-label="Идеи для изображения">
+              <div className={styles.presets} aria-label="Готовые запросы">
                 {[
                   [
                     "Постер",
@@ -456,7 +484,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                     type="button"
                     key={name}
                     disabled={!hydrated}
-                    onClick={() => setPrompt(value!)}
+                    onClick={() => sample(value!)}
                   >
                     {name}
                   </button>
@@ -484,11 +512,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 <button
                   className={styles.upload}
                   type="button"
-                  disabled={
-                    reading ||
-                    references.length + Number(Boolean(sourceId)) >= 2 ||
-                    capabilities?.image_editing?.ready !== true
-                  }
+                  disabled={reading || references.length + Number(Boolean(sourceId)) >= 2}
                   onClick={() => input.current?.click()}
                 >
                   <WorkspaceIcon name="paperclip" />
@@ -597,7 +621,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                 <p className={styles.hint}>
                   {capabilities?.image_editing?.ready === true
                     ? "Референсы передаются только после явного запуска редактирования; исходные файлы остаются у вас."
-                    : "Редактирование по референсам пока не объявлено сервером и отключено."}
+                    : "Можно кадрировать и скачать файл. ИИ-редактирование пока недоступно."}
                 </p>
                 {error && <p role="alert">{error}</p>}
               </div>
@@ -698,6 +722,55 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
             </p>
           </section>
           <section className={styles.result} aria-label="Результат генерации">
+            {!video && firstReference && (
+              <ImageBoard
+                key={firstReference.url}
+                url={firstReference.url}
+                attach={
+                  !reading && !sourceId && references.length === 1
+                    ? (file) => void read([file])
+                    : undefined
+                }
+              />
+            )}
+            {!video && !firstReference && !prompt && (
+              <div className="studio-samples" aria-label="Идеи для изображения">
+                {(
+                  [
+                    [
+                      "Архитектура",
+                      0,
+                      "Архитектурная съёмка виллы из светлого бетона в лучах закатного солнца, длинные тени, крупный план фасада, плёночная фактура"
+                    ],
+                    [
+                      "Абстракция",
+                      1,
+                      "Объёмная волна из сотен переливающихся стеклянных нитей, лимонно-зелёные и сиреневые блики на тёмном фоне"
+                    ],
+                    [
+                      "Ландшафт",
+                      2,
+                      "Горные хребты Алтая на закате, тёплая охра, дымка и тёмные силуэты на переднем плане, шелкография"
+                    ]
+                  ] as const
+                ).map(([label, scene, value]) => (
+                  <button
+                    type="button"
+                    key={label}
+                    disabled={!hydrated}
+                    onClick={() => {
+                      sample(value);
+                      document
+                        .querySelector<HTMLTextAreaElement>('[aria-label="Описание изображения"]')
+                        ?.focus();
+                    }}
+                  >
+                    <StudioCover scene={scene} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {video ? (
               <>
                 <VideoStoryboard

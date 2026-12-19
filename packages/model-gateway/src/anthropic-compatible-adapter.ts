@@ -1,4 +1,4 @@
-import { readSseData } from "./sse-stream.js";
+import { readSseData, usageCounter } from "./sse-stream.js";
 import type { ModelMessage, ModelRequest } from "@cosmora/contracts";
 import { usesTools } from "./tool-transcript.js";
 import { GatewayRunError, type ModelProviderAdapter, type ProviderStreamEvent } from "./types.js";
@@ -84,6 +84,7 @@ export class AnthropicCompatibleAdapter implements ModelProviderAdapter {
 
     const response = await this.#fetch(`${this.#baseUrl}/messages`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "anthropic-version": this.#anthropicVersion,
         "content-type": "application/json",
@@ -148,8 +149,12 @@ export class AnthropicCompatibleAdapter implements ModelProviderAdapter {
         started = true;
         resolvedModel = event.message?.model ?? resolvedModel;
         usage = {
-          inputTokens: event.message?.usage?.input_tokens ?? usage.inputTokens,
-          outputTokens: event.message?.usage?.output_tokens ?? usage.outputTokens
+          inputTokens: usageCounter(event.message?.usage?.input_tokens, usage.inputTokens, this.id),
+          outputTokens: usageCounter(
+            event.message?.usage?.output_tokens,
+            usage.outputTokens,
+            this.id
+          )
         };
       }
       if (event.type === "content_block_delta" && event.delta?.type === "text_delta") {
@@ -165,8 +170,8 @@ export class AnthropicCompatibleAdapter implements ModelProviderAdapter {
       if (event.type === "message_delta") {
         finishReason = event.delta?.stop_reason ?? finishReason;
         usage = {
-          inputTokens: event.usage?.input_tokens ?? usage.inputTokens,
-          outputTokens: event.usage?.output_tokens ?? usage.outputTokens
+          inputTokens: usageCounter(event.usage?.input_tokens, usage.inputTokens, this.id),
+          outputTokens: usageCounter(event.usage?.output_tokens, usage.outputTokens, this.id)
         };
       }
       if (event.type === "message_stop") {

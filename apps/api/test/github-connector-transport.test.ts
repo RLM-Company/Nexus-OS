@@ -66,3 +66,30 @@ describe("GitHub read connector transport", () => {
     ).rejects.toThrow("GITHUB_INVALID_PATH");
   });
 });
+
+it("rejects foreign owners before making any repository request", async () => {
+  let calls = 0;
+  const github = new GithubIntegration({
+    ownerId: "owner-a",
+    token: "fixture-token",
+    fetchImplementation: () => {
+      calls++;
+      return Promise.reject(Error("must not dispatch"));
+    }
+  });
+  const transport = githubConnectorTransports(github);
+  await expect(
+    transport.execute(
+      { path: "README.md" },
+      {
+        operationId: "op",
+        projectId: "project",
+        actorId: "owner-b",
+        idempotencyKey: "key",
+        objectIds: [],
+        verdict: { decision: "allow" } as never
+      }
+    )
+  ).rejects.toThrow("GITHUB_ACCESS_DENIED");
+  expect(calls).toBe(0);
+});

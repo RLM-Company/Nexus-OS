@@ -45,3 +45,25 @@ describe("durable chat FIFO", () => {
     }
   });
 });
+
+it("fences stale queued claims without starving an unrelated owner", async () => {
+  const db = openDatabase(":memory:");
+  try {
+    await runMigrations(db);
+    const store = new GeneralChatRuntimeStore(db.sqlite);
+    const first = store.createChat("Private", "private", "owner-a");
+    const second = store.createChat("Independent", "independent", "owner-b");
+    const at = "2026-12-11T00:00:00.000Z";
+    db.sqlite
+      .prepare(
+        "INSERT INTO kosmora_owner_data_lifecycle(owner_id,epoch,state,operation_id,started_at,updated_at) VALUES (?,1,'quiescing',?,?,?)"
+      )
+      .run("owner-a", "privacy-operation", at, at);
+    expect(store.listQueuedGeneralChatRuns().map((run) => run.run_id)).toEqual([second.run.id]);
+    expect(store.claimQueuedGeneralChatRun(first.run.id)).toBe(false);
+    expect(store.getRun(first.run.id, "owner-a")?.status).toBe("queued");
+    expect(store.claimQueuedGeneralChatRun(second.run.id)).toBe(true);
+  } finally {
+    db.close();
+  }
+});

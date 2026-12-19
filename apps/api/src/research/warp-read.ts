@@ -81,6 +81,9 @@ export async function readWarpBatch<T extends { url: string }, V = string>(
 ): Promise<{ outcomes: Map<string, ReadOutcome<V>>; wall_ms: number; sum_read_ms: number }> {
   signal.throwIfAborted();
   if (batch.length > WARP_READ_CONCURRENCY) throw Error("WARP_READ_LIMIT");
+  // The outcome map must have exactly one entry per admitted read.
+  if (new Set(batch.map((candidate) => candidate.url)).size !== batch.length)
+    throw Error("WARP_DUPLICATE_SOURCE");
   const started = performance.now();
   let sum = 0;
   const results = await Promise.allSettled(

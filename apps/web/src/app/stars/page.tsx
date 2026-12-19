@@ -1,4 +1,5 @@
 "use client";
+import { Companion } from "../companion";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -419,7 +420,10 @@ export default function StarsPage() {
 
   return (
     <main className={styles.page} aria-label="Stars — команда агентов">
-      <h1>Stars</h1>
+      <h1 className="k-stars-title">
+        <Companion />
+        Stars
+      </h1>
       <Link href="/stars/organizations">Организации · конструктор команд</Link>
       <section className={styles.setup}>
         <label>

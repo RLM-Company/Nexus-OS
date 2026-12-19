@@ -5,7 +5,11 @@ import { strFromU8, unzipSync } from "fflate";
 async function openData(page: import("@playwright/test").Page) {
   await page.goto("/?surface=files");
   await page.getByRole("button", { name: "Таблицы и диаграммы" }).click();
-  await expect(page.getByRole("heading", { name: "Таблицы и диаграммы" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Data Workbench" })
+      .getByRole("heading", { name: "Открыть данные" })
+  ).toBeVisible();
 }
 
 test("Data exports an actual Excel workbook with all sorted rows and typed values without an API write", async ({

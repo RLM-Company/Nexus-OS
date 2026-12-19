@@ -14,7 +14,7 @@ const source: StarsRunnerLease = {
   runner: "local",
   task_id: "task-1",
   holder: "pc-device",
-  expires_at: ts,
+  expires_at: new Date(Date.now() + 3600000).toISOString(),
   heartbeat_at: ts,
   status: "active",
   artifacts: [],
@@ -25,7 +25,7 @@ const target: StarsRunnerLease = {
   runner: "remote",
   task_id: "task-1",
   holder: "cloud-runner",
-  expires_at: ts,
+  expires_at: new Date(Date.now() + 3600000).toISOString(),
   heartbeat_at: null,
   status: "requested",
   artifacts: [],
@@ -162,5 +162,46 @@ describe("Stars environment handoff (PC ↔ cloud)", () => {
     expect(() => mergeReadyFiles(base, [{ ...base.ready_files[0]!, bytes: 999 }])).toThrow(
       "CHECKSUM_MISMATCH"
     );
+  });
+});
+
+describe("recovery preconditions", () => {
+  it("refuses to reverse a verified external outcome on replay", () => {
+    expect(() => reconcileExternalEffect(base, "op-1", "verified_done")).toThrow("INVALID_HANDOFF");
+    expect(reconcileExternalEffect(base, "op-1", "verified_not_done")).toEqual(base);
+  });
+  it("refuses conflicting evidence for the same operation", () => {
+    const handoff: StarsEnvironmentHandoff = {
+      ...base,
+      external_effects: [
+        ...base.external_effects,
+        { operation_id: "op-1", status: "verified_done" }
+      ]
+    };
+    expect(() =>
+      verifyEnvironmentHandoff({ handoff, source, target, active: [source, target] })
+    ).toThrow("INVALID_HANDOFF");
+  });
+  it("blocks a stale holder even when the lease id is unchanged", () => {
+    expect(() =>
+      verifyEnvironmentHandoff({
+        handoff: base,
+        source,
+        target,
+        active: [{ ...source, holder: "reassigned" }, target]
+      })
+    ).toThrow("DOUBLE_LEASE");
+  });
+  it("blocks an expired target without cancelling the source", () => {
+    const expired = { ...target, expires_at: new Date(0).toISOString() };
+    expect(() =>
+      verifyEnvironmentHandoff({
+        handoff: base,
+        source,
+        target: expired,
+        active: [source, expired]
+      })
+    ).toThrow("LEASE_NOT_ACTIVE");
+    expect(source.status).toBe("active");
   });
 });

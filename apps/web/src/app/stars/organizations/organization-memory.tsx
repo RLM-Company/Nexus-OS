@@ -22,18 +22,33 @@ const kinds = {
 };
 type Kind = OrganizationMemoryCreate["kind"];
 export function OrganizationMemory({
+  agent,
   organization,
   disabled,
   onAccessLost
 }: {
+  agent?: string;
   organization: StarsOrganization;
   disabled: boolean;
   onAccessLost: () => void;
 }) {
+  const jobs = organization.configuration.assignments.filter(
+    (a) => a.status !== "retired" && (!agent || a.participant_id === agent)
+  );
+  const initial = agent && jobs[0] ? "a:" + jobs[0].id : "org";
+  const [folder, choose] = useState(initial);
+  const [query, search] = useState("");
+  const [writing, write] = useState(false);
+  const currentScope = (v: string): OrganizationMemoryScope =>
+    v === "org"
+      ? { kind: "organization" }
+      : v.startsWith("d:")
+        ? { kind: "department", department_id: v.slice(2) }
+        : { kind: "assignment", assignment_id: v.slice(2) };
   const [page, setPage] = useState<OrganizationMemoryPage>({ items: [], next_cursor: null });
   const [members, setMembers] = useState<OrganizationMemberPage>({ items: [], next_cursor: null });
   const [selected, setSelected] = useState<OrganizationMemoryEntry | null>(null);
-  const [scope, setScope] = useState<OrganizationMemoryScope>({ kind: "organization" });
+  const [scope, setScope] = useState<OrganizationMemoryScope>(currentScope(initial));
   const [kind, setKind] = useState<Kind>("decision");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -77,7 +92,8 @@ export function OrganizationMemory({
   };
   const reset = () => {
     setSelected(null);
-    setScope({ kind: "organization" });
+    setScope(currentScope(folder));
+    write(false);
     setKind("decision");
     setTitle("");
     setContent("");
@@ -85,6 +101,7 @@ export function OrganizationMemory({
     setStale(false);
   };
   const edit = (entry: OrganizationMemoryEntry) => {
+    write(true);
     setSelected(entry);
     setScope(entry.scope);
     setKind(entry.kind);
@@ -168,7 +185,7 @@ export function OrganizationMemory({
           throw Error("RECEIPT_MISMATCH");
         put(entry);
         setPending(null);
-        edit(entry);
+        reset();
       },
       (error) => {
         if (error instanceof MemberRequestError && [400, 409, 422].includes(error.status))
@@ -180,199 +197,234 @@ export function OrganizationMemory({
       }
     );
   };
-  const scopeLabel = (value: OrganizationMemoryScope) =>
-    value.kind === "organization"
-      ? "Вся организация"
-      : value.kind === "department"
-        ? (organization.configuration.departments.find((d) => d.id === value.department_id)?.name ??
-          value.department_id)
-        : (organization.configuration.assignments.find((a) => a.id === value.assignment_id)
-            ?.title ?? value.assignment_id);
+  useEffect(() => {
+    const t = setTimeout(() => load(), 0);
+    return () => clearTimeout(t);
+    // The parent remounts this view for each organization revision.
+  }, []);
+  const list = page.items.filter(
+    (e) =>
+      (e.scope.kind === "organization"
+        ? "org"
+        : e.scope.kind === "assignment"
+          ? "a:" + e.scope.assignment_id
+          : "d:" + e.scope.department_id) === folder &&
+      (e.title + " " + e.content).toLowerCase().includes(query.trim().toLowerCase())
+  );
   return (
-    <section className={styles.panel} aria-label="Память организации">
-      <h2>Память организации</h2>
-      <p className={styles.muted}>
-        Ручные знания владельца. По умолчанию запись закрыта; область сама по себе не даёт доступа.
-        Только явно выбранные активные членства могут читать запись.
-      </p>
-      <button type="button" disabled={busy} onClick={() => load()}>
-        Загрузить память
-      </button>
-      <button type="button" disabled={busy || Boolean(pending)} onClick={reset}>
-        Новая запись
-      </button>
-      {page.items.map((entry) => (
-        <button
-          key={entry.id}
-          type="button"
-          disabled={busy || Boolean(pending)}
-          aria-pressed={selected?.id === entry.id}
-          onClick={() => edit(entry)}
+    <section className="memo19" aria-label="Память организации">
+      <div className="memory26">
+        <strong>{folder === "org" ? "Общая память" : "Память роли"}</strong>
+        <small>{list.length} в списке</small>
+      </div>
+      <div className="memo-line">
+        <select
+          aria-label="Раздел памяти"
+          disabled={busy || !!pending}
+          value={folder}
+          onChange={(e) => {
+            reset();
+            choose(e.target.value);
+            setScope(currentScope(e.target.value));
+            search("");
+          }}
         >
-          {entry.title} · {scopeLabel(entry.scope)} · v{entry.version}
+          <option value="org">Общая память</option>
+          {jobs.map((a) => (
+            <option key={a.id} value={"a:" + a.id}>
+              {organization.configuration.participants.find((p) => p.id === a.participant_id)?.name}{" "}
+              · {a.title}
+            </option>
+          ))}
+          {!agent &&
+            organization.configuration.departments.map((d) => (
+              <option key={d.id} value={"d:" + d.id}>
+                Отдел · {d.name}
+              </option>
+            ))}
+        </select>
+        <button disabled={busy || !!pending} onClick={() => load()}>
+          Обновить
         </button>
-      ))}
+      </div>
+      {!writing && (
+        <>
+          <div className="memo-line">
+            <input
+              placeholder="Поиск по записям"
+              aria-label="Поиск по записям"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <button
+              className="button primary"
+              disabled={busy || disabled}
+              onClick={() => {
+                reset();
+                write(true);
+              }}
+            >
+              Добавить
+            </button>
+          </div>
+          {!list.length && !busy && (
+            <div className="memo-empty">
+              <strong>{query ? "Совпадений нет" : "Здесь пока нет записей"}</strong>
+              <p>
+                {folder === "org"
+                  ? "Сохраните общие решения и правила команды."
+                  : "Здесь можно хранить инструкции и факты для этой роли."}
+              </p>
+            </div>
+          )}
+          {list.map((e) => (
+            <button className="memo-note" key={e.id} onClick={() => edit(e)}>
+              <small>
+                {kinds[e.kind]} · v{e.version}
+              </small>
+              <strong>{e.title}</strong>
+              <span>{e.content}</span>
+            </button>
+          ))}
+        </>
+      )}
       {page.next_cursor && (
         <button type="button" disabled={busy} onClick={() => load(page.next_cursor!)}>
           Ещё записи
         </button>
       )}
       {issue && <p className={styles.notice}>{issue}</p>}
-      <fieldset className={styles.form} disabled={disabled || busy || stale}>
-        <label>
-          Область памяти
-          <select
-            disabled={Boolean(selected || pending)}
-            value={
-              scope.kind === "organization"
-                ? "org"
-                : scope.kind === "department"
-                  ? "d:" + scope.department_id
-                  : "a:" + scope.assignment_id
-            }
-            onChange={(e) => {
-              const value = e.target.value;
-              setScope(
-                value === "org"
-                  ? { kind: "organization" }
-                  : value.startsWith("d:")
-                    ? { kind: "department", department_id: value.slice(2) }
-                    : { kind: "assignment", assignment_id: value.slice(2) }
-              );
-              setGrants([]);
-            }}
-          >
-            <option value="org">Вся организация</option>
-            {organization.configuration.departments.map((d) => (
-              <option key={"d:" + d.id} value={"d:" + d.id}>
-                Подразделение: {d.name}
-              </option>
-            ))}
-            {organization.configuration.assignments.map((a) => (
-              <option key={"a:" + a.id} value={"a:" + a.id}>
-                Должность: {a.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Тип знания
-          <select
-            disabled={Boolean(pending)}
-            value={kind}
-            onChange={(e) => setKind(e.target.value as Kind)}
-          >
-            {Object.entries(kinds).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Название знания
-          <input
-            disabled={Boolean(pending)}
-            maxLength={160}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </label>
-        <label>
-          Содержание знания
-          <textarea
-            disabled={Boolean(pending)}
-            maxLength={4000}
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-          />
-        </label>
-        <button type="button" disabled={Boolean(pending)} onClick={() => loadMembers()}>
-          Загрузить получателей доступа
-        </button>
-        {members.next_cursor && (
-          <button
-            type="button"
-            disabled={Boolean(pending)}
-            onClick={() => loadMembers(members.next_cursor!)}
-          >
-            Ещё получатели
+      {writing && (
+        <>
+          <button disabled={busy || !!pending} onClick={reset}>
+            ← К записям
           </button>
-        )}
-        {allowed.map((m) => (
-          <label key={m.id}>
-            <span>
+          <fieldset className={styles.form} disabled={disabled || busy || stale}>
+            <label>
+              Тип знания
+              <select
+                disabled={Boolean(pending)}
+                value={kind}
+                onChange={(e) => setKind(e.target.value as Kind)}
+              >
+                {Object.entries(kinds).map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Название
               <input
-                type="checkbox"
-                disabled={Boolean(pending) || (grants.length >= 32 && !grants.includes(m.id))}
-                checked={grants.includes(m.id)}
-                onChange={(e) =>
-                  setGrants((old) =>
-                    e.target.checked ? [...old, m.id] : old.filter((id) => id !== m.id)
-                  )
-                }
+                disabled={Boolean(pending)}
+                maxLength={160}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
               />
-              {m.account_id} · {m.assignment_title}
-            </span>
-          </label>
-        ))}
-        {grants
-          .filter((id) => !allowed.some((m) => m.id === id))
-          .map((id) => (
+            </label>
+            <label>
+              Содержание
+              <textarea
+                disabled={Boolean(pending)}
+                maxLength={4000}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+              />
+            </label>
+            <details>
+              <summary>Доступ к записи · {grants.length}</summary>
+              <p>По умолчанию запись видна только владельцу. Выберите участников для чтения.</p>
+              <button type="button" disabled={Boolean(pending)} onClick={() => loadMembers()}>
+                Загрузить получателей доступа
+              </button>
+              {members.next_cursor && (
+                <button
+                  type="button"
+                  disabled={Boolean(pending)}
+                  onClick={() => loadMembers(members.next_cursor!)}
+                >
+                  Ещё получатели
+                </button>
+              )}
+              {allowed.map((m) => (
+                <label key={m.id}>
+                  <span>
+                    <input
+                      type="checkbox"
+                      disabled={Boolean(pending) || (grants.length >= 32 && !grants.includes(m.id))}
+                      checked={grants.includes(m.id)}
+                      onChange={(e) =>
+                        setGrants((old) =>
+                          e.target.checked ? [...old, m.id] : old.filter((id) => id !== m.id)
+                        )
+                      }
+                    />
+                    {m.account_id} · {m.assignment_title}
+                  </span>
+                </label>
+              ))}
+              {grants
+                .filter((id) => !allowed.some((m) => m.id === id))
+                .map((id) => (
+                  <button
+                    type="button"
+                    key={id}
+                    disabled={Boolean(pending)}
+                    onClick={() => setGrants((old) => old.filter((item) => item !== id))}
+                  >
+                    Снять ранее выданный доступ {id}
+                  </button>
+                ))}
+              <p className={styles.muted}>
+                Явно выбранных получателей: {grants.length}. Сохранение заменяет список разрешений.
+              </p>
+            </details>
             <button
+              className="button primary"
               type="button"
-              key={id}
-              disabled={Boolean(pending)}
-              onClick={() => setGrants((old) => old.filter((item) => item !== id))}
+              disabled={!pending && (!title.trim() || !content.trim())}
+              onClick={save}
             >
-              Снять ранее выданный доступ {id}
+              {pending ? "Повторить создание знания" : "Сохранить запись"}
             </button>
-          ))}
-        <p className={styles.muted}>
-          Явно выбранных получателей: {grants.length}. Сохранение заменяет список разрешений.
-        </p>
-        <button
-          type="button"
-          disabled={!pending && (!title.trim() || !content.trim())}
-          onClick={save}
-        >
-          {pending ? "Повторить создание знания" : "Сохранить знание"}
-        </button>
-        {selected && (
-          <button
-            type="button"
-            onClick={() => {
-              if (!window.confirm("Удалить запись и все разрешения на чтение?")) return;
-              void run(
-                async (signal) => {
-                  const result = await membershipRequest<{ deleted: boolean }>(
-                    url + "/" + encodeURIComponent(selected.id),
-                    signal,
-                    "DELETE",
-                    {
-                      expected_version: selected.version,
-                      expected_organization_version: organization.version
+            {selected && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!window.confirm("Удалить запись и все разрешения на чтение?")) return;
+                  void run(
+                    async (signal) => {
+                      const result = await membershipRequest<{ deleted: boolean }>(
+                        url + "/" + encodeURIComponent(selected.id),
+                        signal,
+                        "DELETE",
+                        {
+                          expected_version: selected.version,
+                          expected_organization_version: organization.version
+                        }
+                      );
+                      if (signal.aborted) return;
+                      if (!result.deleted) throw Error("RECEIPT_MISMATCH");
+                      setPage((old) => ({
+                        ...old,
+                        items: old.items.filter((e) => e.id !== selected.id)
+                      }));
+                      reset();
+                    },
+                    () => {
+                      setStale(true);
+                      setIssue("Удаление не подтверждено. Загрузите память заново.");
                     }
                   );
-                  if (signal.aborted) return;
-                  if (!result.deleted) throw Error("RECEIPT_MISMATCH");
-                  setPage((old) => ({
-                    ...old,
-                    items: old.items.filter((e) => e.id !== selected.id)
-                  }));
-                  reset();
-                },
-                () => {
-                  setStale(true);
-                  setIssue("Удаление не подтверждено. Загрузите память заново.");
-                }
-              );
-            }}
-          >
-            Удалить знание
-          </button>
-        )}
-      </fieldset>
+                }}
+              >
+                Удалить знание
+              </button>
+            )}
+          </fieldset>
+        </>
+      )}
     </section>
   );
 }

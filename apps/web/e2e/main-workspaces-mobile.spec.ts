@@ -18,10 +18,8 @@ test("keeps every main workspace usable at 390x844", async ({ page }) => {
   await expect(mobileNav).toBeVisible();
 
   for (const workspace of mobileWorkspaces) {
-    const isMode = ["Koscode", "Koswork", "Stars"].includes(workspace.button);
-    await mobileNav
-      .getByRole("button", { name: isMode ? "Режимы" : "Все разделы", exact: true })
-      .click();
+    const isMode = ["Koscode"].includes(workspace.button);
+    await mobileNav.getByRole("button", { name: "Все разделы", exact: true }).click();
     const menu = page.getByRole("dialog", { name: "Ваше пространство" });
     await expect(menu.getByRole("button", { name: /^(Sound|Music|Видео)$/ })).toHaveCount(0);
     const destinations = isMode ? menu.locator(".drawer-modes") : menu;
@@ -33,7 +31,16 @@ test("keeps every main workspace usable at 390x844", async ({ page }) => {
     await expect(page.locator(".topbar h1")).toHaveText(
       workspace.button === "Koscode" ? "Новая сессия" : isChat ? "Новый чат" : workspace.button
     );
-    if (isChat) {
+    if (workspace.button === "Stars") {
+      await expect(page.getByRole("dialog", { name: "Знакомство со Stars" })).toBeVisible();
+      await page.getByRole("button", { name: "Пропустить", exact: true }).click();
+      await expect(
+        page
+          .getByRole("heading", { name: "Stars", exact: true })
+          .or(page.getByRole("region", { name: "Карта агентов" }))
+          .first()
+      ).toBeVisible();
+    } else if (isChat) {
       await expect(
         page.getByLabel(
           workspace.button === "Koscode" ? "Сообщение Koscode" : "Сообщение Kosmora",

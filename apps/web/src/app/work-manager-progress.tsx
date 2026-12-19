@@ -55,12 +55,14 @@ export function WorkManagerProgress({
   projectId,
   workId,
   version,
-  goal
+  goal,
+  compact = false
 }: {
   projectId: string;
   workId: string;
   version: number;
   goal?: string | undefined;
+  compact?: boolean;
 }) {
   const [state, setState] = useState<{ key: string; revision: number; detail: Detail } | null>(
     null
@@ -165,25 +167,6 @@ export function WorkManagerProgress({
             max={detail.progress.total}
           />
           {detail.progress.waiting_decision && <p>{decisions[detail.progress.waiting_decision]}</p>}
-          {evidence && (
-            <div aria-label="Измеренные фазы Work">
-              <p>
-                Фаза:{" "}
-                {evidence.current
-                  ? phases[evidence.current]
-                  : workStatusLabels[evidence.latest.status]}
-              </p>
-              {evidence.samples.size > 0 && (
-                <ul>
-                  {[...evidence.samples].map(([phase, duration]) => (
-                    <li key={phase}>
-                      {phases[phase]}: {duration === 0 ? "0 мс" : formatDuration(duration)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
           <AgentPipeline
             steps={detail.progress.tasks.map((task) => ({
               id: task.task_id,
@@ -197,11 +180,6 @@ export function WorkManagerProgress({
                 : undefined
             }))}
           />
-          <p className={styles.checkpoint}>
-            Память при принятии: {detail.memory.included} записей
-            {detail.memory.omitted ? `; не вошло в лимит: ${detail.memory.omitted}` : ""}. Команда
-            «Забыть» исключает запись из следующих запросов.
-          </p>
           {detail.artifacts.length > 0 && (
             <>
               <strong>Версии результата</strong>
@@ -229,18 +207,45 @@ export function WorkManagerProgress({
               </ul>
             </>
           )}
-          <details>
-            <summary>Точки сохранения и история восстановления</summary>
-            <ul>
-              {detail.checkpoints.map((c) => (
-                <li key={c.version} className={styles.checkpoint}>
-                  Версия {c.version} · {stageLabels[c.stage]} · {workStatusLabels[c.status]} ·{" "}
-                  {new Date(c.at).toLocaleString("ru-RU")}
-                  {c.inflight_run_id ? " · запрос не завершён" : ""}
-                </li>
-              ))}
-            </ul>
-          </details>
+          <details open={compact ? undefined : true}>
+            <summary>История и параметры выполнения</summary>{" "}
+            {evidence && (
+              <div aria-label="Измеренные фазы Work">
+                <p>
+                  Фаза:{" "}
+                  {evidence.current
+                    ? phases[evidence.current]
+                    : workStatusLabels[evidence.latest.status]}
+                </p>
+                {evidence.samples.size > 0 && (
+                  <ul>
+                    {[...evidence.samples].map(([phase, duration]) => (
+                      <li key={phase}>
+                        {phases[phase]}: {duration === 0 ? "0 мс" : formatDuration(duration)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <p className={styles.checkpoint}>
+              Память при принятии: {detail.memory.included} записей
+              {detail.memory.omitted ? `; не вошло в лимит: ${detail.memory.omitted}` : ""}. Команда
+              «Забыть» исключает запись из следующих запросов.
+            </p>
+            <details>
+              <summary>Точки сохранения и история восстановления</summary>
+              <ul>
+                {detail.checkpoints.map((c) => (
+                  <li key={c.version} className={styles.checkpoint}>
+                    Версия {c.version} · {stageLabels[c.stage]} · {workStatusLabels[c.status]} ·{" "}
+                    {new Date(c.at).toLocaleString("ru-RU")}
+                    {c.inflight_run_id ? " · запрос не завершён" : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </details>{" "}
         </>
       )}
     </section>

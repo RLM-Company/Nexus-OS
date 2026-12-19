@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import process from "node:process";
+import { childEnvironment } from "./presentation-demo.mjs";
 
 /**
  * Isolated rehearsal of the release on the local host. No network provider, no
@@ -28,6 +29,18 @@ const option = (name) => {
   const i = args.indexOf(name);
   return i === -1 ? undefined : args[i + 1];
 };
+const expectedSha = option("--expected-sha");
+let sourceSha;
+if (args.includes("--expected-sha")) {
+  if (!/^[0-9a-f]{40}$/u.test(expectedSha ?? "")) throw new Error("Invalid expected SHA.");
+  sourceSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  if (sourceSha !== expectedSha) throw new Error("Rehearsal checkout does not match expected SHA.");
+  const dirty = execFileSync("git", ["diff", "--name-only", "HEAD", "--"], {
+    cwd: root,
+    encoding: "utf8"
+  });
+  if (dirty.trim()) throw new Error("Rehearsal checkout has tracked changes.");
+}
 const previousRoot = option("--rollback-root");
 if (args.includes("--rollback-root")) {
   if (!previousRoot || previousRoot.startsWith("--"))
@@ -67,23 +80,17 @@ const ports = {
   web: Number(option("--web-port") ?? 3181)
 };
 const env = {
-  ...process.env,
+  ...childEnvironment(process.env, { apiPort: ports.api, webPort: ports.web }, sandbox),
   NODE_ENV: "test",
-  API_HOST: "127.0.0.1",
-  API_PORT: String(ports.api),
-  WEB_ORIGIN: `http://127.0.0.1:${ports.web}`,
-  COSMORA_API_ORIGIN: `http://127.0.0.1:${ports.api}`,
   DATABASE_URL: `file:${db}`,
-  MODEL_PROVIDER: "mock",
-  MODEL_PROVIDER_ID: "mock",
-  MODEL_FALLBACK_TO_MOCK: "true",
-  MOCK_PROVIDER_MODE: "success",
+  KOSMORA_GRAPH_WORKSPACE_ENABLED: "false",
   RUNTIME_EMERGENCY_STOP: "false",
   NEXT_TELEMETRY_DISABLED: "1",
   TURBO_TELEMETRY_DISABLED: "1"
 };
 const report = {
   format: "kosmora-rehearsal-v1",
+  source_checkout_sha: sourceSha ?? null,
   started_at: new Date().toISOString(),
   sandbox,
   ports,
@@ -112,7 +119,7 @@ const note = (stage, state, detail = {}) => {
     report.failed_stage = stage;
     report.reason = detail.reason ?? `Injected failure at stage ${stage}`;
     report.restore_command =
-      "bash scripts/deploy-release.sh --rollback <previous-image-digest> <previous-db-snapshot>";
+      "bash deploy/release/deploy-release.sh --rollback <previous-image-digest> <previous-db-snapshot>";
     persistReport();
     throw new Error(`[${stage}] ${report.reason}. Rollback: ${report.restore_command}`);
   }
@@ -132,7 +139,7 @@ const waitFor = async (url, predicate, timeoutMs = 25_000) => {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(2000), redirect: "error" });
       const body = await response.json().catch(() => ({}));
-      if (response.ok && predicate(response.status, body)) return body;
+      if (response.ok && predicate(response.status, body, response.headers)) return body;
       last = `${response.status} ${JSON.stringify(body)}`;
     } catch (error) {
       last = error instanceof Error ? error.message : String(error);
@@ -263,7 +270,11 @@ try {
   note("web-start", "ok", { pid: web.child.pid });
 
   note("web-health", "start");
-  await waitFor(`http://127.0.0.1:${ports.web}/`, (status) => status === 200);
+  await waitFor(
+    `http://127.0.0.1:${ports.web}/`,
+    (status, _body, headers) =>
+      status === 200 && /^text\/html(?:;|$)/i.test(headers.get("content-type") ?? "")
+  );
   const proxied = await waitFor(
     `http://127.0.0.1:${ports.web}/api/v1/health`,
     (status, body) => status === 200 && body.database === "ok"
@@ -322,7 +333,7 @@ try {
   }
   report.restore_command =
     report.restore_command ??
-    "bash scripts/deploy-release.sh --rollback <previous-image-digest> <previous-db-snapshot>";
+    "bash deploy/release/deploy-release.sh --rollback <previous-image-digest> <previous-db-snapshot>";
   process.exitCode = 1;
   process.stderr.write(`Rehearsal FAILED: ${report.error ?? `stage ${report.failed_stage}`}\n`);
 } finally {

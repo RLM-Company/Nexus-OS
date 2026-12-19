@@ -57,13 +57,12 @@ export function OrganizationRuntime({ organization }: { organization: StarsOrgan
   };
   return (
     <section className={styles.panel} aria-label="Гибридное исполнение">
-      <h2>Hybrid Runtime</h2>
+      <h2>Устройства для выполнения задач</h2>
       <p className={styles.muted}>
-        Подключение исполнительных узлов требует подтверждённой серверной регистрации. Наличие
-        локального сервера не подтверждает доступность компьютера владельца.
+        Проверьте, какие зарегистрированные устройства доступны для работы команды.
       </p>
       <button type="button" disabled={busy} onClick={() => void refresh()}>
-        Проверить состояние исполнения
+        Проверить доступность
       </button>
       {issue && <p className={styles.notice}>{issue}</p>}
       {status && (

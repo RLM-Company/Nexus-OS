@@ -1,0 +1,61 @@
+name: Release H consolidated acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-h-final-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/release-h13-final-acceptance' || github.ref_name == 'feat/release-h13-final-acceptance' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/kosmora-1.0-acceptance') || (github.event_name == 'workflow_dispatch' && github.ref_name == 'integration/kosmora-1.0-acceptance')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: API typecheck
+        run: pnpm --filter @cosmora/api typecheck
+      - name: H01-H08 authentication, execution and integration boundaries
+        if: always()
+        run: |
+          pnpm --filter @cosmora/api exec vitest run test/auth-hardening.test.ts test/registration.test.ts test/account-sessions.test.ts test/external-identity.test.ts test/google-identity.test.ts test/identity-boundary.test.ts test/owner-identity.test.ts test/chat-fifo-runtime.test.ts test/manager-background-run-coordinator.test.ts test/mcp-tool-call.test.ts test/mcp-discovery.test.ts test/service-oauth.test.ts test/web-search.test.ts test/policy.test.ts
+          pnpm --filter @cosmora/db exec vitest run test/identity-store.test.ts test/step-up-proof-store.test.ts
+          pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts test/connector-registry.test.ts
+      - name: H09-H14 privacy, oversight and acknowledgment
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run test/privacy-segments.test.ts
+          test/canvas-privacy.test.ts test/intelligence-graph-privacy.test.ts
+          test/google-drive-backups.test.ts test/runtime-metrics-owner-scope.test.ts
+          test/operations.test.ts test/finance-controls.test.ts test/security-legal.test.ts
+      - name: H10-H12 backup and incident checks
+        if: always()
+        run: node --test deploy/alpha/test/sqlite-backup.test.mjs deploy/alpha/test/continuity-backup.test.mjs deploy/alpha/test/incident-check.test.mjs deploy/alpha/test/recovery-quarantine.test.mjs
+      - name: Secret scanner
+        if: always()
+        run: |
+          node --test scripts/test/check-secrets.test.mjs
+          node scripts/check-secrets.mjs
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write apps/api/src/security-legal-routes.ts apps/api/src/app.ts apps/api/src/server.ts apps/api/src/account-settings/privacy/account-core-adapter.ts apps/api/src/account-settings/privacy/coordinator.ts apps/api/test/security-legal.test.ts apps/web/src/app/security-admin/page.tsx apps/web/src/app/legal/page.tsx docs/product/legal RELEASE_1_0/H13_H16_ACCEPTANCE.md
+          git diff
+          git diff --exit-code

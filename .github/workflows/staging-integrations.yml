@@ -1,0 +1,49 @@
+name: Staging integration inventory
+
+on:
+  push:
+    branches:
+      - final/core-runtime-release
+      - integration/kosmora-core-stars-1216
+      - integration/kosmora-1.0-unified-review
+      - integration/kosmora-support-delivery-review
+      - integration/kosmora-support-queue-review
+      - integration/kosmora-final-offline-candidate
+      - integration/kosmora-capability-readiness-review
+      - integration/kosmora-complete-acceptance-review
+      - integration/kosmora-release-evidence-review
+      - integration/kosmora-staging-integrations-review
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-integrations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify integration readiness and existing live-dispatch fences
+        run: node --test deploy/release/test/staging-integration-inventory.test.mjs scripts/test/release-batch-readiness.test.mjs scripts/test/i02-chat-cancellation.test.mjs scripts/test/media-live-acceptance.test.mjs
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write deploy/release/staging-integration-inventory.mjs deploy/release/test/staging-integration-inventory.test.mjs RELEASE_1_0/STAGING_INTEGRATIONS_RU.md .github/workflows/staging-integrations.yml
+          git diff
+          git diff --exit-code

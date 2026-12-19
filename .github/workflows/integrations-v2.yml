@@ -1,0 +1,81 @@
+name: Integrations v2 draft compiler
+
+on:
+  push:
+    branches:
+      - final/core-runtime-release
+      - integration/kosmora-core-stars-1216
+      - integration/kosmora-1.0-unified-review
+      - integration/kosmora-support-delivery-review
+      - integration/kosmora-support-queue-review
+      - integration/kosmora-final-offline-candidate
+      - integration/kosmora-beta-rehearsal-review
+      - integration/kosmora-capability-readiness-review
+      - integration/kosmora-session-fence-review
+      - integration/kosmora-complete-acceptance-review
+      - integration/kosmora-release-evidence-review
+      - integration/kosmora-integrations-v2-drafts
+      - integration/kosmora-integrations-v2-execution
+      - integration/kosmora-integrations-v2-mcp
+      - integration/kosmora-integrations-v2-builder
+      - integration/kosmora-integrations-v2-completion
+      - integration/kosmora-integrations-v2-oauth
+      - integration/kosmora-integrations-v2-modes
+      - integration/kosmora-integrations-v2-publication
+      - integration/kosmora-integrations-v2-refresh
+      - integration/kosmora-staging-acceptance-review
+      - integration/kosmora-design-rehearsal
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integrations-v2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compiler, owner boundary and existing connector regressions
+        run: |
+          pnpm --filter @cosmora/api exec vitest run --maxWorkers=2 test/custom-connector-draft.test.ts test/custom-connector-store.test.ts test/custom-connector-request.test.ts test/custom-connector-credentials.test.ts test/custom-connector-execution.test.ts test/custom-connector-session.test.ts test/custom-connector-readiness.test.ts test/custom-connector-beta-boundary.test.ts test/custom-connector-mcp.test.ts test/custom-connector-builder.test.ts test/custom-connector-mode.test.ts test/custom-connector-mcp-bound.test.ts test/custom-connector-package.test.ts test/custom-connector-handoff.test.ts test/custom-connector-oauth.test.ts test/custom-connector-runtime-modes.test.ts test/custom-connector-catalog.test.ts test/custom-connector-publication.test.ts test/connector-status.test.ts
+          pnpm --filter @cosmora/api exec vitest run test/manager-work.test.ts -t 'Work saves a locally validated integration proposal'
+          pnpm --filter @cosmora/api exec vitest run test/code-agent.test.ts -t 'Koscode uses only the exact-run integration proposal tool'
+          pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts
+          pnpm --filter @cosmora/api typecheck
+          pnpm --filter @cosmora/api exec eslint src/integrations/custom-connector-*.ts src/mcp-bound-catalog.ts src/mcp-discovery.ts src/connector-routes.ts test/custom-connector-*.test.ts
+      - name: Stars preview migration safety
+        run: pnpm --filter @cosmora/api exec vitest run test/stars-preview-migration.test.ts
+      - name: Stars combined schema and canvas
+        run: pnpm --filter @cosmora/api exec vitest run test/stars-reconciliation.test.ts test/stars-canvas.test.ts
+      - name: Web builder typecheck and lint
+        run: |
+          pnpm --filter @cosmora/contracts exec vitest run test/architecture-boundaries.test.ts
+          pnpm --filter @cosmora/web typecheck
+          pnpm --filter @cosmora/web exec eslint src/app/custom-integrations
+      - name: Exact candidate snapshot regressions
+        run: node --test deploy/release/test/staging-technical-acceptance.test.mjs
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write apps/api/src/integrations/custom-connector-*.ts apps/api/src/mcp-bound-catalog.ts apps/api/src/mcp-discovery.ts apps/api/src/connector-routes.ts apps/api/src/app.ts apps/api/src/server.ts apps/api/src/documents-v2-generation-transport.ts apps/api/src/integrations/chat-tools.ts apps/api/src/manager-background-run-coordinator.ts apps/api/src/manager-work-coordinator.ts apps/api/src/code-agent/service.ts apps/api/src/account-settings/privacy/integrated-adapters.ts apps/api/test/custom-connector-*.test.ts apps/api/test/manager-work.test.ts apps/api/test/code-agent.test.ts packages/db/migrations/meta/_journal.json apps/web/src/app/custom-integrations apps/web/e2e/custom-connector-builder.spec.ts RELEASE_1_0/INTEGRATIONS_2_0_RU.md .github/workflows/integrations-v2.yml
+          pnpm exec prettier --write deploy/release/staging-technical-acceptance.mjs deploy/release/test/staging-technical-acceptance.test.mjs RELEASE_1_0/STAGING_TECHNICAL_ACCEPTANCE_RU.md
+          pnpm exec prettier --write packages/db/src/index.ts apps/api/test/stars-preview-migration.test.ts RELEASE_1_0/DESIGN_RECONCILIATION_PRECHECK_RU.md
+          if [ -f apps/api/test/stars-reconciliation.test.ts ]; then pnpm exec prettier --write apps/api/test/stars-reconciliation.test.ts; fi
+          git diff
+          git diff --exit-code

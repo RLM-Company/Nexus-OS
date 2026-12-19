@@ -1,0 +1,10 @@
+# H13–H16 — Security oversight, legal acknowledgment and acceptance
+
+- H13: separate read-only security admin page and API. Explicit independent operator allowlist, owner identity and MFA required; aggregate session/audit/privacy/stop counts only. No prompts, keys, individual account identities, raw incident details or privileged mutation. Unknown backup and alert delivery remain unknown.
+- H14: unpublished Russian drafts of terms and privacy notice, plus an opt-in operator catalog of actual approved texts. Owner-only exact-origin acknowledgment binds document type, version and SHA-256 to authenticated owner. Immutable, idempotent evidence included in privacy export. No implicit acceptance, no marketing consent, no production text configured. Privacy acknowledgment is not blanket data-processing consent. Enforcement remains disabled; pre-registration display, archival custody of all approved text versions, optional-purpose withdrawal, actual retention rules, operator details and legal review are required before public launch.
+- H15: accumulated auth, owner, MCP, transport, privacy, backup, security and financial control regressions. New 64-request bounded in-process concurrent batch tests isolation and idempotency; not production capacity or external attack testing. Full monorepo and independent browser acceptance remain separate gates.
+- H16: exact candidate consolidated CI; preceding H09–H12 passed all functional steps (52 API, 15 tool-runtime tests plus backup and incident tests); previous formatting corrections applied. No live service, secret, real account, production backup, paid operation, deployment or main merge.
+
+## Open release gates
+
+Real authenticated multi-user sessions and MFA recovery, mail/OAuth delivery, full host-volume encrypted offsite backup and key custody, restoration reconciliation, external notifications, production legal/merchant prerequisites, approved documents and retention policy, actual infrastructure egress and capacity measurement, independent review and full CI. The infrastructure candidate is not public-launch certification. Do not waive failed tests or fabricate live evidence.

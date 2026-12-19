@@ -22,6 +22,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -48,14 +51,23 @@ jobs:
         timeout-minutes: 4
         run: pnpm demo:rehearse
 
-  browser:
-    name: Browser acceptance
-    runs-on: ubuntu-latest
+  browser-shard:
+    name: Browser scenarios ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, dedicated]
+    # Pin browser/OCI host: ubuntu-latest moved to 26.04, whose package mirror
+    # failed with HTTP 403 while installing Chromium dependencies.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -73,28 +85,43 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Playwright Chromium
-        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-chromium.sh
 
       - name: Run all browser scenarios with local fixtures
+        if: matrix.shard != 'dedicated'
         env:
           KOSMORA_E2E_PRODUCTION: "1"
           NEXT_TELEMETRY_DISABLED: "1"
           TURBO_TELEMETRY_DISABLED: "1"
-        run: pnpm test:e2e
+        run: pnpm --filter @cosmora/web exec playwright test --shard=${{ matrix.shard }}/6
+
+      - name: Run dedicated browser suites
+        if: matrix.shard == 'dedicated'
+        env:
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          pnpm --filter @cosmora/web test:e2e:issues
+          pnpm --filter @cosmora/web test:e2e:compaction
+          pnpm --filter @cosmora/web test:e2e:memory
+          pnpm --filter @cosmora/web test:e2e:stars-scale
 
       - name: Verify offline PDF text and Russian-English scan recognition
+        if: matrix.shard == 'dedicated'
         run: |
           npm ci --ignore-scripts --omit=optional --prefix desktop/windows/document-reader/deps
           node desktop/windows/document-reader/prepare.cjs
           node desktop/windows/ci/document-reader-smoke.cjs
 
       - name: Verify Koswork browser CDP engine and native-window UI assets
+        if: matrix.shard == 'dedicated'
         env:
           KOSWORK_BROWSER_SCREENSHOT: ${{ runner.temp }}/koswork-browser-home.png
           KOSWORK_CORRECTIONS_SCREENSHOT: ${{ runner.temp }}/koswork-corrections.png
         run: node desktop/windows/ci/browser-dom-smoke.cjs
 
       - name: Preserve Koswork browser preview
+        if: matrix.shard == 'dedicated'
         uses: actions/upload-artifact@v4
         with:
           name: koswork-browser-preview
@@ -108,7 +135,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: memory-receipt-preview
+          name: memory-receipt-preview-${{ matrix.shard }}
           path: apps/web/test-results/**/memory-usage.png
           if-no-files-found: warn
           retention-days: 7
@@ -118,7 +145,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: integration-tools-preview
+          name: integration-tools-preview-${{ matrix.shard }}
           path: |
             qa/integration-tools-mobile.png
             qa/integration-accounts-mobile.png
@@ -129,18 +156,73 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: browser-failure-diagnostics
+          name: browser-failure-diagnostics-${{ matrix.shard }}
           path: apps/web/test-results/
           retention-days: 7
 
-  code-sandbox:
-    name: Code sandbox isolation
-    runs-on: ubuntu-latest
+  browser:
+    name: Browser acceptance
+    needs: browser-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every browser shard
+        env:
+          RESULT: ${{ needs.browser-shard.result }}
+        run: test "$RESULT" = success
+
+  studio-image-fixture:
+    name: Studio image HTTP recovery (synthetic)
+    # Pin browser/OCI host: ubuntu-latest moved to 26.04, whose package mirror
+    # failed with HTTP 403 while installing Chromium dependencies.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: bash .github/scripts/install-chromium.sh
+
+      # The API fixture intercepts the image provider using generated PNG bytes
+      # and a fake credential. Never supply real provider credentials here.
+      - name: Recover one admitted image across lost response and reload
+        env:
+          KOSMORA_STUDIO_HTTP_IMAGE_FIXTURE: "1"
+          KOSMORA_E2E_PRODUCTION: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+          TURBO_TELEMETRY_DISABLED: "1"
+        run: |
+          pnpm --filter @cosmora/web exec playwright test e2e/image-editing.spec.ts --grep 'real HTTP job' --workers=1 --retries=0 --reporter=list
+
+  code-sandbox:
+    name: Code sandbox isolation
+    # Pin browser/OCI host: ubuntu-latest moved to 26.04, whose package mirror
+    # failed with HTTP 403 while installing Chromium dependencies.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -162,7 +244,7 @@ jobs:
       - name: Provision official Node test image and pin its local content ID
         shell: bash
         run: |
-          docker pull node:24-bookworm-slim
+          bash scripts/ci-node-image.sh
           image_id=$(docker image inspect --format '{{.Id}}' node:24-bookworm-slim)
           [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
           # Provision the cold Docker/Node layers before the timed integration
@@ -190,7 +272,7 @@ jobs:
           test -s "$CODE_AGENT_REPAIR_REPORT_DIR/receipt.json"
 
       - name: Install Chromium for the Koscode Git and OCI workflow
-        run: pnpm --filter @cosmora/web exec playwright install --with-deps chromium
+        run: bash .github/scripts/install-chromium.sh
 
       - name: Replay Koscode UI with a real Git checkout and the pinned OCI executor
         env:

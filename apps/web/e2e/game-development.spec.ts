@@ -87,6 +87,12 @@ async function open(page: Page, request: APIRequestContext) {
   ).toBe(true);
   await page.goto(`/?surface=games&project=${id}`);
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  const options = page.getByRole("button", { name: "Движок и стиль" });
+  await options.click();
+  const engine = page.getByRole("combobox", { name: "Движок игры" });
+  await expect(engine).toHaveValue("web3d_sandbox");
+  await engine.selectOption("legacy");
+  await options.click();
   await page
     .getByRole("textbox", { name: "Что создаём?", exact: true })
     .fill("E2E_GAME_SOURCE: разработай игру с собственной механикой");
@@ -163,6 +169,7 @@ test("develops a custom game, versions source files and exports an offline sourc
   }
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -286,6 +293,7 @@ test("compares a selected game file against its saved version and never restarts
 
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -338,6 +346,7 @@ test("undo and redo affect only the selected game file; saving and reload keep b
   await expect(undo).toBeDisabled();
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -392,6 +401,7 @@ test("recovers source from exact ZIP without executing it and refuses invalid or
 
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v2/ })
@@ -455,10 +465,12 @@ test("renders an OBJ-lite package in the Games editor and restores its assets fr
   expect(strFromU8(entries["index.html"]!)).toContain("19 700");
   await page.reload();
   await page.getByRole("combobox", { name: "Проект игры", exact: true }).selectOption(id);
+  await page.getByRole("button", { name: "Редактор", exact: true }).click();
   await canvas
     .getByRole("navigation", { name: "Артефакты проекта" })
     .getByRole("button", { name: /Звёздный пилот.*v1/ })
     .click();
+  await canvas.getByRole("button", { name: "Пакет JSON" }).click();
   await expect(source).toHaveValue(value);
   await source.fill(JSON.stringify(initial));
   page.once("dialog", (dialog) => void dialog.accept());
@@ -467,5 +479,7 @@ test("renders an OBJ-lite package in the Games editor and restores its assets fr
     mimeType: "application/zip",
     buffer: archive
   });
+  await expect(canvas.getByRole("textbox", { name: "game.js", exact: true })).toBeVisible();
+  await canvas.getByRole("button", { name: "Пакет JSON" }).click();
   await expect(source).toHaveValue(value);
 });

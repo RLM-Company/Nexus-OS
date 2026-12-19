@@ -15,6 +15,7 @@ test("file panel saves and reopens a verified DOCX from Drive", async ({ page },
     );
   });
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
   await editor
     .locator('input[type="file"]')
@@ -112,6 +113,7 @@ test("a failed Office replacement preserves the restored document and its edit p
 for (const format of ["xlsx", "pptx"] as const)
   test(`file panel edits and exports ${format} bytes`, async ({ page }) => {
     await page.goto("/?surface=files");
+    await page.locator("details.office-fold > summary").click();
     const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
     await editor
       .locator('input[type="file"]')
@@ -176,6 +178,7 @@ test("file panel pages a large DOCX and edits its last paragraph without losing 
   };
   const source = pagedWord({ paragraphs: 330, long: true });
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
   await editor.locator('input[type="file"]').setInputFiles({
     name: "large.DOCX",
@@ -221,6 +224,7 @@ test("file panel pages a large DOCX and edits its last paragraph without losing 
 
 async function prepareWordPlan(page: import("@playwright/test").Page) {
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
   await editor
     .locator('input[type="file"]')
@@ -331,6 +335,7 @@ test("an empty Word document is shown without offering an invalid text edit", as
     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>'
   );
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
   await editor.locator('input[type="file"]').setInputFiles({
     name: "empty.docx",

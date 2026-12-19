@@ -8,10 +8,12 @@ export function CreateProjectDialog({
   onCreated
 }: {
   onClose: () => void;
-  onCreated: (id: string) => void;
+  onCreated: (id: string, view: "chat" | "project") => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const [join, switchMode] = useState(false);
+  const [view, choose] = useState<"project" | "chat">("chat");
   const [title, setTitle] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -29,6 +31,26 @@ export function CreateProjectDialog({
     locked.current = true;
     setPending(true);
     setError("");
+    if (join) {
+      try {
+        const id = title.trim();
+        if (id === "." || id === ".." || id.length > 128) throw Error();
+        const res = await fetch("/api/v1/projects/" + encodeURIComponent(id) + "/members/accept", {
+          method: "POST",
+          signal: AbortSignal.timeout(15000)
+        });
+        if (!res.ok) throw Error();
+        onCreated(id, "project");
+      } catch {
+        setError(
+          "Не удалось подтвердить доступ. Проверьте ID проекта и приглашение в этот аккаунт."
+        );
+      } finally {
+        locked.current = false;
+        setPending(false);
+      }
+      return;
+    }
     const request = attempt.current ?? { id: crypto.randomUUID(), title: title.trim() };
     attempt.current = request;
     try {
@@ -40,7 +62,7 @@ export function CreateProjectDialog({
       });
       if (!response.ok) throw new Error();
       const value = (await response.json()) as { project: { id: string } };
-      onCreated(value.project.id);
+      onCreated(value.project.id, view);
     } catch {
       // Reconcile a lost response before retrying the same idempotent creation.
       try {
@@ -49,7 +71,7 @@ export function CreateProjectDialog({
           signal: AbortSignal.timeout(5000)
         });
         if (!response.ok) throw new Error();
-        onCreated(request.id);
+        onCreated(request.id, view);
       } catch {
         setError("Не удалось подтвердить создание. Повторите: второй проект не появится.");
       }
@@ -61,7 +83,7 @@ export function CreateProjectDialog({
   return (
     <dialog
       ref={dialog}
-      className={styles.dialog}
+      className={styles.dialog + " ps-create"}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
@@ -72,7 +94,7 @@ export function CreateProjectDialog({
         <span>
           <WorkspaceIcon name="projects" />
         </span>
-        <h2 id={titleId}>Создать проект</h2>
+        <h2 id={titleId}>{join ? "Принять приглашение" : "Создать проект"}</h2>
         <button
           type="button"
           aria-label="Закрыть создание проекта"
@@ -82,7 +104,11 @@ export function CreateProjectDialog({
           <WorkspaceIcon name="close" />
         </button>
       </header>
-      <p>Общее пространство для переписок, файлов и результатов.</p>
+      <p>
+        {join
+          ? "Введите ID проекта, владелец которого пригласил ваш аккаунт."
+          : "Чат, материалы и память проекта будут собраны вместе."}
+      </p>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -90,24 +116,56 @@ export function CreateProjectDialog({
         }}
       >
         <label>
-          Название проекта
+          {join ? "ID проекта" : "Название проекта"}
           <input
             autoFocus
             required
-            maxLength={160}
+            maxLength={join ? 128 : 160}
             value={title}
             disabled={pending || attempt.current !== null}
-            placeholder="Например, Запуск продукта"
+            placeholder={join ? "ID из приглашения" : "Например, Запуск продукта"}
             onChange={(event) => setTitle(event.target.value)}
           />
         </label>
+        {!join && (
+          <div className="ps-start">
+            <span>После создания</span>
+            <div className="ps-choice">
+              {(["chat", "project"] as const).map((t) => (
+                <button
+                  type="button"
+                  key={t}
+                  aria-pressed={t === view}
+                  disabled={pending}
+                  onClick={() => choose(t)}
+                >
+                  {t === "chat" ? "Открыть чат" : "Настроить проект"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {!attempt.current && (
+          <button
+            className="ps-join"
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              switchMode(!join);
+              setTitle("");
+              setError("");
+            }}
+          >
+            {join ? "Создать новый проект" : "У меня есть приглашение"}
+          </button>
+        )}
         {error && <p role="alert">{error}</p>}
         <footer>
           <button type="button" disabled={pending} onClick={onClose}>
             Отмена
           </button>
           <button type="submit" disabled={pending || !title.trim()}>
-            {pending ? "Создаём…" : "Создать проект"}
+            {pending ? "Подождите…" : join ? "Принять приглашение" : "Создать проект"}
           </button>
         </footer>
       </form>

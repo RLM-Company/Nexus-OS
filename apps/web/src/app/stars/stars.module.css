@@ -26,6 +26,17 @@
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: 0.6rem;
 }
+.map[data-view="list"] {
+  grid-template-columns: 1fr;
+  gap: 0.25rem;
+}
+.agent[data-view="list"] {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.35rem 0.6rem;
+}
 .agent {
   display: flex;
   flex-direction: column;

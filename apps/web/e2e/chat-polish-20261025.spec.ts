@@ -3,12 +3,13 @@ test("branded profiles, autonomy and Turbo are persisted without starting a mode
   page,
   request
 }) => {
-  await page.goto("/");
+  await page.goto("/?mode=work");
   const picker = page.locator("[data-model-picker]");
   await expect(picker.locator("summary")).toHaveAttribute("aria-disabled", "false");
   await picker.locator("summary").click();
   await expect(picker).toHaveJSProperty("open", true);
   await expect(page.getByRole("textbox", { name: "Найти модель" })).toHaveCount(0);
+  await picker.locator("button[aria-expanded]").click();
   await page.getByRole("button", { name: /Kosmora Jupiter/ }).click();
   await expect(picker.locator("summary")).toContainText("Kosmora Jupiter");
   const autonomy = page.getByRole("slider", { name: "Уровень автономности" });
@@ -19,15 +20,18 @@ test("branded profiles, autonomy and Turbo are persisted without starting a mode
       async () => (await (await request.get("/api/v1/personal-settings")).json()).execution.autonomy
     )
     .toBe(6);
-  await page.getByRole("button", { name: "Мегабыстрый режим", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Мегабыстрый режим", exact: true })
-  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Ускорение", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Ускорение", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
   await page.reload();
   await expect(picker.locator("summary")).toContainText("Kosmora Jupiter");
-  await expect(
-    page.getByRole("button", { name: "Мегабыстрый режим", exact: true })
-  ).toHaveAttribute("aria-pressed", "true");
+  await picker.locator("summary").click();
+  await expect(page.getByRole("button", { name: "Ускорение", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
   await expect(picker.locator("summary")).not.toContainText(/gpt|cheapvibecode/i);
 });
 test("sidebar fully collapses, survives reload and restores its layout", async ({ page }) => {
@@ -62,6 +66,7 @@ test("answer actions are icons in one row and quick table prepares an editable r
   await expect(page.getByRole("button", { name: "Вставить в сообщение", exact: true })).toHaveCount(
     0
   );
+  await answer.getByRole("button", { name: "Действия с ответом" }).click();
   const labels = ["Копировать ответ", "Озвучить ответ", "В Canvas", "Повторить ответ"];
   const centers = [];
   for (const name of labels) {
@@ -80,7 +85,7 @@ test("settings can disable the token quota and persist actual interface preferen
   page,
   request
 }) => {
-  await page.goto("/personal-settings");
+  await page.goto("/personal-settings#account-usage");
   await expect(page.getByRole("heading", { name: "Настройки", exact: true })).toBeVisible();
   const quota = page.getByRole("switch", { name: "Персональное ограничение расхода токенов" });
   await expect(quota).toBeEnabled();
@@ -101,6 +106,7 @@ test("settings can disable the token quota and persist actual interface preferen
     )
     .toBeNull();
   await expect(quota).not.toBeChecked();
+  await page.goto("/personal-settings#general");
   await page.getByRole("switch", { name: "Увеличенный текст", exact: true }).check();
   await page.screenshot({ path: "../../qa/settings-20261025.png", fullPage: true });
   await page.goto("/");
@@ -179,7 +185,7 @@ test("task decomposition can be enabled, restored after reload and disabled", as
   page,
   request
 }) => {
-  await page.goto("/personal-settings");
+  await page.goto("/personal-settings#model-settings");
   const setting = page.getByRole("switch", { name: "Дробление задач", exact: true });
   await expect(setting).toBeEnabled();
   const saved = async () =>

@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ChatWorkProgress } from "./chat-work-progress";
+import { WorkspaceIcon } from "./workspace-icons";
+import "./work-inline.css";
 import { shouldReplayHandoff } from "./chat-work-handoff-retry";
 
 const errors: Record<string, string> = {
@@ -12,14 +15,37 @@ const errors: Record<string, string> = {
 };
 
 export function ChatWorkHandoff({
+  owner,
   chatId,
   messageId,
   disabled
 }: {
+  owner?: string | null;
   chatId: string;
   messageId: string;
   disabled: boolean;
 }) {
+  const key = owner ? "kosmora:handoff:" + JSON.stringify([owner, chatId, messageId]) : null;
+  const [link, remember] = useState<{ message: string; work: string; project: string } | null>(
+    () => {
+      try {
+        if (!key) return null;
+        const v = JSON.parse(localStorage.getItem(key) || "null") as {
+          message: string;
+          work: string;
+          project: string;
+        } | null;
+        return v?.message === messageId &&
+          typeof v.work === "string" &&
+          typeof v.project === "string" &&
+          [v.work, v.project].every((id) => /^[a-zA-Z0-9_-]{1,128}$/.test(id))
+          ? v
+          : null;
+      } catch {
+        return null;
+      }
+    }
+  );
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -59,12 +85,13 @@ export function ChatWorkHandoff({
         }
         if (controller.signal.aborted) return;
         if (value && status !== undefined && status < 400 && value.id && value.project_id) {
-          const query = new URLSearchParams({
-            project: value.project_id,
-            view: "plan",
-            work: value.id
-          });
-          window.location.assign(`/?${query}`);
+          const next = { message: messageId, work: value.id, project: value.project_id };
+          remember(next);
+          try {
+            if (key) localStorage.setItem(key, JSON.stringify(next));
+          } catch {
+            /* still available for this session */
+          }
           return;
         }
         if (shouldReplayHandoff(outcome, status, attempts)) {
@@ -82,17 +109,19 @@ export function ChatWorkHandoff({
     }
   };
 
+  if (link) return <ChatWorkProgress chatId={chatId} inline={link} disabled={disabled} />;
   return (
-    <>
+    <div className="work-offer">
       <button
         type="button"
         className="kosmora-actions-trigger"
         disabled={disabled || busy}
         onClick={() => void transfer()}
       >
+        <WorkspaceIcon name="work" />
         {busy ? "Передаём в Koswork…" : "Передать поручение в Koswork"}
       </button>
       {error && <p role="alert">{error}</p>}
-    </>
+    </div>
   );
 }

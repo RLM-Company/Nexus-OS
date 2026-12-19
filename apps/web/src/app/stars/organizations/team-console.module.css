@@ -1,0 +1,2769 @@
+.console {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #202126;
+  background: #f4f5f7;
+  font-size: 14px;
+  font-synthesis: none;
+  --muted: #70747e;
+  --line: #e6e8ed;
+  --surface: #fff;
+  --ink: #202126;
+  --soft: #f4f5f7;
+  --accent: #434b5d;
+}
+.console :global(*) {
+  box-sizing: border-box;
+}
+.console :global(button),
+.console :global(input),
+.console :global(textarea),
+.console :global(select) {
+  font: inherit;
+}
+.console :global(button),
+.console :global(a),
+.console :global(input),
+.console :global(select),
+.console :global(textarea) {
+  -webkit-tap-highlight-color: transparent;
+}
+.console :global(button) {
+  cursor: pointer;
+  color: inherit;
+}
+.console :global(a) {
+  color: inherit;
+  text-decoration: none;
+}
+.console :global(button) {
+  border: 0;
+  background: none;
+}
+.console :global(button:disabled) {
+  cursor: default;
+  opacity: 0.5;
+}
+.console :global(button:where(:active):where(:not(:disabled))) {
+  transform: scale(0.97);
+}
+.console :global(button:focus-visible),
+.console :global(a:focus-visible),
+.console :global(input:focus-visible),
+.console :global(select:focus-visible),
+.console :global(textarea:focus-visible) {
+  outline: 2px solid #607cbb;
+  outline-offset: 3px;
+}
+.console :global(svg) {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+.console :global(.demo-dot) {
+  width: 6px;
+  height: 6px;
+  background: #8b96ab;
+  border-radius: 50%;
+}
+.console :global(.text-button) {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 8px;
+}
+.console {
+  display: flex;
+  min-height: calc(100dvh - 56px);
+  height: calc(100dvh - 56px);
+  padding: 12px;
+  gap: 0;
+  overflow: hidden;
+}
+.console :global(.stars-navigation) {
+  width: 210px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 17px 14px 12px 4px;
+}
+.console :global(nav) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.console :global(nav button) {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 9px;
+  color: #686e79;
+  font-size: 13px;
+  font-weight: 450;
+  flex-shrink: 0;
+}
+.console :global(nav button svg) {
+  width: 18px;
+  height: 18px;
+}
+.console :global(nav button[aria-current="page"]) {
+  background: #e5e8ee;
+  color: #262d3a;
+  font-weight: 600;
+}
+.console :global(nav button:hover) {
+  background: #e9ecf1;
+}
+.console :global(.nav-count) {
+  margin-left: auto;
+  font-size: 11px;
+  color: #9196a1;
+}
+.console :global(.nav-divider) {
+  height: 1px;
+  background: #e1e4eb;
+  margin: 12px;
+}
+.console :global(.stars-main) {
+  flex: 1;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #e3e6ec;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 2px 6px #20212603;
+}
+.console :global(.main-header) {
+  min-height: 97px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 21px 26px;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.console :global(.heading) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.console :global(.breadcrumb) {
+  font-size: 11px;
+  color: #818692;
+  margin-bottom: 7px;
+}
+.console :global(.breadcrumb span) {
+  margin: 0 8px;
+  color: #bcc0c9;
+}
+.console :global(h1) {
+  font-size: 22px;
+  letter-spacing: -0.65px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0;
+}
+.console :global(h2) {
+  font-size: 19px;
+  letter-spacing: -0.4px;
+  font-weight: 600;
+  margin: 0;
+}
+.console :global(h3) {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.console :global(.header-actions) {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-shrink: 0;
+}
+.console :global(.button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  border-radius: 9px;
+  padding: 8px 13px;
+  font-size: 12px;
+  font-weight: 500;
+  background: white;
+  border: 1px solid #e0e3e9;
+  white-space: nowrap;
+  transition:
+    background 120ms,
+    transform 120ms;
+}
+.console :global(.button:hover) {
+  background: #f3f4f6;
+}
+.console :global(.button svg) {
+  width: 16px;
+  height: 16px;
+}
+.console :global(.primary) {
+  background: #292c35;
+  color: white;
+  border-color: #292c35;
+}
+.console :global(.primary:hover) {
+  background: #404550;
+}
+.console :global(.subtle) {
+  background: #f5f6f8;
+  border-color: transparent;
+}
+.console :global(.danger) {
+  color: #aa3e48;
+}
+.console :global(.icon-button) {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 8px;
+  color: #747b87;
+  flex-shrink: 0;
+}
+.console :global(.icon-button:hover) {
+  background: #eceff4;
+}
+.console :global(.icon-button svg) {
+  width: 17px;
+  height: 17px;
+}
+.console :global(.mobile-menu) {
+  display: none;
+}
+.console :global(.stars-workspace) {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+}
+.console :global(.map-layout) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.console :global(.map-region) {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fcfcfe;
+  position: relative;
+  overflow: hidden;
+}
+.console :global(.map-toolbar) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 21px;
+  z-index: 2;
+  position: relative;
+}
+.console :global(.map-toolbar p) {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.console :global(.map-toolbar p strong) {
+  color: #3f4653;
+  font-weight: 500;
+}
+.console :global(.segmented) {
+  display: flex;
+  gap: 2px;
+  background: #eef0f4;
+  padding: 3px;
+  border-radius: 8px;
+}
+.console :global(.segmented button) {
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #747b88;
+}
+.console :global(.segmented button[aria-pressed="true"]) {
+  background: white;
+  color: #2d3442;
+  box-shadow: 0 1px 3px #2021260d;
+}
+.console :global(.map) {
+  position: relative;
+  flex: 1;
+  min-height: 440px;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  background: radial-gradient(ellipse at 48% 45%, #eef1f766, transparent 65%);
+}
+.console :global(.map:active) {
+  cursor: grabbing;
+}
+.console :global(.star-field) {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(#9ba6bc 0.65px, transparent 0.7px),
+    radial-gradient(#c0c6d3 0.75px, transparent 0.8px);
+  background-size:
+    79px 87px,
+    143px 149px;
+  background-position:
+    25px 20px,
+    48px 83px;
+  opacity: 0.38;
+}
+.console :global(.orbit-ring) {
+  fill: none;
+  stroke: #e6e9ef;
+  stroke-dasharray: 3 7;
+  stroke-width: 1;
+}
+.console :global(.connection) {
+  fill: none;
+  stroke: #bcc4d4;
+  stroke-width: 1.25;
+}
+.console :global(.connection.message) {
+  stroke: #849bb9;
+  stroke-dasharray: 4 6;
+}
+.console :global(.connection.handoff) {
+  stroke: #b79c72;
+  stroke-dasharray: 7 4;
+}
+.console :global(.connection.faded) {
+  opacity: 0.13;
+}
+.console :global(.connection.selected) {
+  stroke: #536888;
+  stroke-width: 2;
+}
+.console :global(.planet-node) {
+  position: absolute;
+  width: 130px;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  border-radius: 14px;
+  padding: 8px 5px;
+  color: #333b4b;
+  cursor: pointer;
+}
+.console :global(.planet-node:hover) {
+  background: #ffffff80;
+}
+.console :global(.planet-node:active) {
+  transform: translate(-50%, -50%) scale(0.97);
+}
+.console :global(.planet-sphere) {
+  width: 57px;
+  height: 57px;
+  display: block;
+  margin: 0 auto 13px;
+  border-radius: 50%;
+  position: relative;
+  background: radial-gradient(
+    circle at 30% 25%,
+    #dce4ef 0,
+    #abbad0 25%,
+    #768aa7 47%,
+    #35445e 78%,
+    #202e45 100%
+  );
+  box-shadow:
+    inset -7px -8px 10px #0e1e4238,
+    inset 2px 1px 5px #fff8,
+    0 8px 18px #364d701c;
+}
+.console :global(.planet-sphere:after) {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  transition: border-color 150ms;
+}
+.console :global(.planet-node[aria-pressed="true"] .planet-sphere:after) {
+  border-color: #9daecc;
+  box-shadow: 0 0 0 4px #a5b4cb13;
+}
+.console :global(.planet-node.chief .planet-sphere) {
+  width: 76px;
+  height: 76px;
+  background: radial-gradient(
+    circle at 30% 23%,
+    #f0ede5,
+    #d1c9b8 24%,
+    #a6987b 48%,
+    #655e50 76%,
+    #353632 100%
+  );
+  box-shadow:
+    inset -8px -10px 12px #2925174a,
+    inset 2px 1px 6px #fff9,
+    0 10px 22px #76674718;
+}
+.console :global(.planet-node.chief .planet-sphere:before) {
+  content: "";
+  position: absolute;
+  width: 126%;
+  height: 34%;
+  border: 5px solid #b1aa9980;
+  border-top-color: #e1dace99;
+  border-left-color: #d6cdbbaa;
+  border-radius: 50%;
+  left: -13%;
+  top: 31%;
+  transform: rotate(-30deg);
+}
+.console :global(.planet-node.slate .planet-sphere) {
+  filter: saturate(0.35);
+}
+.console :global(.planet-node.ice .planet-sphere) {
+  background: radial-gradient(
+    circle at 30% 24%,
+    #e0e9ed,
+    #b1c7ce 28%,
+    #7d9ba4 50%,
+    #44616d 80%,
+    #293c4c
+  );
+}
+.console :global(.planet-node.sand .planet-sphere) {
+  background: radial-gradient(
+    circle at 30% 24%,
+    #eee7dc,
+    #d3c4ad 28%,
+    #aa9477 50%,
+    #6b5b4d 80%,
+    #403c37
+  );
+}
+.console :global(.planet-node small) {
+  display: block;
+  font-size: 11px;
+  color: #818a99;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+.console :global(.planet-node strong) {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.console :global(.planet-node .status-pin) {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  right: 36px;
+  top: 50px;
+  background: #8fa4a0;
+  border: 2px solid #fcfcfe;
+  border-radius: 50%;
+}
+.console :global(.planet-node.chief .status-pin) {
+  top: 68px;
+  right: 27px;
+}
+.console :global(.planet-node.paused .status-pin) {
+  background: #c9b288;
+}
+.console :global(.map-footer) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 20px 17px;
+  position: relative;
+  z-index: 3;
+}
+.console :global(.legend) {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: #7a8290;
+}
+.console :global(.legend button) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  padding: 4px 0;
+}
+.console :global(.legend button[aria-pressed="false"]) {
+  opacity: 0.4;
+}
+.console :global(.legend i) {
+  width: 17px;
+  border-top: 1px solid #aeb8c9;
+}
+.console :global(.legend .message i) {
+  border-top-style: dashed;
+  border-color: #849bb9;
+}
+.console :global(.legend .handoff i) {
+  border-top-style: dashed;
+  border-color: #b79c72;
+}
+.console :global(.map-tools) {
+  display: flex;
+  align-items: center;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 2px;
+  box-shadow: 0 2px 5px #22222203;
+}
+.console :global(.map-tools span) {
+  font-size: 10px;
+  min-width: 37px;
+  text-align: center;
+  color: #68717f;
+  font-variant-numeric: tabular-nums;
+}
+.console :global(.map-tools .icon-button) {
+  width: 29px;
+  height: 29px;
+  font-size: 18px;
+}
+.console :global(.map-tools .fit) {
+  border-left: 1px solid var(--line);
+  border-radius: 0 6px 6px 0;
+  margin-left: 4px;
+}
+.console :global(.stars-inspector) {
+  width: 285px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--line);
+  background: #fff;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.console :global(.inspector-top) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 19px;
+  color: #868d98;
+  font-size: 11px;
+}
+.console :global(.profile) {
+  padding: 10px 23px 23px;
+}
+.console :global(.profile-planet) {
+  width: 53px;
+  height: 53px;
+  margin-bottom: 18px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 30% 24%,
+    #eee7dc,
+    #d3c4ad 28%,
+    #aa9477 50%,
+    #6b5b4d 80%,
+    #403c37
+  );
+  box-shadow:
+    inset -4px -6px 10px #20212633,
+    0 7px 13px #2021260e;
+}
+.console :global(.profile-planet.ice),
+.console :global(.profile-planet.blue) {
+  background: radial-gradient(
+    circle at 30% 24%,
+    #e0e9ed,
+    #b1c7ce 28%,
+    #7d9ba4 50%,
+    #44616d 80%,
+    #293c4c
+  );
+}
+.console :global(.profile h2) {
+  font-size: 23px;
+  letter-spacing: -0.6px;
+}
+.console :global(.profile .role) {
+  font-size: 12px;
+  color: #7b8390;
+  margin: 6px 0 14px;
+}
+.console :global(.status) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #617d73;
+  background: #edf3f0;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.console :global(.status:before) {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: #7d9e8e;
+  border-radius: 50%;
+}
+.console :global(.status.waiting) {
+  background: #f5f1e9;
+  color: #8e7957;
+}
+.console :global(.status.waiting:before) {
+  background: #b49a72;
+}
+.console :global(.status.paused) {
+  background: #eff0f3;
+  color: #7b818d;
+}
+.console :global(.status.paused:before) {
+  background: #a3a8b1;
+}
+.console :global(.profile-description) {
+  font-size: 12px;
+  line-height: 1.65;
+  color: #727a88;
+  margin: 17px 0 0;
+}
+.console :global(.inspector-tabs) {
+  display: flex;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 0 15px;
+  gap: 16px;
+}
+.console :global(.inspector-tabs button) {
+  font-size: 11px;
+  padding: 12px 0;
+  color: #7b8290;
+  border-bottom: 2px solid transparent;
+}
+.console :global(.inspector-tabs button[aria-selected="true"]) {
+  border-bottom-color: #3e485c;
+  color: #343e51;
+  font-weight: 600;
+}
+.console :global(.inspector-content) {
+  padding: 20px 22px;
+}
+.console :global(.field-label) {
+  font-size: 10px;
+  color: #949aa5;
+  margin-bottom: 8px;
+}
+.console :global(.detail-row) {
+  margin-bottom: 20px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.console :global(.person-line) {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.console :global(.mini-planet) {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #e4dbcb, #9b8f79 55%, #5e574c);
+}
+.console :global(.task-snippet) {
+  padding: 12px 13px;
+  background: #f6f7f9;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #465064;
+  margin-bottom: 12px;
+}
+.console :global(.task-snippet small) {
+  display: block;
+  font-size: 10px;
+  color: #8b94a1;
+  margin-top: 6px;
+}
+.console :global(.inline-link) {
+  color: #596a85;
+  font-size: 11px;
+  padding: 3px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.console :global(.inline-link svg) {
+  width: 13px;
+  height: 13px;
+}
+.console :global(.inspector-actions) {
+  display: flex;
+  gap: 6px;
+  margin-top: 23px;
+  flex-wrap: wrap;
+}
+.console :global(.inspector-actions .button) {
+  flex: 1;
+}
+.console :global(.inspector-actions .danger) {
+  flex-basis: 100%;
+  border: 0;
+  margin-top: 3px;
+}
+.console :global(.chat-log) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 12px;
+}
+.console :global(.chat-bubble) {
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: #eff2f7;
+  line-height: 1.55;
+}
+.console :global(.chat-bubble small) {
+  display: block;
+  font-size: 10px;
+  color: #9098a5;
+  margin-top: 6px;
+}
+.console :global(.message-form) {
+  margin-top: 16px;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+}
+.console :global(.message-form textarea) {
+  width: 100%;
+  min-height: 75px;
+  border: 1px solid var(--line);
+  resize: vertical;
+  border-radius: 9px;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.console :global(.content-page) {
+  flex: 1;
+  min-width: 0;
+  padding: 28px 30px;
+  overflow: auto;
+}
+.console :global(.content-heading) {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+.console :global(.content-heading p),
+.console :global(.description) {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+.console :global(.content-heading > div) {
+  max-width: 660px;
+}
+.console :global(.search-field) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 11px;
+  max-width: 280px;
+}
+.console :global(.search-field svg) {
+  width: 16px;
+  height: 16px;
+  color: #9aa0ac;
+}
+.console :global(.search-field input) {
+  border: 0;
+  outline: 0;
+  min-width: 0;
+  width: 100%;
+  font-size: 12px;
+  background: transparent;
+}
+.console :global(.agent-list) {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.console :global(.agent-row) {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 17px 5px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  width: 100%;
+}
+.console :global(.agent-row:hover) {
+  background: #f7f8fa;
+}
+.console :global(.agent-row .profile-planet) {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  margin: 0;
+}
+.console :global(.agent-row-info) {
+  flex: 1;
+  min-width: 0;
+}
+.console :global(.agent-row-info strong) {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+.console :global(.agent-row-info small) {
+  display: block;
+  font-size: 11px;
+  color: #8b929f;
+  margin-top: 5px;
+}
+.console :global(.agent-row-role) {
+  width: 170px;
+  font-size: 12px;
+  color: #78818f;
+}
+.console :global(.agent-row .icon-button) {
+  margin-left: 20px;
+}
+.console :global(.filter-row) {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+.console :global(.filter-row button) {
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 7px 12px;
+  color: #737b8a;
+}
+.console :global(.filter-row button[aria-pressed="true"]) {
+  background: #ebedf2;
+  color: #333c4e;
+  font-weight: 500;
+}
+.console :global(.task-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+.console :global(.task-table th) {
+  color: #9299a5;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.console :global(.task-table td) {
+  padding: 17px 10px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.5;
+}
+.console :global(.task-table .task-title) {
+  font-weight: 500;
+}
+.console :global(.task-table td small) {
+  display: block;
+  color: #9b9faa;
+  margin-top: 4px;
+  font-size: 10px;
+}
+.console :global(.task-table .plain-status) {
+  color: #7b8493;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.console :global(.row-actions) {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.console :global(.empty) {
+  padding: 55px 25px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 240px;
+  background: #fafbfd;
+  border-radius: 14px;
+}
+.console :global(.empty > svg) {
+  width: 30px;
+  height: 30px;
+  color: #aab3c2;
+  margin-bottom: 18px;
+}
+.console :global(.empty p) {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  max-width: 390px;
+  margin: 10px auto 20px;
+}
+.console :global(.memory-entry) {
+  padding: 20px 0;
+  border-bottom: 1px solid var(--line);
+}
+.console :global(.memory-entry p) {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #5a6373;
+  max-width: 650px;
+}
+.console :global(.entry-meta) {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  color: #8d95a2;
+}
+.console :global(.event) {
+  display: flex;
+  gap: 14px;
+  padding: 18px 0;
+  max-width: 720px;
+  border-bottom: 1px solid var(--line);
+}
+.console :global(.event > span) {
+  width: 30px;
+  height: 30px;
+  background: #f0f2f7;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: #7e899d;
+}
+.console :global(.event svg) {
+  width: 16px;
+  height: 16px;
+}
+.console :global(.event p) {
+  font-size: 12px;
+  margin: 0 0 6px;
+  line-height: 1.6;
+}
+.console :global(.event small) {
+  font-size: 10px;
+  color: #969eab;
+}
+.console :global(.settings-grid) {
+  max-width: 650px;
+}
+.console :global(.setting) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--line);
+}
+.console :global(.setting strong) {
+  font-size: 13px;
+  font-weight: 500;
+  display: block;
+}
+.console :global(.setting p) {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+  margin: 6px 0 0;
+}
+.console :global(.toggle) {
+  appearance: none;
+  flex-shrink: 0;
+  width: 36px;
+  height: 21px;
+  position: relative;
+  border-radius: 13px;
+  background: #d1d6df;
+  cursor: pointer;
+  transition: background 150ms;
+}
+.console :global(.toggle:before) {
+  content: "";
+  position: absolute;
+  width: 17px;
+  height: 17px;
+  top: 2px;
+  left: 2px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 2px #2021261c;
+  transition: transform 150ms;
+}
+.console :global(.toggle:checked) {
+  background: #5b6d88;
+}
+.console :global(.toggle:checked:before) {
+  transform: translateX(15px);
+}
+.console :global(.setting select) {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 12px;
+  background: white;
+  max-width: 180px;
+}
+.console :global(.notice) {
+  font-size: 11px;
+  color: #7b8391;
+  line-height: 1.65;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin-top: 28px;
+}
+.console :global(.file-row) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.console :global(.file-row > svg) {
+  color: #8e99ab;
+}
+.console :global(.file-row > div) {
+  flex: 1;
+}
+.console :global(.file-row small) {
+  display: block;
+  font-size: 10px;
+  color: #939ba7;
+  margin-top: 5px;
+}
+.console :global(.connection-summary) {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #6e7889;
+}
+.console :global(.connection-type) {
+  margin: 12px 0 18px;
+  font-size: 11px;
+  display: inline-block;
+  background: #f0f2f6;
+  padding: 6px 9px;
+  border-radius: 7px;
+}
+.console :global(.endpoints) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 500;
+  margin: 10px 0;
+}
+.console :global(.endpoints svg) {
+  width: 16px;
+  height: 16px;
+  color: #8a94a5;
+}
+.console :global(.bottom-note) {
+  color: #8d96a6;
+  font-size: 11px;
+  line-height: 1.65;
+}
+.console :global([data-variant="b"]) {
+  padding: 12px;
+  position: relative;
+}
+.console :global([data-variant="b"] .stars-navigation) {
+  position: absolute;
+  top: 112px;
+  left: 35px;
+  bottom: 35px;
+  z-index: 6;
+  width: 60px;
+  background: #ffffffed;
+  border: 1px solid #e4e7ef;
+  box-shadow: 0 5px 24px #2932470b;
+  border-radius: 16px;
+  padding: 8px 5px;
+  max-height: 510px;
+  backdrop-filter: blur(16px);
+}
+.console :global([data-variant="b"] .nav-label),
+.console :global([data-variant="b"] .nav-count) {
+  display: none;
+}
+.console :global([data-variant="b"] nav) {
+  gap: 4px;
+  overflow: auto;
+}
+.console :global([data-variant="b"] nav button) {
+  justify-content: center;
+  padding: 11px;
+}
+.console :global([data-variant="b"] nav button svg) {
+  width: 20px;
+  height: 20px;
+}
+.console :global([data-variant="b"] .nav-divider) {
+  margin: 5px 8px;
+}
+.console :global([data-variant="b"] .main-header) {
+  min-height: 88px;
+  padding-left: 28px;
+}
+.console :global([data-variant="b"] .map-toolbar) {
+  padding-left: 107px;
+  padding-right: 25px;
+}
+.console :global([data-variant="b"] .map-region) {
+  background: #fafbfe;
+}
+.console :global([data-variant="b"] .stars-inspector) {
+  position: absolute;
+  right: 24px;
+  top: 68px;
+  bottom: 68px;
+  border: 1px solid #e0e5ef;
+  border-radius: 17px;
+  width: 280px;
+  z-index: 5;
+  box-shadow: 0 7px 28px #26334b0b;
+  background: #ffffffed;
+  backdrop-filter: blur(18px);
+}
+.console :global([data-variant="b"] .map-footer) {
+  padding-left: 107px;
+}
+.console :global([data-variant="b"] .content-page) {
+  padding-left: 110px;
+}
+.console :global([data-variant="b"] .map-tools) {
+  margin-right: 0;
+}
+.console :global([data-variant="b"] .legend) {
+  max-width: 470px;
+}
+.console :global(dialog) {
+  border: 1px solid #e0e4eb;
+  border-radius: 19px;
+  padding: 0;
+  width: min(460px, calc(100% - 28px));
+  color: var(--ink);
+  box-shadow: 0 30px 100px #1c283533;
+}
+.console :global(dialog::backdrop) {
+  background: #27334838;
+  backdrop-filter: blur(4px);
+}
+.console :global(.dialog-header) {
+  padding: 22px 24px 18px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+.console :global(.dialog-header h2) {
+  font-size: 20px;
+  margin-top: 4px;
+}
+.console :global(.dialog-body) {
+  padding: 0 24px 22px;
+}
+.console :global(.dialog-body p) {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #757f8f;
+}
+.console :global(.form-label) {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  margin: 17px 0 7px;
+}
+.console :global(.form-input) {
+  display: block;
+  border: 1px solid #dce1e9;
+  background: #fafbfd;
+  border-radius: 9px;
+  min-height: 39px;
+  padding: 10px 12px;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.console :global(.dialog-footer) {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 17px 24px;
+  border-top: 1px solid var(--line);
+  background: #fafbfd;
+}
+.console :global(.danger-fill) {
+  background: #a44750;
+  border-color: #a44750;
+  color: #fff;
+}
+.console :global(.danger-fill:hover) {
+  background: #8c3942;
+}
+.console :global(.error) {
+  font-size: 12px;
+  color: #a44750;
+  line-height: 1.6;
+  margin-top: 10px;
+}
+.console :global(.toast) {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #2c3442;
+  color: white;
+  border-radius: 10px;
+  padding: 12px 18px;
+  font-size: 12px;
+  z-index: 50;
+  box-shadow: 0 6px 25px #20212622;
+  max-width: calc(100% - 24px);
+  text-align: center;
+}
+.console :global(.panel-empty) {
+  padding: 35px 20px;
+  color: #8e96a4;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.console :global(.inline-form) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.console :global(.inline-form input) {
+  flex: 1;
+  min-width: 0;
+}
+.console :global(.hidden) {
+  display: none !important;
+}
+.console :global(.mobile-back) {
+  display: none;
+}
+@media (min-width: 1450px) {
+  .console :global(.stars-navigation) {
+    width: 225px;
+    padding-right: 20px;
+  }
+  .console :global(.main-header) {
+    padding-left: 32px;
+    padding-right: 32px;
+  }
+  .console :global(.stars-inspector) {
+    width: 306px;
+  }
+  .console :global(.profile),
+  .console :global(.inspector-content) {
+    padding-left: 26px;
+    padding-right: 26px;
+  }
+  .console :global(.map-toolbar) {
+    padding: 20px 26px;
+  }
+  .console :global(.map-footer) {
+    padding: 17px 25px 22px;
+  }
+}
+@media (max-width: 1150px) {
+  .console :global(.stars-navigation) {
+    width: 185px;
+    padding-right: 10px;
+  }
+  .console :global(.stars-inspector) {
+    width: 254px;
+  }
+  .console :global(.main-header) {
+    padding: 18px 20px;
+    min-height: 88px;
+  }
+  .console :global(.header-actions) {
+    gap: 13px;
+  }
+  .console :global(.map-toolbar) {
+    padding: 14px;
+  }
+  .console :global(.map-toolbar p) {
+    font-size: 11px;
+  }
+  .console :global(.legend) {
+    gap: 9px;
+  }
+  .console :global(.map-footer) {
+    padding-left: 13px;
+    padding-right: 13px;
+  }
+  .console :global(.profile),
+  .console :global(.inspector-content) {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+  .console :global([data-variant="b"] .stars-inspector) {
+    width: 254px;
+    right: 16px;
+  }
+}
+@media (max-width: 900px) {
+  .console {
+    height: calc(100dvh - 58px);
+    min-height: 650px;
+    padding: 8px;
+  }
+  .console :global(.stars-navigation) {
+    width: 61px;
+    padding: 14px 7px 10px 0;
+  }
+  .console :global(.nav-label),
+  .console :global(.nav-count) {
+    display: none;
+  }
+  .console :global(nav button) {
+    padding: 11px;
+    justify-content: center;
+  }
+  .console :global(.nav-divider) {
+    margin: 10px 5px;
+  }
+  .console :global(.stars-inspector) {
+    width: 242px;
+  }
+  .console :global(.map-toolbar p) {
+    max-width: 150px;
+    line-height: 1.6;
+  }
+  .console :global(.map-toolbar) {
+    align-items: flex-start;
+  }
+  .console :global(.main-header) {
+    padding: 17px 18px;
+  }
+  .console :global(.breadcrumb) {
+    font-size: 10px;
+  }
+  .console :global(h1) {
+    font-size: 20px;
+  }
+  .console :global(.legend) {
+    max-width: 150px;
+    gap: 4px;
+  }
+  .console :global(.map-footer) {
+    align-items: flex-end;
+  }
+  .console :global([data-variant="b"] .stars-navigation) {
+    left: 22px;
+    top: 107px;
+    width: 51px;
+    bottom: auto;
+    max-height: 490px;
+    padding: 6px 3px;
+  }
+  .console :global([data-variant="b"] nav button) {
+    padding: 10px 6px;
+  }
+  .console :global([data-variant="b"] .map-toolbar) {
+    padding-left: 79px;
+  }
+  .console :global([data-variant="b"] .map-footer) {
+    padding-left: 79px;
+  }
+  .console :global([data-variant="b"] .content-page) {
+    padding-left: 80px;
+  }
+  .console :global(.content-page) {
+    padding: 23px 20px;
+  }
+  .console :global(.agent-row-role) {
+    width: 110px;
+  }
+  .console :global(.agent-row) {
+    gap: 12px;
+  }
+  .console :global(.agent-row .icon-button) {
+    margin-left: 0;
+  }
+}
+@media (max-width: 650px) {
+  .console {
+    height: calc(100dvh - 72px);
+    min-height: 610px;
+    padding: 5px;
+  }
+  .console :global(.stars-main) {
+    border-radius: 13px;
+  }
+  .console :global(.main-header) {
+    padding: 14px 13px;
+    min-height: 80px;
+    gap: 6px;
+  }
+  .console :global(.breadcrumb) {
+    font-size: 9px;
+  }
+  .console :global(.heading) {
+    gap: 7px;
+  }
+  .console :global(h1) {
+    font-size: 18px;
+    letter-spacing: -0.5px;
+  }
+  .console :global(.header-actions .button) {
+    font-size: 0;
+    min-width: 34px;
+    width: 34px;
+    height: 34px;
+    padding: 8px;
+  }
+  .console :global(.header-actions .button svg) {
+    width: 19px;
+    height: 19px;
+  }
+  .console :global(.stars-navigation) {
+    display: none;
+    position: absolute;
+    inset: 82px auto 12px 13px;
+    width: 204px !important;
+    z-index: 15 !important;
+    background: #f6f7fa !important;
+    border: 1px solid #e0e4eb;
+    border-radius: 13px;
+    padding: 12px 8px !important;
+    box-shadow: 0 10px 30px #20212622;
+  }
+  .console :global(.stars-navigation.open) {
+    display: flex;
+  }
+  .console :global(.stars-navigation.open .nav-label),
+  .console :global(.stars-navigation.open .nav-count) {
+    display: block !important;
+  }
+  .console :global(.stars-navigation.open nav button) {
+    justify-content: flex-start;
+    padding: 11px 12px;
+  }
+  .console :global(.mobile-menu) {
+    display: grid;
+    width: 28px;
+    height: 28px;
+  }
+  .console :global(.map-region) {
+    min-height: 0;
+  }
+  .console :global(.map) {
+    min-height: 350px;
+  }
+  .console :global(.map-toolbar) {
+    padding: 14px 12px !important;
+  }
+  .console :global(.map-toolbar p) {
+    max-width: 200px;
+    font-size: 10px;
+  }
+  .console :global(.segmented button) {
+    font-size: 10px;
+    padding: 5px 7px;
+  }
+  .console :global(.map-footer) {
+    padding: 12px !important;
+    align-items: center;
+    gap: 4px;
+  }
+  .console :global(.legend) {
+    max-width: 205px;
+    gap: 4px 10px;
+    font-size: 9px;
+  }
+  .console :global(.legend button) {
+    font-size: 9px;
+  }
+  .console :global(.map-tools .icon-button) {
+    width: 25px;
+    height: 27px;
+  }
+  .console :global(.map-tools span) {
+    font-size: 9px;
+    min-width: 29px;
+  }
+  .console :global(.stars-inspector),
+  .console :global([data-variant="b"] .stars-inspector) {
+    position: absolute;
+    inset: auto 0 0 0;
+    width: 100%;
+    max-height: 76%;
+    border: 1px solid #dfe4ec;
+    border-radius: 19px 19px 0 0;
+    z-index: 10;
+    box-shadow: 0 -10px 40px #2b3c5514;
+    overflow: auto;
+    background: #fff;
+  }
+  .console :global(.stars-inspector:before) {
+    content: "";
+    display: block;
+    width: 30px;
+    height: 4px;
+    background: #dce0e7;
+    border-radius: 3px;
+    margin: 9px auto 0;
+  }
+  .console :global(.inspector-top) {
+    padding: 3px 17px 8px;
+  }
+  .console :global(.profile) {
+    padding: 0 20px 17px;
+    position: relative;
+    min-height: 100px;
+    padding-left: 88px;
+  }
+  .console :global(.profile-planet) {
+    position: absolute;
+    top: 1px;
+    left: 20px;
+    width: 47px;
+    height: 47px;
+  }
+  .console :global(.profile h2) {
+    font-size: 20px;
+  }
+  .console :global(.profile .role) {
+    margin: 5px 0 8px;
+    font-size: 11px;
+  }
+  .console :global(.profile-description) {
+    margin: 13px 0 0;
+    font-size: 11px;
+    line-height: 1.6;
+  }
+  .console :global(.inspector-content) {
+    padding: 17px 20px;
+  }
+  .console :global(.detail-row) {
+    margin-bottom: 14px;
+  }
+  .console :global(.inspector-actions) {
+    margin-top: 16px;
+  }
+  .console :global([data-variant="b"]) {
+    padding: 5px;
+  }
+  .console :global([data-variant="b"] .stars-navigation) {
+    display: none;
+    top: 88px;
+    left: 14px;
+    bottom: 12px;
+    max-height: none;
+    backdrop-filter: none;
+  }
+  .console :global([data-variant="b"] .stars-navigation.open) {
+    display: flex;
+  }
+  .console :global([data-variant="b"] .main-header) {
+    padding: 14px 13px;
+    min-height: 80px;
+  }
+  .console :global([data-variant="b"] .content-page) {
+    padding-left: 20px;
+  }
+  .console :global([data-variant="b"] .nav-label) {
+    display: none;
+  }
+  .console :global(.content-heading) {
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .console :global(.content-heading h2) {
+    font-size: 18px;
+  }
+  .console :global(.content-heading .button) {
+    font-size: 11px;
+    padding: 7px 10px;
+    min-height: 33px;
+  }
+  .console :global(.content-page) {
+    padding: 23px 16px;
+  }
+  .console :global(.agent-row-role) {
+    display: none;
+  }
+  .console :global(.agent-row) {
+    gap: 11px;
+  }
+  .console :global(.agent-row .status) {
+    font-size: 9px;
+  }
+  .console :global(.agent-row-info small) {
+    font-size: 10px;
+  }
+  .console :global(.task-table th:nth-child(2)),
+  .console :global(.task-table td:nth-child(2)) {
+    display: none;
+  }
+  .console :global(.task-table td) {
+    padding: 14px 5px;
+    font-size: 11px;
+  }
+  .console :global(.task-table th) {
+    padding: 12px 5px;
+  }
+  .console :global(.task-table td small) {
+    font-size: 9px;
+  }
+  .console :global(.task-table td:last-child .icon-button) {
+    width: 24px;
+  }
+  .console :global(.setting) {
+    gap: 14px;
+  }
+  .console :global(.setting select) {
+    max-width: 135px;
+  }
+  .console :global(.setting p) {
+    font-size: 11px;
+  }
+  .console :global(.content-page .description) {
+    font-size: 11px;
+  }
+  .console :global(.file-row) {
+    padding: 16px 0;
+    font-size: 11px;
+  }
+  .console :global(.file-row .button) {
+    font-size: 10px;
+    padding: 7px 9px;
+  }
+  .console :global(.event) {
+    gap: 10px;
+  }
+  .console :global(.event p) {
+    font-size: 11px;
+  }
+  .console :global(.event small) {
+    font-size: 9px;
+  }
+  .console :global(.dialog-header) {
+    padding: 18px 20px 14px;
+  }
+  .console :global(.dialog-body) {
+    padding: 0 20px 20px;
+  }
+  .console :global(.dialog-footer) {
+    padding: 15px 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .console :global(*),
+  .console :global(*:before),
+  .console :global(*:after) {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* Keep labels and controls legible at the initial fit; zoom remains deliberate. */
+.console :global(.map) {
+  min-height: 0;
+}
+.console :global(.map-footer) {
+  flex-shrink: 0;
+  min-height: 59px;
+  background: #fcfcfe;
+}
+.console :global(.legend) {
+  gap: 7px 12px;
+}
+.console :global(.legend button) {
+  font-size: 11px;
+}
+.console :global(.planet-node) {
+  transform: translate(-50%, -50%) scale(calc(1 / var(--map-fit, 1)));
+  width: 132px;
+}
+.console :global(.planet-node:active) {
+  transform: translate(-50%, -50%) scale(calc(0.97 / var(--map-fit, 1)));
+}
+.console :global(.planet-node strong) {
+  font-size: 13px;
+}
+.console :global(.planet-node small) {
+  font-size: 11px;
+}
+.console :global(.planet-sphere) {
+  width: 53px;
+  height: 53px;
+  margin-bottom: 12px;
+}
+.console :global(.planet-node.chief .planet-sphere) {
+  width: 69px;
+  height: 69px;
+}
+.console :global(.planet-node .status-pin) {
+  top: 46px;
+}
+.console :global(.planet-node.chief .status-pin) {
+  top: 61px;
+  right: 30px;
+}
+.console :global([data-variant="b"] .map-footer) {
+  background: #fafbfe;
+}
+.console :global(.person-line > svg) {
+  width: 16px;
+  height: 16px;
+}
+.console :global(.stars-navigation nav) {
+  min-height: 0;
+}
+.console :global(.stars-navigation) {
+  min-height: 0;
+}
+.console :global(.map-toolbar) {
+  flex-shrink: 0;
+}
+@media (max-width: 900px) {
+  .console :global(.legend button) {
+    font-size: 10px;
+  }
+}
+@media (max-width: 650px) {
+  .console :global(.map) {
+    min-height: 0;
+  }
+  .console :global(.planet-sphere) {
+    width: 44px;
+    height: 44px;
+  }
+  .console :global(.planet-node.chief .planet-sphere) {
+    width: 60px;
+    height: 60px;
+  }
+  .console :global(.planet-node .status-pin) {
+    top: 38px;
+    right: 41px;
+  }
+  .console :global(.planet-node.chief .status-pin) {
+    top: 54px;
+    right: 34px;
+  }
+  .console :global(.planet-node small) {
+    font-size: 10px;
+  }
+  .console :global(.planet-node strong) {
+    font-size: 12px;
+  }
+  .console :global(.legend button) {
+    font-size: 9px;
+  }
+  .console :global(.map-footer) {
+    min-height: 65px;
+  }
+  .console :global(.planet-node) {
+    width: 115px;
+  }
+  .console :global(.planet-node.chief .planet-sphere:before) {
+    border-width: 4px;
+  }
+}
+@media (max-width: 650px) {
+}
+.console :global(.search-field:focus-within) {
+  outline: 2px solid #607cbb;
+  outline-offset: 3px;
+}
+.console :global(.planet-node strong) {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.console :global(.profile h2),
+.console :global(.profile-description),
+.console :global(.task-snippet),
+.console :global(.chat-bubble),
+.console :global(.task-title),
+.console :global(.event p),
+.console :global(.memory-entry p),
+.console :global(.memory-entry h3) {
+  overflow-wrap: anywhere;
+}
+.console :global(.stars-inspector),
+.console :global(dialog) {
+  overscroll-behavior: contain;
+}
+.console :global(.map) {
+  user-select: none;
+}
+.console :global(button) {
+  touch-action: manipulation;
+}
+.console :global(h1),
+.console :global(h2),
+.console :global(h3) {
+  text-wrap: balance;
+}
+/* Production B: fixed-size labels and screen-space nodes, scoped to Stars. */
+.console {
+  --muted: #70747e;
+  --line: #e6e8ed;
+  --ink: #202126;
+  --surface: #fff;
+  --soft: #f4f5f7;
+  --accent: #434b5d;
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: min(850px, calc(100dvh - 135px));
+  min-height: 590px;
+  padding: 8px;
+  isolation: isolate;
+  color: #202126;
+  background: #f4f5f7;
+  border-radius: 20px;
+  overflow: hidden;
+}
+.console :global([hidden]) {
+  display: none !important;
+}
+.console :global(.stars-navigation) {
+  position: absolute;
+  top: 106px;
+  left: 22px;
+  bottom: 40px;
+  width: 55px;
+  max-height: 560px;
+  border: 1px solid #e3e7ed;
+  background: #ffffffef;
+  border-radius: 14px;
+  padding: 6px;
+  z-index: 6;
+  box-shadow: 0 6px 25px #20212608;
+  backdrop-filter: blur(12px);
+}
+.console :global(.stars-navigation nav) {
+  gap: 1px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.console :global(.stars-navigation button) {
+  padding: 9px;
+  justify-content: center;
+  min-height: 38px;
+}
+.console :global(.stars-navigation button svg) {
+  width: 19px;
+  height: 19px;
+}
+.console :global(.nav-label) {
+  display: none;
+}
+.console :global(.stars-main) {
+  width: 100%;
+  border-radius: 16px;
+}
+.console :global(.main-header) {
+  min-height: 86px;
+  padding: 18px 22px;
+}
+.console :global(.main-header h1) {
+  font-size: 21px;
+}
+.console :global(.header-actions) {
+  gap: 8px;
+}
+.console :global(.breadcrumb) {
+  max-width: 500px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console :global(.breadcrumb button) {
+  font-size: inherit;
+  color: inherit;
+  padding: 0;
+}
+.console :global(.map-region) {
+  background: #fafbfe;
+  min-height: 0;
+}
+.console :global(.map-toolbar) {
+  padding: 15px 20px 15px 85px;
+  align-items: flex-start;
+}
+.console :global(.map-actions) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.console :global(.map-toolbar p) {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.console :global(.map) {
+  cursor: grab;
+  min-height: 0;
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  touch-action: none;
+}
+.console :global(.team-lines) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.console :global(.connection) {
+  stroke-width: 1.3;
+  stroke: #adb9cc;
+  fill: none;
+}
+.console :global(.connection.chat) {
+  stroke: #7d97b8;
+  stroke-dasharray: 4 6;
+}
+.console :global(.connection.dependency) {
+  stroke: #b59b75;
+  stroke-dasharray: 7 4;
+}
+.console :global(.connection.satellite) {
+  stroke: #9badaf;
+  stroke-dasharray: 2 4;
+}
+.console :global(.connection.collaboration) {
+  stroke: #8daaaa;
+}
+.console :global(.connection.selected) {
+  stroke: #486d9b;
+  stroke-width: 2;
+}
+.console :global(.edge-hit) {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.console :global(.edge-hit:focus-visible) {
+  stroke: #8aa7cd66;
+  outline: none;
+}
+.console :global(.planet-node) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 132px;
+  padding: 7px;
+  z-index: 3;
+  touch-action: none;
+  transform: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 0;
+}
+.console :global(.planet-node:hover) {
+  background: #ffffff80;
+}
+.console :global(.planet-node strong) {
+  font-size: 13px;
+  font-weight: 600;
+}
+.console :global(.planet-node small) {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #758196;
+}
+.console :global(.planet-node:active .planet-sphere) {
+  transform: scale(0.97);
+}
+.console :global(.planet-node.chief .planet-sphere) {
+  width: 69px;
+  height: 69px;
+}
+.console :global(.planet-node.satellite .planet-sphere) {
+  width: 29px;
+  height: 29px;
+  box-shadow:
+    inset -4px -4px 7px #13213b33,
+    0 0 0 5px #a4b9cc16;
+}
+.console :global(.planet-node.satellite strong) {
+  font-size: 12px;
+}
+.console :global(.planet-node.satellite small) {
+  font-size: 10px;
+}
+.console :global(.planet-node.paused .planet-sphere) {
+  opacity: 0.6;
+}
+.console :global(.map-footer) {
+  padding: 12px 16px 14px 85px;
+  gap: 15px;
+  flex-wrap: wrap;
+  background: #fafbfe;
+}
+.console :global(.legend) {
+  font-size: 10px;
+  display: flex;
+  gap: 10px;
+  max-width: none;
+  flex-wrap: wrap;
+}
+.console :global(.legend > span) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.console :global(.legend label) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.console :global(.legend .chat i) {
+  border-color: #7d97b8;
+  border-top-style: dashed;
+}
+.console :global(.legend .dependency i) {
+  border-color: #b59b75;
+  border-top-style: dashed;
+}
+.console :global(.legend .satellite i) {
+  border-color: #9badaf;
+  border-top-style: dotted;
+}
+.console :global(.map-tools input[type="range"]) {
+  width: 80px;
+  accent-color: #596c88;
+}
+.console :global(.map-tools label) {
+  display: flex;
+  align-items: center;
+}
+.console :global(.sr-only) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.console :global(.stars-inspector) {
+  position: absolute;
+  right: 18px;
+  top: 76px;
+  bottom: 78px;
+  border: 1px solid #e2e7ef;
+  border-radius: 16px;
+  width: 280px;
+  z-index: 5;
+  box-shadow: 0 8px 26px #26334b0b;
+  background: #ffffffed;
+  backdrop-filter: blur(16px);
+}
+.console :global(.inspector-content p) {
+  font-size: 12px;
+  line-height: 1.65;
+}
+.console :global(.inspector-actions) {
+  gap: 7px;
+}
+.console :global(.inspector-actions .button) {
+  font-size: 12px;
+  min-height: 36px;
+}
+.console :global(.inspector-actions .danger) {
+  flex-basis: 100%;
+}
+.console :global(.inspector-tabs button[aria-pressed="true"]) {
+  border-bottom-color: #3e485c;
+  color: #343e51;
+  font-weight: 600;
+}
+.console :global(.section-body) {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 28px 28px 32px 90px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.console :global(.section-body > section) {
+  max-width: none;
+}
+.console :global(.advanced) {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid #e6e8ed;
+}
+.console :global(.advanced > summary) {
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-bottom: 16px;
+}
+.console :global(.section-body fieldset) {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.console :global(.section-body h2) {
+  font-size: 19px;
+  margin: 0 0 14px;
+}
+.console :global(.section-body h3) {
+  margin: 14px 0 10px;
+}
+.console :global(.section-body p) {
+  font-size: 12px;
+  line-height: 1.7;
+}
+.console :global(.section-body button:not(.room):not(.icon-button):not(.agent-row)) {
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  min-height: 34px;
+  background: #fff;
+}
+.console :global(.section-body button.primary) {
+  background: #292c35;
+  color: #fff;
+}
+.console :global(.section-body input:not([type="checkbox"]):not([type="range"])),
+.console :global(.section-body select),
+.console :global(.section-body textarea) {
+  border: 1px solid #dce1e9;
+  border-radius: 8px;
+  background: #fafbfd;
+  color: #202126;
+  padding: 8px 10px;
+  max-width: 100%;
+  font-size: 12px;
+  min-width: 0;
+}
+.console :global(.section-body label) {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.console :global(.section-body textarea) {
+  min-height: 85px;
+  resize: vertical;
+}
+.console :global(.console-notice) {
+  padding: 10px 20px 10px 88px;
+  margin: 0;
+  border-bottom: 1px solid #e6e8ed;
+  color: #6b7688;
+  background: #fafbfd;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.console :global(.console-notice.error) {
+  color: #9e3f49;
+}
+.console :global(.console-notice button) {
+  font-size: 12px;
+  margin-left: 12px;
+  text-decoration: underline;
+}
+.console :global(.map-empty) {
+  position: absolute;
+  inset: 8px 25px 20px 85px;
+  background: transparent;
+}
+.console :global(.permission-control) {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0;
+  max-width: 540px;
+  font-size: 13px;
+}
+.console :global(.permission-control > span) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.console :global(.permission-control strong) {
+  font-size: 12px;
+  color: #596d8a;
+}
+.console :global(.permission-control input[type="range"]) {
+  width: 100%;
+  padding: 0;
+  accent-color: #5b6d88;
+  border: 0;
+}
+.console :global(.permission-control small) {
+  font-size: 11px;
+  line-height: 1.65;
+  color: #7a8495;
+}
+.console :global(.setting-actions) {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.console :global(dialog) {
+  position: fixed;
+  inset: 0;
+  border-radius: 18px;
+  border: 1px solid #dfe4eb;
+  width: min(480px, calc(100% - 28px));
+  max-height: calc(100dvh - 36px);
+  padding: 0;
+  color: #202126;
+  box-shadow: 0 30px 90px #20212633;
+  overflow: auto;
+  background: #fff;
+}
+.console :global(dialog::backdrop) {
+  background: #27334838;
+  backdrop-filter: blur(4px);
+}
+.console :global(.dialog-body p) {
+  font-size: 12px;
+  line-height: 1.7;
+}
+.console :global(.dialog-body .form-label) {
+  display: grid;
+  gap: 7px;
+}
+.console :global(.dialog-footer) {
+  position: sticky;
+  bottom: 0;
+  background: #fafbfd;
+}
+.console :global(.profile-planet.blue) {
+  background: radial-gradient(
+    circle at 30% 24%,
+    #e0e6f4,
+    #a5b7d4 28%,
+    #7d92b4 50%,
+    #445a7e 80%,
+    #29354c
+  );
+}
+.console :global(.profile-planet.slate) {
+  filter: saturate(0.2);
+}
+.console :global(.chat-section) {
+  padding: 0 0 0 80px;
+  display: flex;
+}
+.console :global(.team-chat) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.console :global(.chat-rooms) {
+  width: 220px;
+  border-right: 1px solid #e6e8ed;
+  padding: 23px 15px;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.console :global(.chat-rooms h2) {
+  font-size: 18px;
+  margin: 0 7px 20px;
+}
+.console :global(.chat-rooms h3) {
+  font-size: 11px;
+  color: #8992a2;
+  font-weight: 500;
+  margin: 25px 8px 8px;
+}
+.console :global(.room) {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 13px;
+  margin: 2px 0;
+  background: transparent;
+}
+.console :global(.room.selected) {
+  background: #edf0f6;
+  color: #33435b;
+}
+.console :global(.room small) {
+  display: block;
+  font-size: 10px;
+  color: #8792a3;
+  margin: 4px 0 0;
+}
+.console :global(.chat-main) {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
+}
+.console :global(.chat-heading) {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 24px 26px 15px;
+  border-bottom: 1px solid #e6e8ed;
+}
+.console :global(.chat-heading h2) {
+  margin: 0;
+  font-size: 18px;
+}
+.console :global(.chat-heading p) {
+  font-size: 11px;
+  color: #8590a1;
+  margin: 7px 0 0;
+}
+.console :global(.chat-history) {
+  flex: 1;
+  overflow: auto;
+  padding: 22px 26px;
+  min-height: 140px;
+  scrollbar-width: thin;
+}
+.console :global(.chat-message) {
+  font-size: 13px;
+  line-height: 1.7;
+  margin-bottom: 22px;
+  overflow-wrap: anywhere;
+}
+.console :global(.chat-message.owner > .chat-text) {
+  background: #eef1f7;
+  padding: 12px 15px;
+  border-radius: 12px;
+  display: inline-block;
+  max-width: 100%;
+}
+.console :global(.chat-author) {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 11px;
+  color: #7c8798;
+  margin-bottom: 8px;
+}
+.console :global(.chat-author time),
+.console :global(.chat-author span) {
+  font-size: 10px;
+  color: #939dab;
+}
+.console :global(.chat-text) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.console :global(.agent-reply) {
+  margin: 18px 0 6px 12px;
+  border-left: 2px solid #d8e1ed;
+  padding: 2px 0 8px 15px;
+}
+.console :global(.chat-composer) {
+  margin: 0 22px 20px;
+  padding: 14px 15px;
+  border: 1px solid #dfe4eb;
+  border-radius: 14px;
+  box-shadow: 0 3px 12px #20212603;
+  background: #fff;
+}
+.console :global(.chat-input-row) {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+.console :global(.chat-input-row textarea) {
+  flex: 1;
+  border: 0 !important;
+  background: transparent !important;
+  min-height: 65px !important;
+  outline-offset: 0;
+}
+.console :global(.chat-response-option) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px !important;
+  color: #78869b;
+  margin-bottom: 7px;
+}
+.console :global(.chat-run-options) {
+  font-size: 11px;
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 14px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f5f7fa;
+}
+.console :global(.chat-run-options label) {
+  font-size: 11px;
+  line-height: 1.6;
+}
+.console :global(.chat-run-options label:first-child) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.console :global(.chat-run-options select) {
+  max-width: 200px;
+}
+.console :global(.pair-form) {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.console :global(.pair-form label) {
+  display: grid;
+  gap: 6px;
+}
+.console :global(.pair-form select) {
+  width: 100%;
+}
+.console :global(.signal-particle) {
+  fill: #6b8ebd;
+  pointer-events: none;
+}
+.console :global(.agent-row .profile-planet) {
+  position: static;
+}
+.console :global(.event) {
+  gap: 12px;
+}
+.console :global(.event p) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1000px) {
+  .console :global(.map-toolbar) {
+    flex-wrap: wrap;
+  }
+  .console :global(.map-toolbar p) {
+    max-width: none;
+  }
+  .console :global(.map-footer) {
+    gap: 8px;
+  }
+  .console :global(.stars-inspector) {
+    width: 255px;
+  }
+  .console :global(.chat-rooms) {
+    width: 175px;
+  }
+  .console :global(.chat-heading),
+  .console :global(.chat-history) {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+  .console :global(.chat-composer) {
+    margin-left: 14px;
+    margin-right: 14px;
+  }
+  .console :global(.map-actions) {
+    justify-content: flex-start;
+  }
+  .console :global(.legend) {
+    font-size: 9px;
+  }
+}
+@media (max-width: 650px) {
+  .console {
+    height: calc(100dvh - 100px);
+    min-height: 560px;
+    padding: 4px;
+    border-radius: 12px;
+  }
+  .console :global(.stars-navigation) {
+    display: none;
+    top: 86px;
+    left: 12px;
+    bottom: 12px;
+    max-height: none;
+    width: 200px;
+    padding: 10px;
+    background: #f5f7fa;
+  }
+  .console :global(.stars-navigation.open) {
+    display: flex;
+  }
+  .console :global(.stars-navigation .nav-label) {
+    display: block !important;
+  }
+  .console :global(.stars-navigation nav button) {
+    justify-content: flex-start;
+    gap: 10px;
+  }
+  .console :global(.main-header) {
+    min-height: 78px;
+    padding: 12px 13px;
+  }
+  .console :global(.main-header h1) {
+    font-size: 18px;
+  }
+  .console :global(.breadcrumb) {
+    font-size: 9px;
+    max-width: 205px;
+  }
+  .console :global(.map-toolbar) {
+    padding: 12px !important;
+    gap: 10px;
+  }
+  .console :global(.map-toolbar p) {
+    font-size: 10px;
+  }
+  .console :global(.map-actions) {
+    gap: 6px;
+  }
+  .console :global(.map-actions .button) {
+    font-size: 10px;
+    padding: 6px 9px;
+    min-height: 30px;
+  }
+  .console :global(.segmented button) {
+    font-size: 10px;
+    padding: 5px 7px;
+  }
+  .console :global(.map-footer) {
+    padding: 10px !important;
+    gap: 8px;
+  }
+  .console :global(.legend) {
+    max-width: none;
+    gap: 5px 10px;
+    font-size: 9px;
+  }
+  .console :global(.map-tools) {
+    margin-left: auto;
+  }
+  .console :global(.map-tools input[type="range"]) {
+    width: 60px;
+  }
+  .console :global(.planet-node) {
+    width: 110px;
+  }
+  .console :global(.planet-sphere) {
+    width: 43px;
+    height: 43px;
+  }
+  .console :global(.planet-node.chief .planet-sphere) {
+    width: 58px;
+    height: 58px;
+  }
+  .console :global(.planet-node strong) {
+    font-size: 12px;
+  }
+  .console :global(.planet-node small) {
+    font-size: 10px;
+  }
+  .console :global(.planet-node.satellite .planet-sphere) {
+    width: 23px;
+    height: 23px;
+  }
+  .console :global(.stars-inspector) {
+    inset: auto 0 0 0;
+    width: 100%;
+    max-height: 78%;
+    border-radius: 18px 18px 0 0;
+    bottom: 0;
+    top: auto;
+  }
+  .console :global(.profile) {
+    padding-left: 88px;
+  }
+  .console :global(.profile-planet) {
+    position: absolute;
+    left: 20px;
+  }
+  .console :global(.section-body) {
+    padding: 22px 16px;
+  }
+  .console :global(.console-notice) {
+    padding: 10px 15px;
+    font-size: 11px;
+  }
+  .console :global(.chat-section) {
+    padding: 0;
+    display: flex;
+  }
+  .console :global(.team-chat) {
+    flex-direction: column;
+  }
+  .console :global(.chat-rooms) {
+    width: 100%;
+    height: auto;
+    max-height: 140px;
+    border-right: 0;
+    border-bottom: 1px solid #e6e8ed;
+    padding: 10px;
+    display: flex;
+    gap: 5px;
+    flex-shrink: 0;
+    overflow: auto;
+    align-items: flex-start;
+  }
+  .console :global(.chat-rooms h2),
+  .console :global(.chat-rooms h3) {
+    display: none;
+  }
+  .console :global(.room) {
+    width: 125px;
+    min-width: 125px;
+    font-size: 11px;
+    padding: 8px;
+  }
+  .console :global(.chat-rooms .button) {
+    font-size: 10px;
+    min-width: 130px;
+  }
+  .console :global(.pair-form) {
+    min-width: 160px;
+    margin: 0;
+  }
+  .console :global(.pair-form label) {
+    font-size: 10px;
+    gap: 3px;
+  }
+  .console :global(.chat-heading) {
+    padding: 14px 16px;
+  }
+  .console :global(.chat-heading h2) {
+    font-size: 16px;
+  }
+  .console :global(.chat-heading p) {
+    font-size: 10px;
+  }
+  .console :global(.chat-history) {
+    padding: 15px;
+  }
+  .console :global(.chat-composer) {
+    margin: 0 10px 12px;
+    padding: 10px;
+  }
+  .console :global(.chat-input-row) {
+    gap: 5px;
+  }
+  .console :global(.chat-input-row .button) {
+    font-size: 11px;
+  }
+  .console :global(.chat-message) {
+    font-size: 12px;
+  }
+  .console :global(.map-empty) {
+    inset: 15px;
+  }
+  .console :global(.form-input) {
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .console :global(.signal-particle) {
+    display: none;
+  }
+  .console :global(*) {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.console :global(.connection.observed-chat) {
+  stroke: #758fae;
+  stroke-dasharray: 4 5;
+}
+.console :global(.connection.observed-task) {
+  stroke: #ae8e62;
+  stroke-dasharray: 8 4;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .console :global(.connection.selected) {
+    animation: stars-edge-highlight 420ms ease-out;
+  }
+  .console :global(.planet-node[aria-pressed="true"] .planet-sphere::after) {
+    animation: stars-orbit-focus 310ms ease-out;
+  }
+}
+@keyframes stars-edge-highlight {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes stars-orbit-focus {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.console :global(.chat-advanced) {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 18px;
+}
+.console :global(.inspector-top) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+}
+@media (max-width: 650px) {
+  .console :global(.stars-inspector) {
+    bottom: 86px;
+    max-height: 65%;
+    border-radius: 18px;
+  }
+  .console :global(.map-footer) {
+    min-height: 86px;
+  }
+}

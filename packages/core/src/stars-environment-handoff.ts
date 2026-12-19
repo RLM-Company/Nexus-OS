@@ -9,7 +9,12 @@
  *  - an unknown external effect blocks continuation until reconciled;
  *  - device handles, secrets and credentials never cross the boundary.
  */
-import type { StarsRunnerKind, StarsRunnerLease } from "./stars-runner-boundary.js";
+import {
+  assertRunnerTransfer,
+  StarsRunnerConflict,
+  type StarsRunnerKind,
+  type StarsRunnerLease
+} from "./stars-runner-boundary.js";
 
 export type StarsFileRef = {
   name: string;
@@ -48,6 +53,7 @@ export class StarsHandoffConflict extends Error {
   constructor(
     readonly code:
       | "INVALID_HANDOFF"
+      | "LEASE_NOT_ACTIVE"
       | "DOUBLE_LEASE"
       | "PERMISSION_DENIED"
       | "UNKNOWN_EXTERNAL_EFFECT"
@@ -73,6 +79,45 @@ function validateReadyFiles(files: StarsFileRef[]): void {
     throw new StarsHandoffConflict("CHECKSUM_MISMATCH");
 }
 
+/** Shared validation for trusted handoff writers and recovery from disk. */
+export function validateHandoffRecord(handoff: StarsEnvironmentHandoff): void {
+  const present = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  if (
+    !handoff ||
+    handoff.format !== "kosmora.stars-environment-handoff.v1" ||
+    !present(handoff.task_id) ||
+    !present(handoff.source_lease_id) ||
+    !present(handoff.target_lease_id) ||
+    handoff.source_lease_id === handoff.target_lease_id ||
+    !["local", "remote"].includes(handoff.from) ||
+    !["local", "remote"].includes(handoff.to) ||
+    handoff.from === handoff.to ||
+    !handoff.input_versions ||
+    typeof handoff.input_versions !== "object" ||
+    Array.isArray(handoff.input_versions) ||
+    !Object.keys(handoff.input_versions).length ||
+    Object.entries(handoff.input_versions).some(([id, v]) => !present(id) || !present(v)) ||
+    !Array.isArray(handoff.ready_files) ||
+    !Array.isArray(handoff.external_effects) ||
+    !Array.isArray(handoff.unfinished_operations) ||
+    !handoff.unfinished_operations.every(present) ||
+    (handoff.checkpoint !== null && !present(handoff.checkpoint)) ||
+    !present(handoff.created_at) ||
+    !Number.isFinite(Date.parse(handoff.created_at))
+  )
+    throw new StarsHandoffConflict("INVALID_HANDOFF");
+  if (handoff.permission_check !== "granted") throw new StarsHandoffConflict("PERMISSION_DENIED");
+  const seen = new Set<string>();
+  for (const effect of handoff.external_effects) {
+    if (!present(effect?.operation_id) || seen.has(effect.operation_id))
+      throw new StarsHandoffConflict("INVALID_HANDOFF");
+    seen.add(effect.operation_id);
+    if (effect.status !== "verified_done" && effect.status !== "verified_not_done")
+      throw new StarsHandoffConflict("UNKNOWN_EXTERNAL_EFFECT");
+  }
+  validateReadyFiles(handoff.ready_files);
+}
+
 /** Verify that a handoff can be issued: no two active leases, target permissions
  * rechecked, all ready files content-addressed, and every external effect
  * already reconciled. The source lease is cancelled only on success. */
@@ -83,37 +128,24 @@ export function verifyEnvironmentHandoff(input: {
   active: StarsRunnerLease[];
 }): { source: StarsRunnerLease; target: StarsRunnerLease } {
   const { handoff, source, target, active } = input;
+  validateHandoffRecord(handoff);
   if (
-    handoff.format !== "kosmora.stars-environment-handoff.v1" ||
     handoff.task_id !== source.task_id ||
     handoff.task_id !== target.task_id ||
     handoff.source_lease_id !== source.lease_id ||
     handoff.target_lease_id !== target.lease_id ||
-    source.lease_id === target.lease_id ||
-    handoff.from === handoff.to ||
-    !Object.keys(handoff.input_versions).length
-  )
-    throw new StarsHandoffConflict("INVALID_HANDOFF");
-  if (
-    source.status !== "active" ||
-    target.status !== "requested" ||
     source.runner !== handoff.from ||
     target.runner !== handoff.to
   )
-    throw new StarsHandoffConflict("DOUBLE_LEASE");
-  const activeSameTask = active.filter(
-    (lease) => lease.status === "active" && lease.task_id === handoff.task_id
-  );
-  if (activeSameTask.length !== 1 || activeSameTask[0]?.lease_id !== source.lease_id)
-    throw new StarsHandoffConflict("DOUBLE_LEASE");
-  if (handoff.permission_check !== "granted") throw new StarsHandoffConflict("PERMISSION_DENIED");
-  if (
-    handoff.external_effects.some(
-      (effect) => effect.status !== "verified_done" && effect.status !== "verified_not_done"
-    )
-  )
-    throw new StarsHandoffConflict("UNKNOWN_EXTERNAL_EFFECT");
-  validateReadyFiles(handoff.ready_files);
+    throw new StarsHandoffConflict("INVALID_HANDOFF");
+  try {
+    assertRunnerTransfer(source, target, active);
+  } catch (error) {
+    if (!(error instanceof StarsRunnerConflict)) throw error;
+    throw new StarsHandoffConflict(
+      error.code === "LEASE_NOT_ACTIVE" ? "LEASE_NOT_ACTIVE" : "DOUBLE_LEASE"
+    );
+  }
   return {
     source: { ...source, status: "cancelled" },
     target: { ...target, status: "active" }
@@ -127,7 +159,13 @@ export function reconcileExternalEffect(
   operationId: string,
   result: "verified_done" | "verified_not_done"
 ): StarsEnvironmentHandoff {
-  if (!handoff.external_effects.some((effect) => effect.operation_id === operationId))
+  const matches = handoff.external_effects.filter((effect) => effect.operation_id === operationId);
+  if (
+    !operationId.trim() ||
+    !["verified_done", "verified_not_done"].includes(result) ||
+    matches.length !== 1 ||
+    (matches[0]?.status !== "unknown" && matches[0]?.status !== result)
+  )
     throw new StarsHandoffConflict("INVALID_HANDOFF");
   return {
     ...handoff,

@@ -32,6 +32,8 @@ import {
 import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
 import { GeneralChatRuntimeStore } from "../src/general-chat-runtime-store.js";
 import { GeneralChatBackgroundRunCoordinator } from "../src/general-chat-background-run-coordinator.js";
+import { ManagerBackgroundRunCoordinator } from "../src/manager-background-run-coordinator.js";
+import { ManagerRuntimeProjectStore } from "../src/manager-runtime-project-store.js";
 import { AccountStore } from "../src/account-settings/account-store.js";
 import { RuntimeMetrics } from "../src/operations.js";
 import type { ServiceToolAccess } from "../src/integrations/chat-tools.js";
@@ -64,7 +66,7 @@ async function fixture() {
     fileURLToPath(new URL("../../../packages/db/migrations", import.meta.url))
   );
   const projects = new ProjectStore(db.sqlite);
-  const { project } = projects.createProject("OAuth fixture", randomUUID());
+  const { project, run: seedRun } = projects.createProject("OAuth fixture", randomUUID());
   const store = new ServiceAccountStore(
     db.sqlite,
     new ServiceGrantCipher(new Uint8Array(32).fill(17))
@@ -73,6 +75,7 @@ async function fixture() {
     db,
     projects,
     project,
+    seedRun,
     store,
     scope: { ownerId: owner, projectId: project.id, service: "gmail" as const }
   };
@@ -685,3 +688,115 @@ it.each([
     }
   }
 );
+
+it("uses the same guarded project sources and commits every background Manager model turn", async () => {
+  const f = await fixture();
+  const projects = new ManagerRuntimeProjectStore(f.db.sqlite);
+  const policy = new PolicyStore(f.db.sqlite);
+  const stop = new EmergencyStopStore(f.db.sqlite);
+  const account = new AccountStore(f.db.sqlite);
+  const metrics = new RuntimeMetrics();
+  account.migrate();
+  let remote = 0;
+  let rounds = 0;
+  let access: ServiceToolAccess | undefined;
+  const accounts = new ServiceAccounts(f.store, providers, origin, () => {
+    remote++;
+    return Promise.resolve(Response.json({ messages: [{ id: "manager-source" }] }));
+  });
+  f.store.connect(f.store.begin(f.scope), grant);
+  f.store.setChat(f.scope, true);
+  const document = loadModelRegistryDocument("config/model-registry.v1.json");
+  document.entries[0]!.capabilities.tool_calling = true;
+  const adapter: ModelProviderAdapter = {
+    id: "mock",
+    modelId: "manager-b0.1",
+    async *stream(request) {
+      await Promise.resolve();
+      rounds++;
+      if (rounds === 1) {
+        expect(request.tools?.some((tool) => tool.function.name === "service_gmail_search")).toBe(
+          true
+        );
+        yield {
+          type: "tool.call",
+          id: "manager_call",
+          name: "service_gmail_search",
+          arguments: '{"query":"plan"}'
+        };
+        yield {
+          type: "response.completed",
+          provider: "mock",
+          model: "manager-b0.1",
+          finishReason: "tool_calls",
+          usage: { inputTokens: 10, outputTokens: 5 }
+        };
+      } else {
+        expect(JSON.parse(request.messages.at(-1)!.content)).toMatchObject({ status: "EXECUTED" });
+        yield { type: "text.delta", delta: "Found manager-source" };
+        yield {
+          type: "response.completed",
+          provider: "mock",
+          model: "manager-b0.1",
+          finishReason: "stop",
+          usage: { inputTokens: 20, outputTokens: 6 }
+        };
+      }
+    }
+  };
+  const config = loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: origin });
+  const runtime = await buildModelRuntime(config);
+  const gateway = new ModelGateway([adapter], new ModelRouter(new ModelRegistry(document)));
+  const app = buildApp({
+    config,
+    database: f.db,
+    projectStore: projects,
+    policyStore: policy,
+    emergencyStopStore: stop,
+    serviceAccounts: accounts,
+    manager: runtime.manager,
+    modelGateway: gateway,
+    accountStore: account,
+    serviceToolsCreated: (tools) => {
+      access = tools;
+    }
+  });
+  const coordinator = new ManagerBackgroundRunCoordinator({
+    store: projects,
+    modelGateway: gateway,
+    manager: runtime.manager,
+    runtimeMetrics: metrics,
+    emergencyStopStore: stop,
+    accountStore: account,
+    ...(access ? { serviceTools: access } : {}),
+    pollIntervalMs: 10
+  });
+  try {
+    const profile = policy.ensureProfile(f.project.id)!;
+    policy.updateProfile({
+      projectId: f.project.id,
+      expectedVersion: profile.version,
+      baseLevel: "A5",
+      overrides: []
+    });
+    projects.cancelRun(f.seedRun.id, owner);
+    const run = projects.createMessage(f.project.id, "Find my plan", randomUUID())!.run;
+    coordinator.start();
+    await vi.waitFor(() => expect(projects.getRun(run.id)?.status).toMatch(/succeeded|failed/), {
+      timeout: 3000
+    });
+    expect(projects.getRun(run.id)?.status).toBe("succeeded");
+    expect(remote).toBe(1);
+    expect(rounds).toBe(2);
+    expect(projects.getRun(run.id)).toMatchObject({ input_tokens: 30, output_tokens: 11 });
+    expect(projects.getModelUsageForRun(run.id).map((row) => row.status)).toEqual([
+      "committed",
+      "committed"
+    ]);
+    expect(account.summary(owner).total_counted_tokens).toBe(41);
+  } finally {
+    await coordinator.stop();
+    await app.close();
+    f.db.close();
+  }
+});

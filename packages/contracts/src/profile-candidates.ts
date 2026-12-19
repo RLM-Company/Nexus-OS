@@ -37,6 +37,14 @@ export function explicitProfileStatements(content: string) {
       pattern: /^(?:Меня зовут|My name is)\s+\S/iu
     },
     {
+      slot: "communication-address",
+      title: "Форма обращения",
+      kind: "preference",
+      personal: true,
+      pattern:
+        /^(?:(?:всегда|в дальнейшем|пожалуйста)\s+)?(?:обращайся ко мне|говори со мной|общайся со мной)\s+на (?:ты|вы)[.!]?$/iu
+    },
+    {
       slot: "response-style",
       title: "Стиль ответа",
       kind: "preference",

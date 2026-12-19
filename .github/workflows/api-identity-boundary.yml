@@ -8,6 +8,10 @@ on:
       - "packages/contracts/**"
       - "packages/db/**"
       - ".github/workflows/api-identity-boundary.yml"
+      - ".github/workflows/integrations-v2.yml"
+      - "RELEASE_1_0/OFFLINE_FREEZE_RU.md"
+      - "deploy/release/staging-technical-acceptance.mjs"
+      - "deploy/release/test/staging-technical-acceptance.test.mjs"
 
 permissions:
   contents: read
@@ -18,6 +22,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
           version: 11.19.0

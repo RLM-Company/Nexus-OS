@@ -178,6 +178,7 @@ export function StudioFiles({
     },
     [image]
   );
+  const [dragging, drag] = useState(false);
   const [reading, setReading] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -189,6 +190,8 @@ export function StudioFiles({
   const [question, setQuestion] = useState(
     "Выдели главные мысли, важные факты и вопросы, требующие проверки."
   );
+  const [pasted, setPasted] = useState("");
+  const [writing, setWriting] = useState(false);
   const [csvFilter, setCsvFilter] = useState("");
   const deferredCsvFilter = useDeferredValue(
     csvFilter.trim().normalize("NFKC").toLocaleLowerCase("ru")
@@ -369,53 +372,101 @@ export function StudioFiles({
 
   return (
     <div className={styles.root}>
-      <header className={styles.header}>
-        <span className={styles.icon}>
-          <Icon name="files" />
-        </span>
-        <div>
-          <p>Kosmora Studio</p>
-          <h2>Анализ файлов</h2>
-          <p>Документы, данные и код — локально в одном рабочем окне.</p>
-        </div>
-      </header>
-      {projectId && <DocumentsV2TemplatePanel key={projectId} projectId={projectId} />}
-      <OfficeDocumentWorkspace />
-      <StudioDocumentLibrary
-        key={projectId ?? "no-project"}
-        projectId={projectId}
-        onCompose={onCompose}
-        {...(onProjectCreated ? { onProjectCreated } : {})}
-      />
-      <section className={styles.upload} aria-label="Загрузка документа">
-        <input
-          ref={input}
-          type="file"
-          hidden
-          aria-label="Крупный документ"
-          accept={[...CHAT_TEXT_EXTENSIONS, "pdf", "docx", "png", "jpg", "jpeg"]
-            .map((extension) => `.${extension}`)
-            .join(",")}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void load(file);
-          }}
-        />
-        <button type="button" onClick={() => input.current?.click()}>
-          <Icon name="paperclip" />
-          {document ? "Выбрать другой файл" : "Выбрать файл"}
-        </button>
-        <p>PDF, DOCX, CSV, текст и код · до 20 МБ · фото PNG/JPEG до 1 МБ</p>
-        <p>
-          <small>
-            До 500 страниц PDF, 8 МБ DOCX XML и 2 миллионов символов текста. Без скрытого обрезания.
-          </small>
-        </p>
-        <small>
-          Файл обрабатывается локально. В чат попадёт только подготовленная вами выборка — без
-          автоматической отправки.
-        </small>
+      <section
+        className={styles.upload}
+        aria-label="Загрузка документа"
+        data-doc-drop
+        data-dragging={dragging || undefined}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!reading && e.dataTransfer.types.includes("Files")) drag(true);
+        }}
+        onDragLeave={(e) => {
+          if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
+            drag(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          drag(false);
+          const file = e.dataTransfer.files[0];
+          if (file && !reading) void load(file);
+        }}
+      >
+        {writing ? (
+          <div className="studio-paste">
+            <h2>Разбор текста</h2>
+            <textarea
+              aria-label="Исходный текст"
+              value={pasted}
+              maxLength={2000000}
+              onChange={(e) => setPasted(e.target.value)}
+              placeholder="Вставьте статью, заметки или фрагмент документа…"
+            />
+            <button
+              type="button"
+              disabled={!pasted.trim() || reading}
+              onClick={() => {
+                void load(new File([pasted], "Текст.txt", { type: "text/plain" }));
+                setWriting(false);
+              }}
+            >
+              Открыть текст
+            </button>
+            <button type="button" onClick={() => setWriting(false)}>
+              К файлам
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="paper-stack" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </div>
+            <h2>
+              {dragging
+                ? "Отпустите файл для открытия"
+                : document || image
+                  ? "Открыть другой документ"
+                  : "Перетащите файл сюда"}
+            </h2>
+            <input
+              ref={input}
+              type="file"
+              hidden
+              aria-label="Крупный документ"
+              accept={[...CHAT_TEXT_EXTENSIONS, "pdf", "docx", "png", "jpg", "jpeg"]
+                .map((extension) => `.${extension}`)
+                .join(",")}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void load(file);
+              }}
+            />
+            <button type="button" onClick={() => input.current?.click()}>
+              <Icon name="paperclip" />
+              {document ? "Выбрать другой файл" : "Выбрать файл"}
+            </button>
+            <button type="button" className="paste-trigger" onClick={() => setWriting(true)}>
+              Вставить текст
+            </button>
+            <p>PDF, DOCX, CSV, текст и код · до 20 МБ · фото PNG/JPEG до 1 МБ</p>
+            <details>
+              <summary>Обработка и ограничения</summary>
+              <p>
+                <small>
+                  До 500 страниц PDF, 8 МБ DOCX XML и 2 миллионов символов текста. Без скрытого
+                  обрезания.
+                </small>
+              </p>
+              <small>
+                Файл обрабатывается локально. В чат попадёт только подготовленная вами выборка — без
+                автоматической отправки.
+              </small>
+            </details>
+          </>
+        )}
         {reading && (
           <div className={styles.reading}>
             <span role="status">{progress}</span>
@@ -711,6 +762,25 @@ export function StudioFiles({
           )}
         </>
       )}
+      {projectId && (
+        <DocumentsV2TemplatePanel key={`templates:${projectId}`} projectId={projectId} />
+      )}
+      <details
+        className="office-fold"
+        open={
+          typeof window !== "undefined" &&
+          new URLSearchParams(window.location.search).has("officeRestore")
+        }
+      >
+        <summary>Редактирование Office · DOCX, XLSX, PPTX</summary>
+        <OfficeDocumentWorkspace />
+      </details>
+      <StudioDocumentLibrary
+        key={projectId ?? "no-project"}
+        projectId={projectId}
+        onCompose={onCompose}
+        {...(onProjectCreated ? { onProjectCreated } : {})}
+      />
     </div>
   );
 }

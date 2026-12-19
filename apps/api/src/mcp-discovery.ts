@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { PolicyVerdict } from "@cosmora/contracts";
 import { isIP } from "node:net";
 import { requestPublicMcp } from "./mcp-transport.js";
+import {
+  bindMcpToolList,
+  boundMcpCatalogDigest,
+  type BoundMcpCatalog
+} from "./mcp-bound-catalog.js";
 
 const VERSION = "2025-11-25";
 const SUPPORTED = new Set([VERSION, "2025-06-18"]);
@@ -10,7 +16,31 @@ const NAME = /^[A-Za-z0-9_.-]{1,128}$/u;
 export type McpDocumentSource = { id: string; name: string; uri: string };
 export type McpApprovedTool = { id: string; name: string; kind: "read" | "write" };
 
+// Only a server-pinned anonymous outline may satisfy a bare integration scope.
+// Resource-specific conditions, writes, custom servers and tool calls fail closed.
+export function scopedOutlineAllowed(pilot: McpDiscovery, verdict: PolicyVerdict) {
+  return (
+    pilot.publicOutline === true &&
+    !pilot.callTool &&
+    pilot.documents?.length === 1 &&
+    verdict.verdict === "ALLOW_WITH_LIMITS" &&
+    verdict.evaluated_capabilities.some(
+      (c) => c.capability_id === "integration.private.use" && c.mode === "SCOPED"
+    ) &&
+    verdict.evaluated_capabilities.every(
+      (c) =>
+        c.scope.length === 0 &&
+        c.conditions.length === 0 &&
+        (c.capability_id === "integration.private.use"
+          ? c.mode === "SCOPED"
+          : c.capability_id === "context.project.read" &&
+            (c.mode === "AUTONOMOUS" || c.mode === "FULL"))
+    )
+  );
+}
+
 export interface McpDiscovery {
+  publicOutline?: true;
   projectId: string;
   ownerId: string;
   revision: string;
@@ -25,6 +55,13 @@ export interface McpDiscovery {
   ): Promise<Record<string, unknown>>;
   readDocument?(this: void, documentId?: string, assertActive?: () => void): Promise<string>;
   discover(assertActive?: () => void): Promise<{ tools: string[]; hasMore: boolean }>;
+  discoverBound?(assertActive?: () => void): Promise<BoundMcpCatalog>;
+  callBoundTool?(
+    id: string,
+    args: Record<string, unknown>,
+    catalogDigest: string,
+    assertActive?: () => void
+  ): Promise<Record<string, unknown>>;
 }
 
 const record = (value: unknown): Record<string, unknown> => {
@@ -77,6 +114,7 @@ export function configuredMcpDiscovery(
   env: NodeJS.ProcessEnv,
   request: typeof fetch = requestPublicMcp
 ): McpDiscovery | undefined {
+  if (env.KOSMORA_MCP_SERVERS_JSON !== undefined) return configuredMcpPool(env, request);
   const { KOSMORA_MCP_URL, KOSMORA_MCP_PROJECT, KOSMORA_MCP_OWNER, KOSMORA_MCP_BEARER } = env;
   if (!KOSMORA_MCP_URL || !KOSMORA_MCP_PROJECT || !KOSMORA_MCP_OWNER) return;
   let endpoint: URL;
@@ -196,6 +234,13 @@ export function configuredMcpDiscovery(
     if (document) documents = [document];
   }
 
+  const publicOutline =
+    env.KOSMORA_MCP_PUBLIC_OUTLINE === "1" &&
+    deepWiki &&
+    !approvedTools.length &&
+    !!repo &&
+    documents.length === 1 &&
+    documents[0]?.wikiRepo === repo;
   async function run<Output>(
     use: (
       capabilities: Record<string, unknown>,
@@ -233,6 +278,8 @@ export function configuredMcpDiscovery(
         throw new Error("MCP_REMOTE_FAILED");
       }
       const message = await responseObject(response, id);
+      assertActive();
+      signal.throwIfAborted();
       if (message.jsonrpc !== "2.0" || message.id !== id || "error" in message)
         throw new Error("MCP_INVALID_RESPONSE");
       return record(message.result);
@@ -286,6 +333,7 @@ export function configuredMcpDiscovery(
   }
 
   return {
+    ...(publicOutline ? { publicOutline: true as const } : {}),
     projectId: KOSMORA_MCP_PROJECT,
     ownerId: KOSMORA_MCP_OWNER,
     revision: createHash("sha256")
@@ -297,6 +345,7 @@ export function configuredMcpDiscovery(
           env.KOSMORA_MCP_REVISION ?? "1",
           approvedTools,
           documents,
+          ...(publicOutline ? ["public-outline-v1"] : []),
           ...(KOSMORA_MCP_BEARER
             ? [createHash("sha256").update(KOSMORA_MCP_BEARER).digest("hex")]
             : [])
@@ -326,6 +375,37 @@ export function configuredMcpDiscovery(
           }
         }
       : {}),
+    discoverBound: (assertActive) =>
+      run(async (capabilities, call) => {
+        if (!Object.hasOwn(capabilities, "tools")) return { version: 1 as const, tools: [] };
+        record(capabilities.tools);
+        return bindMcpToolList(await call("tools/list"), KOSMORA_MCP_BEARER);
+      }, assertActive),
+    callBoundTool: (id, args, catalogDigest, assertActive) => {
+      const tool = approvedTools.find((item) => item.id === id);
+      if (!tool) return Promise.reject(Error("MCP_TOOL_NOT_APPROVED"));
+      if (Buffer.byteLength(JSON.stringify(args)) > 16_384)
+        return Promise.reject(Error("MCP_ARGUMENT_LIMIT"));
+      return run(async (capabilities, call) => {
+        record(capabilities.tools);
+        // Verify the exact descriptor set in the SAME session as the call.
+        const catalog = bindMcpToolList(await call("tools/list"), KOSMORA_MCP_BEARER);
+        if (
+          boundMcpCatalogDigest(catalog) !== catalogDigest ||
+          !catalog.tools.some((item) => item.name === tool.name)
+        )
+          throw Error("CUSTOM_MCP_CATALOG_CHANGED");
+        assertActive?.();
+        const result = await call("tools/call", { name: tool.name, arguments: args });
+        if (
+          (result.isError !== undefined && result.isError !== false) ||
+          !Array.isArray(result.content) ||
+          (KOSMORA_MCP_BEARER && JSON.stringify(result).includes(KOSMORA_MCP_BEARER))
+        )
+          throw Error("MCP_TOOL_FAILED");
+        return result;
+      }, assertActive);
+    },
     discover: (assertActive) =>
       run(async (capabilities, call) => {
         if (!Object.hasOwn(capabilities, "tools")) return { tools: [], hasMore: false };
@@ -400,4 +480,127 @@ export function configuredMcpDiscovery(
         }
       : {})
   };
+}
+
+/** Multiple operator-approved servers, within the existing single project/owner
+ * policy boundary. No endpoint, credentials or tool names come from a caller. */
+function configuredMcpPool(
+  env: NodeJS.ProcessEnv,
+  request: typeof fetch
+): McpDiscovery | undefined {
+  const projectId = env.KOSMORA_MCP_PROJECT;
+  const ownerId = env.KOSMORA_MCP_OWNER;
+  if (!projectId || !ownerId || !env.KOSMORA_MCP_SERVERS_JSON) return;
+  if (
+    Object.keys(env).some(
+      (key) =>
+        key.startsWith("KOSMORA_MCP_") &&
+        ![
+          "KOSMORA_MCP_SERVERS_JSON",
+          "KOSMORA_MCP_PROJECT",
+          "KOSMORA_MCP_OWNER",
+          "KOSMORA_MCP_REVISION"
+        ].includes(key) &&
+        !key.startsWith("KOSMORA_MCP_SERVER_KEY_") &&
+        env[key]
+    )
+  )
+    return;
+  try {
+    if (env.KOSMORA_MCP_SERVERS_JSON.length > 24000) return;
+    const raw: unknown = JSON.parse(env.KOSMORA_MCP_SERVERS_JSON);
+    if (!Array.isArray(raw) || !raw.length || raw.length > 4) return;
+    const servers = new Map<string, McpDiscovery>();
+    const endpoints = new Set<string>();
+    const secrets = new Set<string>();
+    const tools = new Map<
+      string,
+      { tool: McpApprovedTool; remote: string; server: McpDiscovery }
+    >();
+    for (const item of raw as unknown[]) {
+      const value = record(item);
+      const { id, url, bearer_env, tools: allowlist } = value;
+      if (
+        Object.keys(value).some((key) => !["id", "url", "bearer_env", "tools"].includes(key)) ||
+        typeof id !== "string" ||
+        !/^[a-z][a-z0-9_-]{0,15}$/u.test(id) ||
+        servers.has(id) ||
+        typeof url !== "string" ||
+        !Array.isArray(allowlist)
+      )
+        return;
+      const endpoint = new URL(url).href;
+      if (endpoints.has(endpoint)) return;
+      endpoints.add(endpoint);
+      let bearer: string | undefined;
+      if (bearer_env !== undefined) {
+        if (
+          typeof bearer_env !== "string" ||
+          !/^KOSMORA_MCP_SERVER_KEY_[A-Z0-9_]{1,60}$/u.test(bearer_env) ||
+          secrets.has(bearer_env) ||
+          !env[bearer_env]
+        )
+          return;
+        secrets.add(bearer_env);
+        bearer = env[bearer_env];
+      }
+      const server = configuredMcpDiscovery(
+        {
+          KOSMORA_MCP_URL: endpoint,
+          KOSMORA_MCP_PROJECT: projectId,
+          KOSMORA_MCP_OWNER: ownerId,
+          KOSMORA_MCP_BEARER: bearer,
+          KOSMORA_MCP_TOOLS_JSON: JSON.stringify(allowlist),
+          KOSMORA_MCP_REVISION: env.KOSMORA_MCP_REVISION
+        },
+        request
+      );
+      if (!server) return;
+      servers.set(id, server);
+      for (const remote of server.approvedTools ?? []) {
+        const name = id + "." + remote.name;
+        if (!NAME.test(name) || tools.size >= 32) return;
+        const tool = {
+          id: "tool_" + createHash("sha256").update(name).digest("hex").slice(0, 24),
+          name,
+          kind: remote.kind
+        };
+        if (tools.has(tool.id)) return;
+        tools.set(tool.id, { tool, remote: remote.id, server });
+      }
+    }
+    return {
+      ownerId,
+      projectId,
+      revision: createHash("sha256")
+        .update(JSON.stringify([...servers].map(([id, server]) => [id, server.revision])))
+        .digest("hex")
+        .slice(0, 32),
+      approvedTools: [...tools.values()].map(({ tool }) => tool),
+      async discover(assertActive = () => {}) {
+        assertActive();
+        const results = await Promise.all(
+          [...servers].map(async ([id, server]) => ({
+            id,
+            result: await server.discover(assertActive)
+          }))
+        );
+        assertActive();
+        return {
+          tools: results.flatMap(({ id, result }) => result.tools.map((name) => id + "." + name)),
+          hasMore: results.some(({ result }) => result.hasMore)
+        };
+      },
+      async callTool(id, args, assertActive = () => {}) {
+        assertActive();
+        const route = tools.get(id);
+        if (!route?.server.callTool) throw Error("MCP_TOOL_NOT_APPROVED");
+        const result = await route.server.callTool(route.remote, args, assertActive);
+        assertActive();
+        return result;
+      }
+    };
+  } catch {
+    return;
+  }
 }
