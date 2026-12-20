@@ -635,6 +635,7 @@ async function run() {
     const runtimePath = path.join(temporary, "stars.mjs");
     fs.writeFileSync(runtimePath, compiled.outputText);
     const { StarsLocalRuntime } = await import(pathToFileURL(runtimePath).href);
+    const readMetrics = [];
     const pair = async (urls, labels) => {
       const handles = [];
       for (const address of urls) {
@@ -680,6 +681,7 @@ async function run() {
       const localPair = urls[0].startsWith(url);
       const first = handles[0].view.webContents.page;
       if (localPair) await first.locator("input").evaluate((el) => (el.name = "captcha"));
+      const startRead = performance.now();
       const receipts = await Promise.all(requests.map((r) => rt.enqueue(r, r.mission_digest)));
       if (localPair) {
         assert.equal(receipts[0].error, "BROWSER_HUMAN_REQUIRED");
@@ -722,6 +724,17 @@ async function run() {
         assert.ok(r.content.replace(/\s+/g, " ").includes(labels[i]), labels[i]);
         assert.equal(new URL(r.url).hostname, new URL(urls[i]).hostname);
       });
+      const duration = Math.round(performance.now() - startRead);
+      const heap = await Promise.all(
+        handles.map((tab) => tab.view.webContents.cdp.send("Runtime.getHeapUsage"))
+      );
+      readMetrics.push({
+        source: localPair ? "loopback_with_pause" : "public",
+        duration_ms: duration,
+        js_heap_used_bytes: heap.map((h) => h.usedSize),
+        live_tabs: engine.state().liveTabs
+      });
+      assert.ok(engine.state().liveTabs <= engine.state().maxLiveTabs);
       return handles;
     };
     const local = await pair([url + "worker-a", url + "worker-b"], ["worker-a", "worker-b"]);
@@ -1095,6 +1108,7 @@ async function run() {
         engine: "real headless Chromium CDP via fixture adapter",
         model: "fixture only, no paid calls",
         verified_form: received,
+        readMetrics,
         parallel_local_reads: 2,
         stars_pause_resume: true,
         public_reads: publicRead ? 2 : 0,

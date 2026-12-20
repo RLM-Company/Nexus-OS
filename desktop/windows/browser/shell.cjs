@@ -30,6 +30,11 @@ function createKosworkBrowser({
   const channel = executionMode === "work" ? "koswork:work" : "koswork:browser";
   const stepLimit = executionMode === "work" ? 90 : 30;
   const resultRelay = createWorkResultRelay();
+  // One native cursor per browser. Queue distinct Stars nodes, never duplicate
+  // an outstanding submission. A stop invalidates queued grants as well.
+  const starsJobs = new Map();
+  let starsTail = Promise.resolve();
+
   let showQueue = Promise.resolve();
   let shortcutHeld = false;
   function releaseShortcut() {
@@ -131,6 +136,8 @@ function createKosworkBrowser({
   });
   function stop() {
     resultRelay.cancel();
+    for (const job of starsJobs.values()) job.cancel();
+    starsJobs.clear();
     epoch++;
     selection?.abort();
     runner?.stop();
@@ -733,6 +740,40 @@ function createKosworkBrowser({
     async starsRun(context, input, current) {
       const { mission, agent, goal } = input;
       if (
+        ![mission, agent].every((v) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v)) ||
+        typeof goal !== "string" ||
+        !goal.trim() ||
+        goal.length > 4000
+      )
+        return { status: "invalid" };
+      const key = JSON.stringify([mission, agent]);
+      if (starsJobs.has(key) || starsJobs.size >= 8) return { status: "busy" };
+      const revision = epoch,
+        owned = window;
+      const valid = () =>
+        epoch === revision && owned === window && same(bound, context) && current();
+      if (!valid()) return { status: "cancelled" };
+      let cancel;
+      const stopped = new Promise((resolve) => {
+        cancel = () => resolve({ status: "cancelled" });
+      });
+      const job = { cancel };
+      starsJobs.set(key, job);
+      const next = starsTail
+        .then(() =>
+          valid()
+            ? this.runStarsNode(context, { mission, agent, goal }, valid)
+            : { status: "cancelled" }
+        )
+        .finally(() => {
+          if (starsJobs.get(key) === job) starsJobs.delete(key);
+        });
+      starsTail = next.catch(() => {});
+      return Promise.race([next, stopped]);
+    },
+    async runStarsNode(context, input, current) {
+      const { mission, agent, goal } = input;
+      if (
         executionMode !== "browser" ||
         ![mission, agent].every((x) => typeof x === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(x)) ||
         typeof goal !== "string" ||
@@ -747,6 +788,7 @@ function createKosworkBrowser({
       const valid = () =>
         current() && owned === window && epoch === revision && same(context, bound);
       if (!valid()) return { status: "cancelled" };
+      let binding;
       const target = async () => {
         const data = await planner.request("/api/v1/stars/missions/" + mission, {
           expected: context
@@ -762,6 +804,25 @@ function createKosworkBrowser({
           ["completed", "cancelled", "failed", "replaced"].includes(member.status)
         )
           return null;
+        const prerequisites = runtime ? member.depends_on : data.dependencies?.[agent];
+        const participants = runtime?.nodes ?? data.agents;
+        if (
+          ["completed", "cancelled", "failed", "paused"].includes(runtime?.status ?? data.stage) ||
+          (prerequisites ?? []).some(
+            (id) => !participants.some((n) => n.id === id && n.status === "completed")
+          )
+        )
+          return null;
+        const fingerprint = JSON.stringify([
+          runtime?.graph_id,
+          member.assignee,
+          member.attempt,
+          member.goal,
+          member.task,
+          prerequisites
+        ]);
+        if (binding !== undefined && binding !== fingerprint) return null;
+        binding = fingerprint;
         return runtime?.project_id ?? data.team_scope;
       };
       pending = true;

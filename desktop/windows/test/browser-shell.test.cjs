@@ -133,6 +133,7 @@ async function fixture(options = {}) {
         resume: () => true,
         run: async (args) => {
           calls.push({ run: args });
+          if (options.run) return options.run(args);
           return options.result ?? { status: "completed" };
         }
       });
@@ -514,5 +515,57 @@ test("Stars runs the authorized browser task once and releases only an approved 
     if (["report", "step"].includes(mode))
       assert.deepEqual(result, { status: "report", excerpt: "Verified result" });
     else assert.equal(result.excerpt, undefined);
+  }
+});
+
+test("Stars serializes shared cursor, rejects duplicates and rechecks queued assignments", async () => {
+  for (const scenario of ["next", "stop", "replace", "dependency", "paused", "legacy"]) {
+    const entered = Promise.withResolvers(),
+      finish = Promise.withResolvers();
+    const mission = {
+      id: "m",
+      execution_status: {
+        project_id: "project",
+        nodes: [
+          { id: "a", status: "pending" },
+          { id: "b", status: "pending" }
+        ]
+      }
+    };
+    const f = await fixture({
+      mission,
+      run: async () => {
+        entered.resolve();
+        await finish.promise;
+        return { status: "completed" };
+      }
+    });
+    const start = (agent) =>
+      f.browser.starsRun(
+        f.state.context,
+        { mission: "m", agent, goal: "read " + agent },
+        () => true
+      );
+    const a = start("a");
+    await entered.promise;
+    const b = start("b");
+    assert.equal((await start("b")).status, "busy");
+    assert.equal(f.calls.filter((c) => c.run).length, 1);
+    if (scenario === "stop") f.browser.stop();
+    if (scenario === "paused") mission.execution_status.status = "paused";
+    if (scenario === "legacy") {
+      mission.agents = mission.execution_status.nodes;
+      delete mission.execution_status;
+      mission.dependencies = { b: ["a"] };
+    }
+    if (scenario === "replace") mission.execution_status.nodes[1].status = "replaced";
+    if (scenario === "dependency") mission.execution_status.nodes[1].depends_on = ["a"];
+    finish.resolve();
+    await a;
+    assert.equal(
+      (await b).status,
+      scenario === "next" ? "local" : scenario === "stop" ? "cancelled" : "unavailable"
+    );
+    assert.equal(f.calls.filter((c) => c.run).length, scenario === "next" ? 2 : 1);
   }
 });

@@ -328,7 +328,12 @@ export function applyStarsMissionEvent(
               verification: "pending",
               verified_by: null,
               ...(event.style_evaluation
-                ? { style_check: checkStarsStyle(event.style_evaluation) }
+                ? {
+                    style_check: checkStarsStyle({
+                      ...event.style_evaluation,
+                      answer: event.summary
+                    })
+                  }
                 : {})
             }
           ]

@@ -60,6 +60,14 @@ describe("Stars skills adapter", () => {
       forbidden: ["guaranteed"],
       format: "bullets"
     };
+    const mismatch = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "worker",
+      summary: "guaranteed",
+      style_evaluation: evaluation
+    });
+    expect(mismatch.results[0]?.style_check?.passed).toBe(false);
+    expect(mismatch.results[0]?.verification).toBe("pending");
     state = applyStarsMissionEvent(state, {
       type: "result",
       agent_id: "worker",
