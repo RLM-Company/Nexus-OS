@@ -766,26 +766,28 @@ export function registerStarsMissionRoutes({
     },
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
-      const owner = identityFor(request).owner_id;
+      const identity = identityFor(request);
+      const owner = identity.owner_id;
       const mission = store.get(request.params.id, owner);
       const run = mission?.execution as MissionRun | undefined;
       if (!mission || !run || !dag?.owns(run.graph_id, owner, run.project_id))
         return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
-      let graph = dag.get(run.graph_id, owner, run.project_id);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+      const graph = dag.get(run.graph_id, owner, run.project_id);
       if (!graph) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
-      const cancellable = graph.nodes.filter((node) =>
-        ["pending", "running", "blocked"].includes(node.status)
-      );
-      if (cancellable.length && request.body.expected_version !== graph.version)
-        return reply.code(409).send({ error: "STALE_DAG" });
+      // Preserve the legacy acknowledgement on replay, including after a lost response.
+      if (!graph.nodes.some((node) => ["pending", "running", "blocked"].includes(node.status)))
+        return withExecution(mission, owner);
       try {
-        for (const node of cancellable) {
-          graph = dag.control(graph.id, owner, {
-            version: graph.version,
-            action: "cancel_step",
-            node_id: node.id
-          });
-        }
+        // Fence the entire mission before cancelling its children, as /execution/control does.
+        dag.controlMissionMode(
+          graph.id,
+          owner,
+          run.project_id,
+          request.body.expected_version,
+          "cancel"
+        );
         return withExecution(mission, owner);
       } catch (error) {
         if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)

@@ -3332,7 +3332,8 @@ export class WorkDagCoordinator {
           );
       }
       for (const other of this.works.dag.list(graph.project_id, owner)) {
-        if (other.archived_at) continue;
+        // Project-wide pause/resume must never reopen a cancelled Stars mission.
+        if (other.archived_at || other.mode === "cancelled") continue;
         other.mode = mode;
         if (other.execution) {
           if (mode === "cancelled") {

@@ -3985,7 +3985,9 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
   const identityFor = (request: { headers: { [key: string]: unknown } }) =>
     request.headers["x-fixture-owner"]
       ? { ...scoped, owner_id: "another-owner", actor_id: "another-owner" }
-      : scoped;
+      : request.headers["x-fixture-agent"]
+        ? { ...scoped, actor_kind: "agent" as const, actor_id: "assistant" }
+        : scoped;
   registerStarsMissionRoutes({
     app,
     store,
@@ -4181,10 +4183,35 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
     expect(pending.nodes.some((node) => node.status === "running")).toBe(true);
     const callsBeforeCancel = f.calls.length;
     const cancel = { expected_version: pending.version };
+    const cancelUrl = second.url + "/execution/cancel";
+    for (const [header, status] of [
+      ["x-fixture-owner", 404],
+      ["x-fixture-agent", 403]
+    ] as const) {
+      const denied = await app.inject({
+        method: "POST",
+        url: cancelUrl,
+        headers: { [header]: "1" },
+        payload: cancel
+      });
+      expect(denied.statusCode).toBe(status);
+    }
+    await post(cancelUrl, { expected_version: pending.version - 1 }, 409);
+    expect(f.dag.get(secondGraph, owner)).toEqual(pending);
     const cancelled = await post<RunFixture>(second.url + "/execution/cancel", cancel);
     expect(
       cancelled.runtime.nodes.every((node: { status: string }) => node.status === "cancelled")
     ).toBe(true);
+    expect(cancelled.runtime).toMatchObject({
+      mode: "cancelled",
+      status: "cancelled",
+      reason: "STARS_MISSION_CANCELLED"
+    });
+    await post(
+      second.url + "/execution/control",
+      { action: "resume", expected_version: cancelled.runtime.version },
+      409
+    );
     expect((await post<RunFixture>(second.url + "/execution/cancel", cancel)).runtime).toEqual(
       cancelled.runtime
     );
@@ -4192,6 +4219,21 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
     expect(f.store.pending()).toHaveLength(0);
     expect(f.calls).toHaveLength(callsBeforeCancel);
     expect(f.dag.get(another.id, owner)).toEqual(another);
+    const pausedProject = f.dag.control(another.id, owner, {
+      version: another.version,
+      action: "pause"
+    });
+    const resumedProject = f.dag.control(another.id, owner, {
+      version: pausedProject.version,
+      action: "resume"
+    });
+    expect(resumedProject.mode).toBe("active");
+    expect(f.dag.get(secondGraph, owner)).toMatchObject({
+      mode: "cancelled",
+      version: cancelled.runtime.version,
+      execution: { status: "stopped", reason: "STARS_MISSION_CANCELLED" }
+    });
+    expect(f.calls).toHaveLength(callsBeforeCancel);
   } finally {
     await app.close();
   }
