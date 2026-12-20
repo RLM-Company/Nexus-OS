@@ -1154,24 +1154,25 @@ export default function Home() {
         // The Windows bridge owns its draft identity. A browser scope changing
         // while its IPC read is pending must not restart native hydration.
         api<{ scope?: unknown } | null>("/api/v1/ui/composer-draft-scope", {
-              cache: "no-store",
-              signal: AbortSignal.timeout(3000)
-            })
-              .then((data) => {
-                if (scopeRequest !== draftScopeRequestRef.current) return;
-                const scope = data?.scope;
-                const validScope = typeof scope === "string" && (scope === "local" || /^[a-f0-9]{64}$/u.test(scope))
-                    ? scope
-                    : null;
-                setVoiceOwner(validScope);
-                if (!desktopDraftBridge(window)) setDraftOwnerScope(validScope);
-              })
-              .catch(() => {
-                if (scopeRequest === draftScopeRequestRef.current) {
-                  setVoiceOwner(null);
-                  if (!desktopDraftBridge(window)) setDraftOwnerScope(null);
-                }
-              }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(3000)
+        })
+          .then((data) => {
+            if (scopeRequest !== draftScopeRequestRef.current) return;
+            const scope = data?.scope;
+            const validScope =
+              typeof scope === "string" && (scope === "local" || /^[a-f0-9]{64}$/u.test(scope))
+                ? scope
+                : null;
+            setVoiceOwner(validScope);
+            if (!desktopDraftBridge(window)) setDraftOwnerScope(validScope);
+          })
+          .catch(() => {
+            if (scopeRequest === draftScopeRequestRef.current) {
+              setVoiceOwner(null);
+              if (!desktopDraftBridge(window)) setDraftOwnerScope(null);
+            }
+          }),
         api<ModelRuntimeStatus>("/api/v1/model-runtime").then(setRuntime),
         api<{ settings?: GreetingProfile }>("/api/v1/personal-settings")
           .then((data) => setGreetingProfile(data.settings ?? null))
@@ -4369,81 +4370,87 @@ export default function Home() {
           </div>
         )}
         <VoiceAgenda key={voiceOwner ?? "session"} owner={voiceOwner} open={voiceAssistantOpen}>
-        {voiceAssistantOpen && (
-          <VoiceAssistant
-            key={JSON.stringify([activeProject?.id, draftOwnerScope,chatMode])}
-            workMode={chatMode==="work"}
-            ownerScope={voiceOwner}
-            onClose={() => setVoiceAssistantOpen(false)}
-            onSend={(text) => submit(undefined, text)}
-            onReconnect={async (signal) => {
-              const epoch = viewEpochRef.current;
-              await api<unknown>("/api/v1/personal-settings", { signal, cache: "no-store" });
-              if (signal.aborted) throw Error("VOICE_RECONNECT_CANCELLED");
-              if (activeProject) await loadProjectView(activeProject.id, signal);
-              else if (activeLocalChatId) await loadGeneralChatView(activeLocalChatId, signal);
-              if (signal.aborted || epoch !== viewEpochRef.current)
-                throw Error("VOICE_CONTEXT_CHANGED");
-              setError(null);
-            }}
-            onNavigate={(target) => {
-              if (target === "new_chat") {
-                if (draft.trim() || chatAttachments.files.length) return false;
-                newChat();
+          {voiceAssistantOpen && (
+            <VoiceAssistant
+              key={JSON.stringify([activeProject?.id, draftOwnerScope, chatMode])}
+              workMode={chatMode === "work"}
+              ownerScope={voiceOwner}
+              onClose={() => setVoiceAssistantOpen(false)}
+              onSend={(text) => submit(undefined, text)}
+              onReconnect={async (signal) => {
+                const epoch = viewEpochRef.current;
+                await api<unknown>("/api/v1/personal-settings", { signal, cache: "no-store" });
+                if (signal.aborted) throw Error("VOICE_RECONNECT_CANCELLED");
+                if (activeProject) await loadProjectView(activeProject.id, signal);
+                else if (activeLocalChatId) await loadGeneralChatView(activeLocalChatId, signal);
+                if (signal.aborted || epoch !== viewEpochRef.current)
+                  throw Error("VOICE_CONTEXT_CHANGED");
+                setError(null);
+              }}
+              onNavigate={(target) => {
+                if (target === "new_chat") {
+                  if (draft.trim() || chatAttachments.files.length) return false;
+                  newChat();
+                  return true;
+                }
+                if (target === "stars") {
+                  window.location.assign("/stars");
+                  return true;
+                }
+                const routes: Partial<Record<string, WorkspaceSurface>> = {
+                  чат: "manager",
+                  работу: "work",
+                  koswork: "work",
+                  koscode: "code",
+                  настройки: "settings",
+                  игры: "games",
+                  сайты: "sites"
+                };
+                const destination = routes[target];
+                if (!destination) return false;
+                selectSurface(destination);
                 return true;
-              }
-              if (target === "stars") {
-                window.location.assign("/stars");
-                return true;
-              }
-              const routes: Partial<Record<string, WorkspaceSurface>> = {
-                чат: "manager",
-                работу: "work",
-                koswork: "work",
-                koscode: "code",
-                настройки: "settings",
-                игры: "games",
-                сайты: "sites"
-              };
-              const destination = routes[target];
-              if (!destination) return false;
-              selectSurface(destination);
-              return true;
-            }}
-            onDictate={(text) => setDraft((current) => (current ? `${current} ${text}` : text))}
-            onPrepareStars={
-              activeProject
-                ? (meetingId, taskIndex) => {
-                    try {
-                      writeMeetingStarsDraft({ meetingId, taskIndex, projectId: activeProject.id });
-                    } catch {
-                      return false;
+              }}
+              onDictate={(text) => setDraft((current) => (current ? `${current} ${text}` : text))}
+              onPrepareStars={
+                activeProject
+                  ? (meetingId, taskIndex) => {
+                      try {
+                        writeMeetingStarsDraft({
+                          meetingId,
+                          taskIndex,
+                          projectId: activeProject.id
+                        });
+                      } catch {
+                        return false;
+                      }
+                      window.location.assign("/stars");
+                      return true;
                     }
-                    window.location.assign("/stars");
-                    return true;
-                  }
-                : undefined
-            }
-            projectId={chatMode !== "coscode" ? activeProject?.id : undefined}
-            canCreateTask={executionGate === "clear"}
-            busy={sending || loading}
-            canSend={
-              initialRouteReady &&
-              draftStorageReadyKey === attachmentScope &&
-              !draft.trim() &&
-              !chatAttachments.files.length &&
-              !chatAttachments.reading &&
-              executionGate === "clear"
-            }
-            error={error}
-            reply={(() => {
-              const last = (activeProject ? messages : localChatMessages)
-                .filter((message) => message.role === "assistant" && message.status === "completed")
-                .at(-1);
-              return last ? { id: last.id, text: last.content } : null;
-            })()}
-          />
-        )}
+                  : undefined
+              }
+              projectId={chatMode !== "coscode" ? activeProject?.id : undefined}
+              canCreateTask={executionGate === "clear"}
+              busy={sending || loading}
+              canSend={
+                initialRouteReady &&
+                draftStorageReadyKey === attachmentScope &&
+                !draft.trim() &&
+                !chatAttachments.files.length &&
+                !chatAttachments.reading &&
+                executionGate === "clear"
+              }
+              error={error}
+              reply={(() => {
+                const last = (activeProject ? messages : localChatMessages)
+                  .filter(
+                    (message) => message.role === "assistant" && message.status === "completed"
+                  )
+                  .at(-1);
+                return last ? { id: last.id, text: last.content } : null;
+              })()}
+            />
+          )}
         </VoiceAgenda>
 
         {surface !== "manager" && (
