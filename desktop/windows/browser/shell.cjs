@@ -724,6 +724,104 @@ function createKosworkBrowser({
   });
   return {
     show,
+    async starsExcerpt(context, mission, agent, current) {
+      if (![mission, agent].every((x) => typeof x === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(x)))
+        return { status: "invalid" };
+      if (pending || runner?.active || !same(context, bound) || !current())
+        return { status: "busy" };
+      const owned = window,
+        revision = epoch,
+        source = engine;
+      const snapshot = structuredClone(source.state().tabs);
+      const choices = snapshot.filter((t) => t.loaded && !t.loading && safeUrl(t.url));
+      if (!choices.length) return { status: "empty" };
+      pending = true;
+      const controller = (selection = new AbortController());
+      async function check() {
+        const user = await identity();
+        if (
+          !same(context, user) ||
+          owned !== window ||
+          epoch !== revision ||
+          source !== engine ||
+          controller.signal.aborted ||
+          !current()
+        )
+          throw Error("COMPUTER_CANCELLED");
+      }
+      try {
+        await check();
+        const pick = await dialog.showMessageBox(owned, {
+          type: "question",
+          message: "Выберите вкладку для Stars",
+          detail:
+            "Агент " +
+            agent +
+            " · миссия " +
+            mission +
+            ". Сначала откроется локальный предпросмотр.",
+          buttons: [
+            "Отмена",
+            ...choices.map(
+              (t) =>
+                new URL(t.url).hostname + " · " + t.title.slice(0, 36).replace(/[\p{C}&]/gu, "")
+            )
+          ],
+          defaultId: 0,
+          cancelId: 0
+        });
+        await check();
+        const tab = choices[pick.response - 1];
+        if (!tab) return { status: "cancelled" };
+        const unchanged = () =>
+          source
+            .state()
+            .tabs.some(
+              (t) =>
+                t.id === tab.id &&
+                t.generation === tab.generation &&
+                t.url === tab.url &&
+                t.loaded &&
+                !t.loading
+            );
+        if (!unchanged()) return { status: "changed" };
+        // Manual preview only. This never creates a mission receipt or an agent grant.
+        const read = source.tabReader(tab.id, controller.signal);
+        const result = await read({
+          kind: "browser_read_text",
+          offset_utf16: 0,
+          expected_version: null
+        });
+        const text = result.content
+          .slice(0, 1200)
+          .toWellFormed()
+          .replace(/[\p{C}]+/gu, " ")
+          .trim();
+        await check();
+        if (!unchanged()) return { status: "changed" };
+        if (!text) return { status: "no_text" };
+        const excerpt = "Источник " + new URL(tab.url).origin + " (выдержка сайта): «" + text + "»";
+        const answer = await dialog.showMessageBox(owned, {
+          type: "question",
+          message: "Передать этот текст в Stars для " + agent + "?",
+          detail: excerpt,
+          buttons: ["Отмена", "Передать в предпросмотр Stars"],
+          defaultId: 0,
+          cancelId: 0
+        });
+        await check();
+        if (answer.response !== 1 || !unchanged()) return { status: "cancelled" };
+        return { status: "ready", excerpt };
+      } catch (error) {
+        return { status: error.message === "BROWSER_HUMAN_REQUIRED" ? "challenge" : "cancelled" };
+      } finally {
+        controller.abort();
+        if (selection === controller) {
+          selection = null;
+          pending = false;
+        }
+      }
+    },
     async canReturnResult(context, project) {
       const owned = window,
         revision = epoch;

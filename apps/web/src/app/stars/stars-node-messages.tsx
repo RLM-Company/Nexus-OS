@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { TabExcerpt } from "./tab-excerpt";
 import styles from "./stars.module.css";
 
 export type StarsNodeMessage = {
@@ -12,6 +13,7 @@ export type StarsNodeMessage = {
 };
 
 export function StarsNodeMessages({
+  browserMission,
   path,
   nodeId,
   version,
@@ -19,6 +21,7 @@ export function StarsNodeMessages({
   writable,
   onApply
 }: {
+  browserMission?: string;
   path: string;
   nodeId: string;
   version: number;
@@ -88,6 +91,18 @@ export function StarsNodeMessages({
       )}
       {writable && (
         <>
+          {browserMission && !pending && (!draft || recorded) && (
+            <TabExcerpt
+              mission={browserMission}
+              agent={nodeId}
+              remaining={4000 - value.length - (value ? 1 : 0)}
+              append={(excerpt) => {
+                setText(value ? value + " " + excerpt : excerpt);
+                setDraft(null);
+                setNotice("");
+              }}
+            />
+          )}
           <label>
             Сообщение для шага
             <textarea

@@ -12,6 +12,7 @@ import { StarsOrgPanel } from "./stars-org-panel";
 import { VoiceComposer } from "../voice/voice-composer";
 import { readMeetingStarsDraft, type MeetingStarsDraft } from "../voice/meeting-stars-handoff";
 
+import { TabExcerpt } from "./tab-excerpt";
 type Project = {
   id: string;
   title: string;
@@ -567,6 +568,15 @@ export default function StarsPage() {
               {selectedAgent && (
                 <section className={styles.address}>
                   <h2>Обращение к {selectedAgent.id}</h2>
+                  {!mission.project_role && !sending && selectedAgent.status !== "replaced" && (
+                    <TabExcerpt
+                      key={JSON.stringify([mission.id, selectedAgent.id])}
+                      mission={mission.id}
+                      agent={selectedAgent.id}
+                      remaining={4000 - address.length - (address ? 1 : 0)}
+                      append={(text) => setAddress((prev) => (prev ? prev + " " + text : text))}
+                    />
+                  )}
                   <input
                     aria-label="Сообщение участнику"
                     maxLength={4000}

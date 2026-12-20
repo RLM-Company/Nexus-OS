@@ -74,6 +74,14 @@ if (window.location.protocol === "https:" || window.location.protocol === "http:
     })
   );
   contextBridge.exposeInMainWorld(
+    "kosmoraStarsBrowser",
+    Object.freeze({
+      open: () => ipcRenderer.invoke("koswork:stars-browser", { mode: "open" }),
+      excerpt: (mission, agent) =>
+        ipcRenderer.invoke("koswork:stars-browser", { mode: "excerpt", mission, agent })
+    })
+  );
+  contextBridge.exposeInMainWorld(
     "kosmoraDesktopWork",
     Object.freeze({
       open: (input) => ipcRenderer.invoke("koswork:work-open", input),

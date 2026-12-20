@@ -143,6 +143,7 @@ async function fixture(options = {}) {
     calls,
     state,
     window,
+    engine,
     takeover: () => engine.takeControl(),
     runnerOptions,
     get runner() {
@@ -427,4 +428,43 @@ test("challenge permits human input only during the explicit pause and stop stil
   f.runner.active = { phase: "running", challengeTab: "one" };
   f.takeover();
   assert.equal(f.runner.active, null);
+});
+
+test("Stars excerpt requires local preview, same identity, same tab and explicit approval", async () => {
+  for (const scenario of ["ready", "cancel", "changed", "reload", "account", "challenge", "stop"]) {
+    let dialogs = 0;
+    const tab = {
+      id: "a",
+      title: "Docs",
+      loaded: true,
+      url: "https://example.org/guide?private=hidden"
+    };
+    const f = await fixture({
+      onDialog: (options, state) => {
+        dialogs++;
+        assert.equal(options.cancelId, 0);
+        assert.equal(JSON.stringify(options).includes("private=hidden"), false);
+        if (dialogs === 2) {
+          assert.match(options.detail, /Example text/);
+          if (scenario === "account") state.context = { ...state.context, owner: "changed" };
+          if (scenario === "reload") tab.generation = 2;
+          if (scenario === "changed") tab.url = "https://example.org/new";
+          if (scenario === "stop") f.browser.stop();
+        }
+        return { response: dialogs === 2 && scenario === "cancel" ? 0 : 1 };
+      }
+    });
+    f.engine.state = () => ({ tabs: [tab] });
+    f.engine.tabReader = (id, signal) => async (action) => {
+      assert.equal(id, "a");
+      assert.equal(signal.aborted, false);
+      assert.equal(action.kind, "browser_read_text");
+      if (scenario === "challenge") throw Error("BROWSER_HUMAN_REQUIRED");
+      return { content: "Example text" };
+    };
+    const reply = await f.browser.starsExcerpt(f.state.context, "mission", "agent", () => true);
+    if (scenario === "ready") assert.match(reply.excerpt, /Example text/);
+    else assert.deepEqual(reply, { status: scenario === "challenge" ? "challenge" : "cancelled" });
+    assert.equal(dialogs, scenario === "challenge" ? 1 : 2);
+  }
 });

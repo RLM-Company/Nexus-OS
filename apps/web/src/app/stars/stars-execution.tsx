@@ -306,7 +306,8 @@ export function StarsExecution<Mission extends MissionExecution>({
                     </>
                   )}
                   <StarsNodeMessages
-                    key={node.id}
+                    key={JSON.stringify([mission.id, node.id])}
+                    {...(isOwner ? { browserMission: mission.id } : {})}
                     path={missionPath}
                     nodeId={node.id}
                     version={version}

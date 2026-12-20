@@ -99,6 +99,7 @@ function createBrowserEngine({
       active,
       tabs: [...tabs.values()].map((t) => ({
         id: t.id,
+        generation: t.version,
         title: t.title,
         url: t.url,
         loaded: !!t.view && !t.view.webContents.isDestroyed(),
