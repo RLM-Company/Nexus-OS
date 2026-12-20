@@ -95,6 +95,7 @@ export function StarsNodeMessages({
             <TabExcerpt
               mission={browserMission}
               agent={nodeId}
+              goal={value}
               remaining={4000 - value.length - (value ? 1 : 0)}
               append={(excerpt) => {
                 setText(value ? value + " " + excerpt : excerpt);

@@ -573,6 +573,7 @@ export default function StarsPage() {
                       key={JSON.stringify([mission.id, selectedAgent.id])}
                       mission={mission.id}
                       agent={selectedAgent.id}
+                      goal={address}
                       remaining={4000 - address.length - (address ? 1 : 0)}
                       append={(text) => setAddress((prev) => (prev ? prev + " " + text : text))}
                     />

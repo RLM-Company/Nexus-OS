@@ -84,9 +84,11 @@ async function fixture(options = {}) {
         await options.onFetch?.(url, state);
         return new Response(
           JSON.stringify(
-            url.endsWith("/privacy")
-              ? { lifecycle: state.lifecycle }
-              : { items: [{ id: "project", title: "Project", status: "ACTIVE" }] }
+            url.includes("/stars/missions/")
+              ? options.mission
+              : url.endsWith("/privacy")
+                ? { lifecycle: state.lifecycle }
+                : { items: [{ id: "project", title: "Project", status: "ACTIVE" }] }
           ),
           { headers: { "content-type": "application/json" } }
         );
@@ -131,7 +133,7 @@ async function fixture(options = {}) {
         resume: () => true,
         run: async (args) => {
           calls.push({ run: args });
-          return { status: "completed" };
+          return options.result ?? { status: "completed" };
         }
       });
     }
@@ -466,5 +468,51 @@ test("Stars excerpt requires local preview, same identity, same tab and explicit
     if (scenario === "ready") assert.match(reply.excerpt, /Example text/);
     else assert.deepEqual(reply, { status: scenario === "challenge" ? "challenge" : "cancelled" });
     assert.equal(dialogs, scenario === "challenge" ? 1 : 2);
+  }
+});
+
+test("Stars runs the authorized browser task once and releases only an approved report", async () => {
+  for (const mode of [
+    "report",
+    "deny",
+    "revoked",
+    "foreign",
+    "editor",
+    "replaced",
+    "stopped",
+    "step"
+  ]) {
+    const mission = { id: "m", team_scope: "project", agents: [{ id: "a", status: "active" }] };
+    if (mode === "step")
+      mission.execution_status = { project_id: "project", nodes: [{ id: "a", status: "pending" }] };
+    if (mode === "foreign") mission.team_scope = "other";
+    if (mode === "editor") mission.project_role = "editor";
+    if (mode === "replaced") mission.agents[0].status = "replaced";
+    const f = await fixture({
+      mission,
+      result: { status: "completed", summary: "Verified result" },
+      onDialog: () => {
+        if (mode === "revoked") mission.project_role = "viewer";
+        if (mode === "stopped") f.browser.stop();
+        return { response: mode === "deny" ? 0 : 1 };
+      }
+    });
+    const result = await f.browser.starsRun(
+      f.state.context,
+      { mission: "m", agent: "a", goal: "Read a page" },
+      () => true
+    );
+    const runs = f.calls.filter((x) => x.run);
+    if (["foreign", "editor", "replaced"].includes(mode)) {
+      assert.equal(runs.length, 0);
+      assert.equal(result.status, "unavailable");
+      continue;
+    }
+    assert.equal(runs.length, 1, mode + JSON.stringify(result));
+    assert.equal(runs[0].run.project, "project");
+    assert.match(runs[0].run.goal, /Read a page/);
+    if (["report", "step"].includes(mode))
+      assert.deepEqual(result, { status: "report", excerpt: "Verified result" });
+    else assert.equal(result.excerpt, undefined);
   }
 });
