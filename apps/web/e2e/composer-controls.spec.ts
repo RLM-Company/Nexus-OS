@@ -4,10 +4,11 @@ async function speechFixture(
   page: Page,
   delay = 50,
   phrases = ["Помоги составить план на завтра"],
-  controlledPlayback = false
+  controlledPlayback = false,
+  localRussian = false
 ) {
   await page.addInitScript(
-    ({ delay, phrases, controlledPlayback }) => {
+    ({ delay, phrases, controlledPlayback, localRussian }) => {
       const browser = window as unknown as { voiceSpoken: string[]; voiceStarted: number };
       browser.voiceSpoken = [];
       browser.voiceStarted = 0;
@@ -58,6 +59,13 @@ async function speechFixture(
         configurable: true,
         value: {
           cancel() {},
+          getVoices: () =>
+            localRussian
+              ? [
+                  { voiceURI: "remote-ru", name: "Remote", lang: "ru-RU", localService: false },
+                  { voiceURI: "fixture-local-ru", name: "Local", lang: "ru-RU", localService: true }
+                ]
+              : [],
           speak(utterance: {
             text: string;
             voice?: { voiceURI: string };
@@ -86,7 +94,7 @@ async function speechFixture(
         }
       });
     },
-    { delay, phrases, controlledPlayback }
+    { delay, phrases, controlledPlayback, localRussian }
   );
 }
 
@@ -901,7 +909,7 @@ test("recovers a voice Work response after disconnect and downloads the exact sa
       })
     ).status()
   ).toBe(200);
-  await speechFixture(page, 25, ["поставь задачу подготовить тестовый отчёт"]);
+  await speechFixture(page, 25, ["поставь задачу подготовить тестовый отчёт"], false, true);
   const open = async () => {
     await expect(page.getByRole("heading", { name: "Результат голосового Work" })).toBeVisible();
     await page.getByLabel("Настройки чата", { exact: true }).click();
@@ -946,6 +954,9 @@ test("recovers a voice Work response after disconnect and downloads the exact sa
   await expect
     .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).join(" ")))
     .toContain("result.md");
+  expect(await page.evaluate(() => Reflect.get(window, "voicePlaybackChoice") as string)).toBe(
+    "fixture-local-ru"
+  );
   await expect
     .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).join(" ")))
     .toContain("Живая модель не вызывалась");

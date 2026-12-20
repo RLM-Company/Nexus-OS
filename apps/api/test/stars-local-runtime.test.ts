@@ -245,10 +245,10 @@ it("isolates a challenged node, discards queued writes and requires a fresh read
   const calls: string[] = [];
   const rt = runtime({
     mode: "fixture",
-    async execute(r) {
+    execute(r) {
       calls.push(r.request_id!);
-      if (r.request_id === "req-1") throw Error("BROWSER_HUMAN_REQUIRED");
-      return { status: "executed", evidence: {} };
+      if (r.request_id === "req-1") return Promise.reject(Error("BROWSER_HUMAN_REQUIRED"));
+      return Promise.resolve({ status: "executed" as const, evidence: {} });
     }
   });
   const read = { kind: "browser_read_text", offset_utf16: 0, expected_version: null };
