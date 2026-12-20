@@ -162,7 +162,7 @@ describe("Stars org hierarchy", () => {
 it("resolves both I03 assignments through scoped supervisors and rejects a different project", async () => {
   const modulePath = new URL("../../../scripts/i03-stars-preflight.mjs", import.meta.url).href;
   const { acceptanceRoster } = (await import(modulePath)) as {
-    acceptanceRoster(project: string): Omit<StarsOrgNode, "status">[];
+    acceptanceRoster: (project: string) => Omit<StarsOrgNode, "status">[];
   };
   const nodes = acceptanceRoster("project-a").map((n) => ({ ...n, status: "active" as const }));
   const org = createStarsOrg("stars-i03", nodes);
