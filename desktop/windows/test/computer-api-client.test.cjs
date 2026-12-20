@@ -568,3 +568,42 @@ test("a correction requires its own capability before any reference payload is s
   );
   assert.equal(fetches, 0);
 });
+
+test("concurrent begin cannot overwrite a pending session recovery receipt", async () => {
+  let release, entered;
+  const ready = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const records = [];
+  const calls = [];
+  const recovery = {
+    read: () => null,
+    save: (session) => records.push(session.id),
+    clear() {}
+  };
+  const client = createComputerApiClient({
+    identity: async () => owner,
+    recovery,
+    getSession: () => ({
+      fetch: async (_url, options) => {
+        calls.push(options.method);
+        entered();
+        await new Promise((resolve) => {
+          release = resolve;
+        });
+        return response({
+          id: JSON.parse(options.body).client_request_id,
+          planner: { kind: "model_gateway", mode: "provider" }
+        });
+      }
+    })
+  });
+  const input = { project: "project", goal: "task", maxSteps: 3, context: owner };
+  const first = client.begin(input);
+  await ready;
+  await assert.rejects(client.begin(input), /COMPUTER_BUSY/);
+  assert.equal(records.length, 1);
+  assert.deepEqual(calls, ["POST"]);
+  release();
+  assert.equal((await first).id, records[0]);
+});

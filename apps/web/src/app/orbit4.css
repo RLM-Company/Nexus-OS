@@ -1,0 +1,166 @@
+html[data-design="orbit"] .product-shell .brand {
+  justify-content: flex-start;
+  gap: 7px;
+  padding-right: 0;
+}
+html[data-design="orbit"] .product-shell .brand-name {
+  flex: 0 1 auto;
+}
+html[data-design="orbit"] .product-shell .brand-chevron {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--muted);
+  margin: 2px 0 0 -3px;
+}
+html[data-design="orbit"] .product-shell .sidebar-collapse-toggle {
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  border: 0;
+  opacity: 1;
+  padding: 5px;
+  width: 32px;
+  height: 32px;
+  top: 30px;
+  &:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+  }
+  & svg {
+    width: 20px;
+    height: 20px;
+  }
+  & .fold-mark {
+    transform-origin: 15px 12px;
+    transition: transform 0.28s var(--motion-ease);
+  }
+  &[aria-expanded="false"] .fold-mark {
+    transform: rotate(180deg);
+  }
+}
+html[data-design="orbit"] .product-shell .sidebar .sidebar-create-project {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  background: transparent;
+  color: var(--text);
+  border-radius: 11px;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 9px 11px;
+  min-height: 38px;
+  & svg {
+    color: var(--muted);
+    width: 18px;
+    height: 18px;
+    flex: none;
+    transition: transform 0.3s var(--motion-ease);
+  }
+  &:hover {
+    background: var(--surface-hover);
+  }
+  &:hover svg {
+    transform: rotate(-12deg);
+    color: var(--violet);
+  }
+}
+html[data-design="orbit"] .workspace-modes {
+  padding: 6px;
+  border-radius: 17px;
+  border-color: var(--edge);
+  box-shadow: var(--shadow-popover);
+}
+html[data-design="orbit"] .workspace-modes button[aria-current="page"] {
+  background: var(--panel);
+}
+html[data-design="orbit"] .workspace-modes button svg:last-child {
+  color: var(--violet);
+}
+html[data-design="orbit"] .orbit-pet {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+html[data-design="orbit"] .orbit-pet:active {
+  cursor: grabbing;
+}
+.orbit-pet .pet-burst {
+  opacity: 0;
+  position: absolute;
+  top: 3%;
+  left: 77%;
+  font-size: 26px;
+  pointer-events: none;
+  color: var(--cloud-5);
+  white-space: nowrap;
+}
+.orbit-pet[data-hold] .k-eye,
+.orbit-pet[data-hold] .k-open {
+  transform: scaleY(0.13);
+  animation: none;
+}
+.orbit-pet[data-hold] .k-wink {
+  display: none;
+}
+.orbit-pet[data-hold] .k-open {
+  display: block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) .orbit-pet[data-hold] svg {
+    transform: scale(1.15, 0.85);
+    transition: transform 0.28s;
+  }
+  html[data-design="orbit"]:not([data-still="true"], [data-adaptive-motion="reduced"])
+    .product-shell
+    .chat-mode-switch {
+    & .orbit-mode-indicator {
+      transition:
+        transform 0.47s cubic-bezier(0.22, 0.85, 0.23, 1.04),
+        width 0.41s cubic-bezier(0.22, 0.85, 0.23, 1.04);
+    }
+    & button {
+      transition: color 0.34s;
+      background: transparent;
+      box-shadow: none;
+    }
+  }
+}
+html[data-design="orbit"] .hero h2.mode-greeting {
+  display: grid;
+  place-items: center;
+  & span {
+    grid-area: 1/1;
+    opacity: 1;
+    transform: translateX(0);
+    visibility: visible;
+  }
+  & span[aria-hidden="true"] {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateX(-16px);
+    pointer-events: none;
+    user-select: none;
+  }
+  & span:last-child[aria-hidden="true"] {
+    transform: translateX(16px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-design="orbit"]:not([data-still="true"], [data-adaptive-motion="reduced"])
+    .hero
+    .mode-greeting
+    span {
+    transition:
+      opacity 0.31s ease 0.105s,
+      transform 0.47s cubic-bezier(0.18, 0.75, 0.22, 1) 0.055s,
+      visibility 0s;
+    &[aria-hidden="true"] {
+      transition:
+        opacity 0.17s ease,
+        transform 0.3s ease,
+        visibility 0s 0.17s;
+    }
+  }
+}

@@ -1,6 +1,8 @@
 import { preferredBrowserVoice } from "./voice-settings";
 
 type PlaybackEvents = {
+  owner?: string | null;
+  localOnly?: boolean;
   onStart?: () => void;
   onFinish: (reason: "ended" | "stopped" | "error") => void;
 };
@@ -44,7 +46,13 @@ export function playBrowserSpeech(text: string, events: PlaybackEvents) {
   stopVoicePlayback();
   const parts = text.trim().match(/[\s\S]{1,1400}(?:\s|$)|[\s\S]{1,1400}/gu) ?? [];
   const first = new SpeechSynthesisUtterance(parts[0]);
-  const voice = preferredBrowserVoice();
+  const selected = preferredBrowserVoice(events.owner);
+  const voice = events.localOnly
+    ? selected?.localService && /^ru(-|$)/i.test(selected.lang)
+      ? selected
+      : window.speechSynthesis.getVoices?.().find((v) => v.localService && /^ru(-|$)/i.test(v.lang))
+    : selected;
+  if (events.localOnly && !voice) return null;
   const lang = voice?.lang ?? (/[а-яё]/iu.test(text) ? "ru-RU" : "en-US");
   let rate = 1;
   try {

@@ -462,7 +462,45 @@ const readText = function () {
   }
   return { text, source_truncated: truncated, skipped_frames: frames, skipped_shadows: shadows };
 };
+// Only inspect visible challenge controls. No challenge text or response leaves the page.
+const humanCheck = function () {
+  const visible = (el) => {
+    const box = el.getBoundingClientRect();
+    return (
+      box.width > 3 &&
+      box.height > 3 &&
+      box.right > 0 &&
+      box.bottom > 0 &&
+      el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    );
+  };
+  const candidates = document.querySelectorAll(
+    'iframe, input[name*="captcha" i], input[id*="captcha" i], #challenge-running, #challenge-stage'
+  );
+  for (const el of candidates) {
+    if (!visible(el)) continue;
+    if (el.tagName === "INPUT") return true;
+    if (el.tagName !== "IFRAME") {
+      if (document.querySelector('script[src*="/cdn-cgi/challenge-platform/"]')) return true;
+      continue;
+    }
+    if (
+      !/recaptcha|hcaptcha|challenges\.cloudflare\.com|smartcaptcha|captcha challenge/i.test(
+        el.src + " " + el.title
+      )
+    )
+      continue;
+    const response = el
+      .closest(".g-recaptcha, .h-captcha, .cf-turnstile, .smart-captcha")
+      ?.querySelector(
+        '[name="g-recaptcha-response"],[name="h-captcha-response"],[name="cf-turnstile-response"],[name="smart-token"]'
+      );
+    if (!response?.value) return true;
+  }
+  return false;
+};
 module.exports = {
+  humanCheck: humanCheck.toString(),
   capture: capture.toString(),
   readText: readText.toString(),
   locate: locate.toString(),

@@ -37,3 +37,21 @@ describe("Stars map paging", () => {
     expect(STARS_MAP_PAGE_SIZE).toBe(12);
   });
 });
+
+describe("Stars map paging at required team sizes", () => {
+  for (const size of [5, 20, 50, 100]) {
+    it(`keeps every agent reachable at ${size} agents`, () => {
+      const pages = Math.ceil(size / STARS_MAP_PAGE_SIZE);
+      const last = starsMapPage({ count: size, selectedIndex: size - 1, offset: null });
+      expect(last.pages).toBe(pages);
+      expect(last.page).toBe(pages - 1);
+      expect(last.last).toBe(size);
+      expect(last.first).toBe((pages - 1) * STARS_MAP_PAGE_SIZE);
+      for (let page = 0; page < pages; page++) {
+        const view = starsMapPage({ count: size, selectedIndex: 0, offset: page });
+        expect(view.page).toBe(page);
+        expect(view.last - view.first).toBeGreaterThan(0);
+      }
+    });
+  }
+});

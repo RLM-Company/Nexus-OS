@@ -15,7 +15,9 @@ export type StarsRunnerLease = {
   checkpoint: string | null;
 };
 export class StarsRunnerConflict extends Error {
-  constructor(readonly code: "UNKNOWN_RUNNER" | "LEASE_NOT_ACTIVE" | "DOUBLE_LEASE") {
+  constructor(
+    readonly code: "UNKNOWN_RUNNER" | "LEASE_NOT_ACTIVE" | "DOUBLE_LEASE" | "INVALID_CHECKPOINT"
+  ) {
     super(code);
   }
 }
@@ -28,7 +30,21 @@ export function requestRunnerLease(input: {
   active: StarsRunnerLease[];
 }): StarsRunnerLease {
   if (!["local", "remote"].includes(input.runner)) throw new StarsRunnerConflict("UNKNOWN_RUNNER");
-  if (input.active.some((lease) => lease.task_id === input.task_id && lease.status === "active"))
+  if (
+    !input.task_id.trim() ||
+    !input.holder.trim() ||
+    !input.lease_id.trim() ||
+    !Number.isFinite(Date.parse(input.expires_at))
+  )
+    throw new StarsRunnerConflict("LEASE_NOT_ACTIVE");
+  if (
+    input.active.some(
+      (lease) =>
+        lease.lease_id === input.lease_id ||
+        (lease.task_id === input.task_id &&
+          (lease.status === "active" || lease.status === "requested"))
+    )
+  )
     throw new StarsRunnerConflict("DOUBLE_LEASE");
   return {
     lease_id: input.lease_id,
@@ -43,7 +59,12 @@ export function requestRunnerLease(input: {
   };
 }
 export function heartbeat(lease: StarsRunnerLease, at: string): StarsRunnerLease {
-  if (lease.status !== "active" && lease.status !== "requested")
+  const time = Date.parse(at);
+  if (
+    (lease.status !== "active" && lease.status !== "requested") ||
+    !(time < Date.parse(lease.expires_at)) ||
+    (lease.heartbeat_at !== null && !(time >= Date.parse(lease.heartbeat_at)))
+  )
     throw new StarsRunnerConflict("LEASE_NOT_ACTIVE");
   return { ...lease, heartbeat_at: at, status: "active" };
 }
@@ -52,11 +73,52 @@ export function cancelLease(lease: StarsRunnerLease): StarsRunnerLease {
   return { ...lease, status: "cancelled" };
 }
 
+/** Match both lease snapshots against the authoritative registry before activation. */
+export function assertRunnerTransfer(
+  source: StarsRunnerLease,
+  target: StarsRunnerLease,
+  registry: StarsRunnerLease[]
+) {
+  const sameLease = (expected: StarsRunnerLease) => {
+    const matches = registry.filter((item) => item.lease_id === expected.lease_id);
+    const actual = matches[0];
+    return (
+      matches.length === 1 &&
+      actual &&
+      actual.status === expected.status &&
+      actual.task_id === expected.task_id &&
+      actual.runner === expected.runner &&
+      actual.holder === expected.holder &&
+      actual.expires_at === expected.expires_at &&
+      actual.heartbeat_at === expected.heartbeat_at &&
+      actual.checkpoint === expected.checkpoint
+    );
+  };
+  if (
+    source.status !== "active" ||
+    target.status !== "requested" ||
+    source.task_id !== target.task_id ||
+    source.lease_id === target.lease_id ||
+    !sameLease(source) ||
+    !sameLease(target) ||
+    registry.some(
+      (l) => l.task_id === source.task_id && l.status === "active" && l.lease_id !== source.lease_id
+    )
+  )
+    throw new StarsRunnerConflict("DOUBLE_LEASE");
+  const now = Date.now();
+  for (const lease of [source, target]) {
+    if (
+      !(now < Date.parse(lease.expires_at)) ||
+      (lease.heartbeat_at !== null && !(Date.parse(lease.heartbeat_at) <= now))
+    )
+      throw new StarsRunnerConflict("LEASE_NOT_ACTIVE");
+  }
+}
+
 /** Move an unfinished task between runners. Exactly one lease stays active for
  * the task: the source lease is marked cancelled and the target lease must not
- * double-book it. The checkpoint is copied verbatim, but any locally attached
- * device handles, credentials or environment payloads are stripped — they never
- * travel with a checkpoint to another runner. */
+ * double-book it. Transfer only task identity and completed step names. */
 export function transferRunnerLease(input: {
   source: StarsRunnerLease;
   target: StarsRunnerLease;
@@ -70,31 +132,25 @@ export function transferRunnerLease(input: {
   if (input.source.task_id !== input.target.task_id)
     throw new StarsRunnerConflict("UNKNOWN_RUNNER");
   if (input.source.status !== "active") throw new StarsRunnerConflict("LEASE_NOT_ACTIVE");
-  if (input.target.status !== "requested") throw new StarsRunnerConflict("DOUBLE_LEASE");
-  const active = input.active.filter((lease) => lease.status === "active");
-  if (
-    active.some(
-      (lease) => lease.task_id === input.source.task_id && lease.lease_id !== input.source.lease_id
-    )
-  )
-    throw new StarsRunnerConflict("DOUBLE_LEASE");
-  if (active.some((lease) => lease.lease_id === input.target.lease_id))
-    throw new StarsRunnerConflict("DOUBLE_LEASE");
+  assertRunnerTransfer(input.source, input.target, input.active);
   const source: StarsRunnerLease = { ...input.source, status: "cancelled" };
   const target: StarsRunnerLease = { ...input.target, status: "active" };
-  const checkpoint = input.checkpoint
-    ? (Object.fromEntries(
-        Object.entries(input.checkpoint).filter(
-          ([key]) =>
-            ![
-              "device_handle",
-              "credentials",
-              "secrets",
-              "environment_payload",
-              "access_token"
-            ].includes(key)
-        )
-      ) as Record<string, unknown>)
-    : null;
+  let checkpoint: Record<string, unknown> | null = null;
+  if (input.checkpoint != null) {
+    const { task_id, completed, completed_steps } = input.checkpoint;
+    const values = completed ?? completed_steps;
+    const steps: unknown[] = Array.isArray(values) ? Array.from(values) : [];
+    if (
+      (task_id !== undefined && task_id !== source.task_id) ||
+      (completed !== undefined && completed_steps !== undefined) ||
+      !Array.isArray(values) ||
+      !steps.every((step) => typeof step === "string")
+    )
+      throw new StarsRunnerConflict("INVALID_CHECKPOINT");
+    checkpoint = {
+      ...(task_id !== undefined ? { task_id } : {}),
+      [completed !== undefined ? "completed" : "completed_steps"]: [...steps]
+    };
+  }
   return { source, target, checkpoint };
 }

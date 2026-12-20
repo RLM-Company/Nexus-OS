@@ -11,7 +11,7 @@ import {
 import { GuardedToolRuntime } from "@cosmora/tool-runtime";
 import { expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { configuredMcpDiscovery } from "../src/mcp-discovery.js";
+import { scopedOutlineAllowed, configuredMcpDiscovery } from "../src/mcp-discovery.js";
 
 const origin = "https://kosmora.example";
 const owner = "local-owner";
@@ -874,3 +874,144 @@ it.each([
     expect(configuredMcpDiscovery({ ...multipleWikiEnv, ...changes })?.documents).toBeUndefined();
   }
 );
+
+it("isolates same-named tools and credentials across explicitly configured MCP servers", async () => {
+  const calls: string[] = [];
+  const env = {
+    KOSMORA_MCP_PROJECT: "project",
+    KOSMORA_MCP_OWNER: "owner",
+    KOSMORA_MCP_SERVER_KEY_FIRST: "fixture-first",
+    KOSMORA_MCP_SERVER_KEY_SECOND: "fixture-second",
+    KOSMORA_MCP_SERVERS_JSON: JSON.stringify([
+      {
+        id: "first",
+        url: "https://first.example/mcp",
+        bearer_env: "KOSMORA_MCP_SERVER_KEY_FIRST",
+        tools: [{ name: "search", kind: "read" }]
+      },
+      {
+        id: "second",
+        url: "https://second.example/mcp",
+        bearer_env: "KOSMORA_MCP_SERVER_KEY_SECOND",
+        tools: [{ name: "search", kind: "read" }]
+      }
+    ])
+  };
+  const pool = configuredMcpDiscovery(env, (input, init) => {
+    const target =
+      typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const host = new URL(target).hostname;
+    if (typeof init?.body !== "string") throw new Error("Expected JSON request body");
+    const message = JSON.parse(init.body) as {
+      id: string;
+      method: string;
+      params?: { name?: string };
+    };
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      host === "first.example" ? "Bearer fixture-first" : "Bearer fixture-second"
+    );
+    if (message.method === "notifications/initialized")
+      return Promise.resolve(new Response(null, { status: 202 }));
+    if (message.method === "tools/call") {
+      calls.push(host);
+      expect(message.params?.name).toBe("search");
+    }
+    const result =
+      message.method === "initialize"
+        ? { protocolVersion: "2025-11-25", capabilities: { tools: {} } }
+        : message.method === "tools/list"
+          ? { tools: [{ name: "search" }] }
+          : { content: [{ type: "text", text: host }] };
+    return Promise.resolve(Response.json({ jsonrpc: "2.0", id: message.id, result }));
+  })!;
+  expect(pool.approvedTools?.map((tool) => tool.name)).toEqual(["first.search", "second.search"]);
+  expect(new Set(pool.approvedTools?.map((tool) => tool.id)).size).toBe(2);
+  expect((await pool.discover()).tools).toEqual(["first.search", "second.search"]);
+  await pool.callTool!(pool.approvedTools![1]!.id, {});
+  expect(calls).toEqual(["second.example"]);
+  await expect(pool.callTool!("unknown", {})).rejects.toThrow("MCP_TOOL_NOT_APPROVED");
+  expect(
+    configuredMcpDiscovery({ ...env, KOSMORA_MCP_URL: "https://other.example/mcp" })
+  ).toBeUndefined();
+});
+it("only accepts explicit anonymous scoped reads for one fixed DeepWiki outline", async () => {
+  const database = openDatabase(":memory:");
+  await runMigrations(database);
+  const projects = new ProjectStore(database.sqlite);
+  const project = projects.createProject("Outline", "outline").project;
+  const policy = new PolicyStore(database.sqlite);
+  policy.ensureProfile(project.id);
+  const env = {
+    ...wikiEnv,
+    KOSMORA_MCP_PROJECT: project.id,
+    KOSMORA_MCP_OWNER: owner,
+    KOSMORA_MCP_PUBLIC_OUTLINE: "1"
+  };
+  const pilot = configuredMcpDiscovery(env)!;
+  expect(pilot.publicOutline).toBe(true);
+  for (const override of [
+    { KOSMORA_MCP_PUBLIC_OUTLINE: "0" },
+    { KOSMORA_MCP_BEARER: "credential" },
+    { KOSMORA_MCP_URL: "https://other.example/mcp" },
+    { KOSMORA_MCP_TOOLS_JSON: JSON.stringify([{ name: "a", kind: "read" }]) }
+  ])
+    expect(configuredMcpDiscovery({ ...env, ...override })?.publicOutline).not.toBe(true);
+  const flag = {
+    capability_id: "integration.private.use",
+    mode: "SCOPED",
+    scope: [],
+    conditions: []
+  } as const;
+  for (const extra of [
+    { scope: ["restricted"] },
+    { conditions: ["extra"] },
+    { capability_id: "workspace.write" }
+  ])
+    expect(
+      scopedOutlineAllowed(pilot, {
+        verdict: "ALLOW_WITH_LIMITS",
+        evaluated_capabilities: [{ ...flag, ...extra }]
+      } as unknown as Parameters<typeof scopedOutlineAllowed>[1])
+    ).toBe(false);
+  let reads = 0;
+  pilot.readDocument = () => {
+    reads++;
+    return Promise.resolve("Available pages for " + wikiRepo + ":\n- Overview");
+  };
+  const app = buildApp({
+    config: loadServerConfig({ NODE_ENV: "test", WEB_ORIGIN: origin }),
+    database,
+    projectStore: projects,
+    policyStore: policy,
+    emergencyStopStore: new EmergencyStopStore(database.sqlite),
+    mcpDiscovery: pilot
+  });
+  try {
+    const preview = (id: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/projects/" + project.id + "/integrations/mcp/document/preview",
+        headers: { origin },
+        payload: { request_id: randomUUID(), document_id: id }
+      });
+    expect((await preview("a".repeat(32))).statusCode).toBe(404);
+    expect(reads).toBe(0);
+    expect((await preview(pilot.documents![0]!.id)).statusCode).toBe(403);
+    expect(reads).toBe(0);
+    policy.updateProfile({
+      projectId: project.id,
+      baseLevel: "A3",
+      overrides: [],
+      expectedVersion: policy.ensureProfile(project.id)!.version
+    });
+    const response = await preview(pilot.documents![0]!.id);
+    expect(response.json()).toMatchObject({
+      status: "EXECUTED",
+      text: "Available pages for " + wikiRepo + ":\n- Overview"
+    });
+    expect(reads).toBe(1);
+  } finally {
+    await app.close();
+    database.close();
+  }
+});

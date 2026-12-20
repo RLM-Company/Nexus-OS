@@ -2,6 +2,7 @@
  * Pure phrase matching: no model call per frame, no network, no hidden reading.
  * Commands outside the supported interface stay local. Other conversational
  * phrases may go to the current chat, subject to its normal send gate. */
+import { stripAddress } from "./local-commands";
 import type { VoiceIntent } from "./voice-agent-core";
 
 type IntentRule = {
@@ -15,8 +16,18 @@ const RULES: IntentRule[] = [
   {
     kind: "navigate",
     requires_confirmation: false,
-    test: /^(?:открой|перейди (?:в|к)|покажи)\s+(?:раздел\s+)?(чат|работу|koswork|koscode|stars|настройки|игры|сайты)[.!]?$/iu,
-    payload: (match) => ({ target: match[1]?.toLowerCase() ?? "" })
+    test: /^(?:открой|перейди (?:в|к)|покажи)\s+(?:раздел\s+)?(чат|работу|koswork|косворк|koscode|коскод|stars|старс|настройки|игры|сайты)[.!]?$/iu,
+    payload: (match) => {
+      const key = match[1]?.toLowerCase() ?? "";
+      return {
+        target:
+          new Map([
+            ["косворк", "koswork"],
+            ["коскод", "koscode"],
+            ["старс", "stars"]
+          ]).get(key) ?? key
+      };
+    }
   },
   {
     kind: "navigate",
@@ -41,7 +52,7 @@ const RULES: IntentRule[] = [
   {
     kind: "speak_reply",
     requires_confirmation: false,
-    test: /^(?:прочитай|озвучь)\s+(?:ответ|сообщение)\s*$/iu,
+    test: /^(?:прочитай|озвучь)\s+(?:ответ|сообщение)[.!]?\s*$/iu,
     payload: () => ({})
   },
   {
@@ -53,7 +64,7 @@ const RULES: IntentRule[] = [
   {
     kind: "stop_speaking",
     requires_confirmation: false,
-    test: /^(?:тихо|замолчи|останови\s+(?:озвучивание|чтение))\s*$/iu,
+    test: /^(?:тихо|замолчи|останови\s+(?:озвучивание|чтение))[.!]?\s*$/iu,
     payload: () => ({})
   },
   {
@@ -93,11 +104,12 @@ export type VoiceIntentResult =
 
 /** Recognize one final utterance. Only intents with explicit confirmation
  * requirements may reach a working mode; everything else stays local. */
-export function recognizeVoiceIntent(utterance: string): VoiceIntentResult {
+export function recognizeVoiceIntent(utterance: string, name?: string): VoiceIntentResult {
   const text = utterance.trim();
   if (!text || text.length > 500) return { matched: false, reason: "unknown" };
+  const phrase = stripAddress(text, name);
   for (const rule of RULES) {
-    const match = rule.test.exec(text);
+    const match = rule.test.exec(phrase);
     if (match)
       return {
         matched: true,

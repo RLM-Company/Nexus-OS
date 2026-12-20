@@ -23,6 +23,23 @@ if (window.location.protocol === "file:") {
 // consent window. No screen, keyboard, mouse, shell or filesystem RPC is exposed.
 if (window.location.protocol === "https:" || window.location.protocol === "http:") {
   contextBridge.exposeInMainWorld(
+    "kosmoraWake",
+    Object.freeze({
+      dialog: (action) => ipcRenderer.invoke("kosmora:voice-dialog", action),
+      onDialog: (listener) => {
+        const handler = (_event, message) => listener(message);
+        ipcRenderer.on("kosmora:voice-dialog-event", handler);
+        return () => ipcRenderer.removeListener("kosmora:voice-dialog-event", handler);
+      },
+      set: (name) => ipcRenderer.invoke("kosmora:wake", name),
+      subscribe: (listener) => {
+        const handler = (_event, status) => listener(status);
+        ipcRenderer.on("kosmora:wake-status", handler);
+        return () => ipcRenderer.removeListener("kosmora:wake-status", handler);
+      }
+    })
+  );
+  contextBridge.exposeInMainWorld(
     "kosmoraDesktopForma",
     Object.freeze({
       request: (input) => ipcRenderer.invoke("kosmora:forma", input)
@@ -54,6 +71,16 @@ if (window.location.protocol === "https:" || window.location.protocol === "http:
     "kosmoraDesktopComputer",
     Object.freeze({
       open: (input) => ipcRenderer.invoke("koswork:computer-open", input)
+    })
+  );
+  contextBridge.exposeInMainWorld(
+    "kosmoraStarsBrowser",
+    Object.freeze({
+      open: () => ipcRenderer.invoke("koswork:stars-browser", { mode: "open" }),
+      run: (mission, agent, goal) =>
+        ipcRenderer.invoke("koswork:stars-browser", { mode: "run", mission, agent, goal }),
+      excerpt: (mission, agent) =>
+        ipcRenderer.invoke("koswork:stars-browser", { mode: "excerpt", mission, agent })
     })
   );
   contextBridge.exposeInMainWorld(

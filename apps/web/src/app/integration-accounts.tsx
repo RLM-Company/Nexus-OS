@@ -61,11 +61,10 @@ export function IntegrationAccounts({
         "integration_error"
       ])
         params.delete(key);
-      history.replaceState(
-        null,
-        "",
-        location.pathname + location.search + (params.size ? "#" + params.toString() : "")
-      );
+      const clean = new URL(location.href);
+      clean.searchParams.set("integration_view", "services");
+      clean.hash = params.toString();
+      history.replaceState(history.state, "", clean);
       if (!nonce(proof) || (!code && !denied)) {
         setMessage("Не найдена вкладка, начавшая вход. Подключите сервис заново.");
         return;

@@ -1,3 +1,5 @@
+import { readFile as readDownload } from "node:fs/promises";
+import { strFromU8, unzipSync } from "fflate";
 import { createHash, randomUUID } from "node:crypto";
 import { expect, test, type Page, type APIRequestContext, type Route } from "@playwright/test";
 
@@ -729,4 +731,57 @@ test("keeps the selected report when a previous synthesis arrives late", async (
   await page.getByRole("button", { name: "Обновить", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(old.question) }).click();
   await expect(page.getByText("Запоздалый вывод", { exact: false })).toBeVisible();
+});
+
+test("K-chain: saved Research copy survives DOCX export and manual transfer to PPTX", async ({
+  page,
+  request
+}) => {
+  const id = await project(request);
+  const marker = randomUUID().slice(0, 8);
+  const source = "Точный вывод " + marker + " [S1:E1](https://example.org/archive)";
+  const edited = source + "\nПравка & проверка";
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() === "POST" && /research|\/messages|\/runs/.test(path)) calls.push(path);
+  });
+  await routes(page, [run(id)], async (route) =>
+    route.fulfill({ contentType: "text/markdown; charset=utf-8", body: source })
+  );
+  const open = page.getByRole("button", { name: "Открыть отчёт в Canvas", exact: true });
+  await open.click();
+  const modal = page.getByRole("dialog", { name: "Документ в Canvas", exact: true });
+  const content = modal.getByLabel("Содержимое", { exact: true });
+  await expect(content).toHaveValue(source);
+  await content.fill(edited);
+  await modal.getByRole("button", { name: "Сохранить версию", exact: true }).click();
+  await expect(modal.getByRole("status")).toContainText("Артефакт создан");
+  await modal.getByRole("button", { name: "Закрыть документ Canvas", exact: true }).click();
+  await page.reload();
+  await open.click();
+  await expect(content).toHaveValue(edited);
+  const doc = page.waitForEvent("download");
+  await modal.getByRole("button", { name: "Скачать DOCX", exact: true }).click();
+  const bytes = await readDownload(await (await doc).path());
+  const documentXml = strFromU8(unzipSync(bytes)["word/document.xml"]!);
+  expect(documentXml).toContain(source);
+  expect(documentXml).toContain("Правка &amp; проверка");
+  const transfer = await content.inputValue();
+  expect(transfer).toBe(edited);
+  await page.goto("/presentations");
+  await page.getByRole("textbox", { name: "Название", exact: true }).fill("Доклад " + marker);
+  await page.getByRole("button", { name: "+ Создать", exact: true }).click();
+  const editor = page.getByRole("region", { name: "Редактор презентации", exact: true });
+  await editor.getByLabel("Основной текст", { exact: true }).fill(transfer);
+  const save = page.getByRole("button", { name: "Сохранить", exact: true });
+  await save.click();
+  await expect(save).toBeDisabled();
+  const slides = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Скачать PPTX", exact: true }).click();
+  const pptx = await readDownload(await (await slides).path());
+  const xml = strFromU8(unzipSync(pptx)["ppt/slides/slide1.xml"]!);
+  expect(xml).toContain(source);
+  expect(xml).toContain("Правка &amp; проверка");
+  expect(calls).toEqual([]);
 });

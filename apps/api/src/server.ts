@@ -1,3 +1,6 @@
+import { connectorMasterKey, readOwnerMfaKey } from "./integrations/custom-connector-isolation.js";
+import { executeIsolatedHttpsRequest } from "./integrations/custom-connector-https.js";
+import { configuredCustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { TableGenerationService } from "./table-generation-service.js";
 import type { DocumentSourceScope } from "@cosmora/db";
 import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
@@ -7,6 +10,21 @@ import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { configuredServiceConnections } from "./service-integrations.js";
 import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
+import { CustomConnectorStore } from "./integrations/custom-connector-store.js";
+import { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
+import { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
+import {
+  CustomConnectorOAuth,
+  configuredCustomOAuthProfiles,
+  matchingCustomOAuthProfile,
+  customOAuthProfileDigest
+} from "./integrations/custom-connector-oauth.js";
+import { CustomCredentialCipher } from "./integrations/custom-connector-credentials.js";
+import { customConnectorGrantPrivacy } from "./integrations/custom-connector-grant-privacy.js";
+import { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
+import { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
+import { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
+import { CustomConnectorModeStore } from "./integrations/custom-connector-mode-store.js";
 import { serviceAccountsPrivacy } from "./integrations/oauth-privacy.js";
 import { WORK_EXECUTION_CONCURRENCY } from "@cosmora/contracts";
 import { ElevenLabsMediaAdapter, RuntimeClock } from "@cosmora/model-gateway";
@@ -68,9 +86,17 @@ import { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { ManagerRuntimeProjectStore } from "./manager-runtime-project-store.js";
 import { buildModelRuntime } from "./model-runtime.js";
 import { RuntimeMetrics } from "./operations.js";
-import { GithubIntegration, GithubDraftStore } from "./github-integration.js";
+import { configuredGithub } from "./github-preflight.js";
+import { GithubDraftStore } from "./github-integration.js";
 import { WebSearch } from "./web-search.js";
 import { AccountStore } from "./account-settings/account-store.js";
+import { parseSpendPolicy } from "./account-settings/spend-policy.js";
+import { parseEntitlementPolicy } from "./account-settings/entitlements.js";
+import { PayFulfillment, parsePayOffers } from "./pay-fulfillment.js";
+import { parseFinanceAdmins } from "./finance-control-routes.js";
+import { parseSecurityAdmins, parseLegalDocuments } from "./security-legal-routes.js";
+import { parseSupportRelayKeys } from "./support-channel-intake.js";
+import { parsePayRelayKey } from "./pay-routes.js";
 import { loadModelRegistryDocument } from "./model-runtime.js";
 import { ResearchStore } from "./research/research-store.js";
 import { MediaService } from "./media/media-service.js";
@@ -118,6 +144,9 @@ import { canvasPrivacyAdapter } from "./canvas/canvas-privacy.js";
 import { ProjectAutomationStore } from "@cosmora/db";
 import { AutomationScheduler } from "./automation-scheduler.js";
 import { ScheduledTaskEffects, configuredTaskMailer } from "./scheduled-task-effects.js";
+import { SupportDeliveryOutbox } from "./support-delivery-outbox.js";
+import { configuredSupportEscalationMinutes, SupportQueue } from "./support-queue.js";
+import { configuredSupportDeliveryAdapters } from "./support-delivery-providers.js";
 import { AutomationRunner } from "./automation-runner.js";
 import { PayStore } from "@cosmora/db";
 import { LocalMemoryRanker } from "./semantic-memory/local-ranker.js";
@@ -168,7 +197,19 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 try {
   await runMigrations(database);
   upgradeAccountProfileColumns(database.sqlite);
-  const accountStore = new AccountStore(database.sqlite);
+  const operatorTokenCeiling = process.env.KOSMORA_OWNER_TOKEN_CEILING;
+  if (operatorTokenCeiling !== undefined && !/^[1-9][0-9]{0,9}$/u.test(operatorTokenCeiling))
+    throw Error("Invalid KOSMORA_OWNER_TOKEN_CEILING");
+  const entitlementPolicy = parseEntitlementPolicy(process.env.KOSMORA_ENTITLEMENT_POLICY_JSON);
+  const payOffers = parsePayOffers(process.env.KOSMORA_PAY_OFFERS_JSON, entitlementPolicy);
+  const payRelayKey = parsePayRelayKey(process.env.KOSMORA_PAY_RELAY_KEY);
+  const financeAdmins = parseFinanceAdmins(process.env.KOSMORA_FINANCE_ADMIN_IDS);
+  const accountStore = new AccountStore(
+    database.sqlite,
+    operatorTokenCeiling === undefined ? null : Number(operatorTokenCeiling),
+    parseSpendPolicy(process.env.KOSMORA_SPEND_POLICY_JSON),
+    entitlementPolicy
+  );
   const scheduledDispatchStore = new ScheduledDispatchStore(database.sqlite);
   const automationStore = new AutomationStore(database.sqlite);
   const projectCorrectionRuleStore = new ProjectCorrectionRuleStore(database.sqlite);
@@ -208,6 +249,12 @@ try {
   const presentationRenderStore = new PresentationRenderStore(database.sqlite);
   const imageStudioStore = new ImageStudioStore(database.sqlite);
   const notificationStore = new NotificationStore(database.sqlite);
+  const supportDeliveryAdapters = configuredSupportDeliveryAdapters(process.env);
+  const supportAdmins = parseSecurityAdmins(process.env.KOSMORA_SUPPORT_ADMIN_IDS);
+  const configuredEscalation = configuredSupportEscalationMinutes(process.env);
+  const supportEscalationMinutes = supportAdmins.length > 0 ? configuredEscalation : null;
+  const supportQueue = new SupportQueue(database.sqlite);
+  const supportDeliveryOutbox = new SupportDeliveryOutbox(database.sqlite, supportDeliveryAdapters);
   const adaptiveUIStore = new AdaptiveUIStore(database.sqlite);
   const ownerSkillStore = new OwnerSkillStore(database.sqlite);
   const researchStore = new ResearchStore(database.sqlite);
@@ -220,6 +267,7 @@ try {
       "computer-control",
       "cloud-storage",
       "meetings",
+      "custom-connector-grants",
       ...(process.env.KOSMORA_TABLES_V2_GENERATION_ENABLED === "true" ? ["table-generation"] : [])
     ]
   });
@@ -250,11 +298,103 @@ try {
   const recoveredRuns = projectStore.recoverInterruptedRuns();
   const recoveredChatRuns = generalChatStore.recoverInterruptedRuns();
   const managerWorkStore = new ManagerWorkStore(database.sqlite, {
-    maxConcurrentWork: WORK_EXECUTION_CONCURRENCY
+    maxConcurrentWork: WORK_EXECUTION_CONCURRENCY,
+    maxOwnerConcurrentWork: (owner) =>
+      accountStore.planResources(owner)?.max_concurrent_work ?? null
+  });
+  const starsOrgStore = new StarsOrgStore(database.sqlite, {
+    maxOwnerAgents: (owner) => accountStore.planResources(owner)?.max_stars_agents ?? null
   });
   managerWorkStore.contextMemory.semanticRanker = semanticRanker;
   managerWorkStore.contextMemory.indexedRecall = semanticIndex;
   const policyStore = new PolicyStore(database.sqlite);
+  const customConnectorStore = new CustomConnectorStore(database.sqlite);
+  const customConnectorCatalog = configuredCustomConnectorCatalog(process.env);
+  const customConnectorModeStore = new CustomConnectorModeStore(
+    database.sqlite,
+    customConnectorStore
+  );
+  const customKey = connectorMasterKey(process.env);
+  const customConnectorRuntime = (() => {
+    if (
+      process.env.KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED !== "true" ||
+      process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
+      !customKey ||
+      !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
+    )
+      return undefined;
+    const key = Buffer.from(customKey, "base64url");
+    if (key.length !== 32 || key.toString("base64url") !== customKey) return undefined;
+    const profiles =
+      process.env.KOSMORA_CUSTOM_OAUTH_ENABLED === "true"
+        ? configuredCustomOAuthProfiles(config.webOrigin, process.env)
+        : [];
+    const grants = new CustomConnectorGrantStore(
+      database.sqlite,
+      customConnectorStore,
+      new CustomCredentialCipher(key),
+      Date.now,
+      (draft, operation) => {
+        const profile = matchingCustomOAuthProfile(profiles, draft, operation);
+        return profile ? customOAuthProfileDigest(profile) : undefined;
+      }
+    );
+    const oauth = profiles.length
+      ? new CustomConnectorOAuth(
+          customConnectorStore,
+          grants,
+          profiles,
+          (owner) => {
+            const state = ownerPrivacy.overview(owner);
+            if (state.lifecycle !== "active") throw Error("OWNER_DATA_FENCED");
+            return state.epoch;
+          },
+          (scope) =>
+            ownerPrivacy.overview(scope.ownerId).lifecycle === "active" &&
+            Boolean(projectStore.getProject(scope.projectId, scope.ownerId)) &&
+            !emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)
+        )
+      : undefined;
+    const execution = new CustomConnectorExecution(
+      grants,
+      policyStore,
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId)),
+      executeIsolatedHttpsRequest,
+      oauth
+        ? (scope, id, revision, generation, operation, guard) =>
+            oauth.refreshIfNeeded(scope, id, revision, generation, operation, guard)
+        : undefined
+    );
+    return { grants, execution, ...(oauth ? { oauth } : {}) };
+  })();
+  const customMcpRuntime = (() => {
+    if (
+      process.env.KOSMORA_CUSTOM_MCP_EXECUTION_ENABLED !== "true" ||
+      process.env.KOSMORA_CUSTOM_CONNECTOR_EGRESS_APPROVED !== "true" ||
+      !customKey ||
+      !/^[A-Za-z0-9_-]{43}$/u.test(customKey)
+    )
+      return undefined;
+    const key = Buffer.from(customKey, "base64url");
+    if (key.length !== 32 || key.toString("base64url") !== customKey) return undefined;
+    const store = new CustomMcpStore(
+      database.sqlite,
+      customConnectorStore,
+      new CustomCredentialCipher(key)
+    );
+    const execution = new CustomMcpExecution(
+      store,
+      policyStore,
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
+    );
+    return { store, execution };
+  })();
   const generationAllowed = (scope: DocumentSourceScope) => {
     if (
       !projectStore.getProject(scope.project_id, scope.owner_id) ||
@@ -275,6 +415,23 @@ try {
       )
     );
   };
+  const customConnectorBuilder =
+    process.env.KOSMORA_CUSTOM_CONNECTOR_BUILDER_ENABLED === "true"
+      ? new CustomConnectorBuilder(
+          createDocumentGenerationTransport(
+            modelRuntime.gateway,
+            modelRuntime.chat,
+            sharedBudget,
+            "custom-connectors-v2"
+          ),
+          (owner) => {
+            const state = ownerPrivacy.overview(owner);
+            if (state.lifecycle !== "active") throw Error("OWNER_DATA_FENCED");
+            return state.epoch;
+          },
+          generationAllowed
+        )
+      : undefined;
   const tableGeneration =
     process.env.KOSMORA_TABLES_V2_GENERATION_ENABLED === "true"
       ? new TableGenerationService(
@@ -307,6 +464,7 @@ try {
     ownerBudget: accountStore,
     accountStore,
     maxConcurrentWork: WORK_EXECUTION_CONCURRENCY,
+    customConnectorModes: customConnectorModeStore,
     store: managerWorkStore,
     projects: projectStore,
     policy: policyStore,
@@ -314,11 +472,7 @@ try {
     gateway: modelRuntime.gateway,
     manager: modelRuntime.manager
   });
-  const githubIntegration = new GithubIntegration({
-    ownerId: process.env.GITHUB_OWNER_ID ?? (config.nodeEnv === "production" ? "" : "local-owner"),
-    ...(process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {}),
-    ...(process.env.GITHUB_REPOSITORY ? { repository: process.env.GITHUB_REPOSITORY } : {})
-  });
+  const githubIntegration = configuredGithub(process.env, config.nodeEnv === "production");
   const githubDraftStore = new GithubDraftStore(database.sqlite);
   const codeAgentService = new CodeAgentService({
     clock: modelRuntime.clock,
@@ -331,6 +485,7 @@ try {
     gateway: modelRuntime.gateway,
     manager: modelRuntime.manager,
     runner: configuredCodeAgentExecutor(),
+    customConnectorModes: customConnectorModeStore,
     ownerBudget: sharedBudget
   });
   const elevenLabsCredential = process.env.KOSMORA_MEDIA_ELEVENLABS_API_KEY?.trim();
@@ -367,12 +522,16 @@ try {
     ownerActive: (ownerId) => ownerPrivacy.overview(ownerId).lifecycle === "active"
   });
   ownerPrivacy.register(
-    new AccountCorePrivacyAdapter(database.sqlite, async (owner) => {
-      await Promise.all([
-        managerBackgroundCoordinator?.quiesceOwner(owner),
-        generalChatBackgroundCoordinator?.quiesceOwner(owner)
-      ]);
-    })
+    new AccountCorePrivacyAdapter(
+      database.sqlite,
+      async (owner) => {
+        await Promise.all([
+          managerBackgroundCoordinator?.quiesceOwner(owner),
+          generalChatBackgroundCoordinator?.quiesceOwner(owner)
+        ]);
+      },
+      (owner) => supportDeliveryOutbox.quiesce(owner)
+    )
   );
   ownerPrivacy.register(
     new DocumentsPrivacyAdapter(
@@ -394,6 +553,15 @@ try {
   );
   ownerPrivacy.register(new AgentStudioPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new PolicyProjectsPrivacyAdapter(database.sqlite));
+  ownerPrivacy.register(
+    customConnectorGrantPrivacy(
+      database.sqlite,
+      customConnectorRuntime?.execution,
+      customMcpRuntime?.execution,
+      customConnectorBuilder,
+      customConnectorRuntime?.oauth
+    )
+  );
   ownerPrivacy.register(new PresentationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new NotificationPrivacyAdapter(database.sqlite));
   ownerPrivacy.register(new OwnerSkillPrivacyAdapter(database.sqlite));
@@ -433,6 +601,12 @@ try {
   });
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
+    customConnectorStore,
+    ...(customConnectorCatalog ? { customConnectorCatalog } : {}),
+    customConnectorModeStore,
+    ...(customConnectorBuilder ? { customConnectorBuilder } : {}),
+    ...(customConnectorRuntime ? { customConnectorRuntime } : {}),
+    ...(customMcpRuntime ? { customMcpRuntime } : {}),
     mcpDiscovery: configuredMcpDiscovery(process.env),
     serviceConnections: configuredServiceConnections(process.env),
     ...(serviceAccounts ? { serviceAccounts } : {}),
@@ -470,13 +644,18 @@ try {
     presentationRenderStore,
     imageStudioStore,
     notificationStore,
+    supportDeliveryAdapters,
     adaptiveUIStore,
     ownerSkillStore,
     ownerPrivacy,
     ownerBudget: sharedBudget,
     codeAgentService,
     mediaService,
-    webSearch: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
+    webSearch: new WebSearch(
+      process.env.WEB_SEARCH_ORIGIN,
+      fetch,
+      process.env.WEB_SEARCH_ENGINE_FALLBACK === "true"
+    ),
     githubIntegration,
     githubDraftStore,
     config,
@@ -501,8 +680,10 @@ try {
     ...(process.env.KOSMORA_REGISTRATION_ENABLED === "1"
       ? {
           registration: {
+            existingOnly: process.env.KOSMORA_EXISTING_ACCOUNT_ONLY === "1",
             origin: config.webOrigin,
-            store: new RegistrationStore(database.sqlite),
+            trustProxyClientIp: process.env.KOSMORA_TRUST_AUTH_PROXY_IP === "1",
+            store: new RegistrationStore(database.sqlite, Date.now, readOwnerMfaKey(process.env)),
             identity: identityStore,
             accounts: accountStore,
             ...(process.env.KOSMORA_GOOGLE_CLIENT_ID && process.env.KOSMORA_GOOGLE_CLIENT_SECRET
@@ -558,11 +739,24 @@ try {
     demoManagerStore,
     managerWorkStore,
     starsMissionStore,
-    starsOrgStore: new StarsOrgStore(database.sqlite),
+    starsOrgStore,
     meetingStore,
     projectAutomationStore: new ProjectAutomationStore(database.sqlite),
     // Merchant activation is a separate release. This integration exposes read-only accounting and a disabled checkout.
     payStore: new PayStore(database.sqlite),
+    ...(payRelayKey ? { payRelayKey } : {}),
+    financeAdmins,
+    securityAdmins: parseSecurityAdmins(process.env.KOSMORA_SECURITY_ADMIN_IDS),
+    supportAdmins,
+    supportEscalationMinutes,
+    supportRelayKeys: parseSupportRelayKeys(process.env),
+    legalDocuments: parseLegalDocuments(process.env.KOSMORA_APPROVED_LEGAL_DOCUMENTS_JSON),
+    ...(payOffers
+      ? {
+          payFulfillment: new PayFulfillment(database.sqlite, payOffers),
+          payPlans: Object.fromEntries(payOffers.map((offer) => [offer.code, offer.amount_minor]))
+        }
+      : {}),
     managerWorkCoordinator,
     demoManagerCoordinator: new DemoManagerCoordinator(demoManagerStore),
     usageStore: new UsageStore(database.sqlite),
@@ -601,6 +795,7 @@ try {
   app.addHook("preClose", async () => {
     await documentsV2?.stop();
     await tableGeneration?.stop();
+    await customConnectorBuilder?.stop();
     await semanticIndex?.stop();
   });
   if (semanticRanker)
@@ -608,6 +803,7 @@ try {
       app?.log.info({ semantic_memory_ready: ready }, "Local memory encoder readiness");
     });
   managerBackgroundCoordinator = new ManagerBackgroundRunCoordinator({
+    ...(integrationServiceTools ? { serviceTools: integrationServiceTools } : {}),
     accountStore,
     store: projectStore,
     modelGateway: modelRuntime.gateway,
@@ -621,7 +817,11 @@ try {
     studio: (owner, run, prompt, signal) => runChatStudio(mediaService, owner, run, prompt, signal),
     imageGeneration: (owner, prompt, signal, references, run) =>
       generateChatImage(mediaService, owner, prompt, signal, references, run),
-    search: new WebSearch(process.env.WEB_SEARCH_ORIGIN),
+    search: new WebSearch(
+      process.env.WEB_SEARCH_ORIGIN,
+      fetch,
+      process.env.WEB_SEARCH_ENGINE_FALLBACK === "true"
+    ),
     store: generalChatStore,
     projectContext: { projects: projectStore, memory: managerWorkStore.memory },
     modelGateway: modelRuntime.gateway,
@@ -647,8 +847,18 @@ try {
   automationScheduler = new AutomationScheduler({
     store: automationStore,
     scheduledStars: { schedules: scheduledDispatchStore, missions: starsMissionStore },
-    organizationInitiatives: new StarsOrgStore(database.sqlite),
-    externalTick: (now) => taskEffects.tick(now),
+    organizationInitiatives: starsOrgStore,
+    externalTick: async (now) => {
+      await taskEffects.tick(now);
+      if (emergencyStopStore.getProcessStop() === null) {
+        if (supportEscalationMinutes !== null) {
+          const escalated = supportQueue.escalateOverdue(supportEscalationMinutes, Date.parse(now));
+          if (escalated > 0) app?.log.info({ escalated }, "Support escalation tick");
+        }
+        const delivered = await supportDeliveryOutbox.tick(2);
+        if (delivered > 0) app?.log.info({ delivered }, "Support delivery tick");
+      }
+    },
     scheduledChats: {
       schedules: scheduledDispatchStore,
       chats: generalChatStore,

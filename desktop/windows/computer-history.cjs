@@ -329,6 +329,15 @@ function createComputerHistory(userData, { codec, now = Date.now, namespace = "c
           status: "recovery_checkpoint",
           task_id: r.id,
           previous_state: r.status,
+          ...(needsReview(r) ? { verify_before_retry: true } : {}),
+          last_observed_step: r.steps.findLast((step) => step.phase === "observed")?.index ?? null,
+          uncertain_browser_step:
+            r.steps.findLast(
+              (step) =>
+                step.kind.startsWith("browser_") &&
+                recoveryWriteActions.has(step.kind) &&
+                ["dispatching", "requested"].includes(step.phase)
+            )?.index ?? null,
           steps: r.steps.map(({ index, kind, phase }) => ({ index, kind, phase })),
           instruction:
             "A prior desktop attempt ended. This record contains no executable action or prior permission. Inspect the fresh state and verify existing results before doing more work. Never blindly repeat an uncertain send, payment, publication, deletion or file write; ask the owner if it cannot be established."

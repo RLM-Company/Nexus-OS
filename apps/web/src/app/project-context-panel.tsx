@@ -168,7 +168,8 @@ export function ProjectContextPanel({
         <textarea
           aria-label="Требования к проекту"
           maxLength={4000}
-          rows={8}
+          rows={5}
+          placeholder="Что нужно учитывать в каждом ответе по проекту?"
           value={instructions}
           disabled={pending || saved?.project_id !== projectId}
           onChange={(event) => {
@@ -178,18 +179,33 @@ export function ProjectContextPanel({
           style={{ width: "100%", resize: "vertical" }}
         />
       </label>
-      <ChatAttachmentPicker
-        textOnly
-        files={files.files}
-        reading={files.reading}
-        error={files.error}
-        disabled={pending || saved?.project_id !== projectId}
-        onAdd={(selected) => void files.add(selected)}
-        onRemove={(index) => {
-          files.replace(files.files.filter((_, position) => position !== index));
-          setNotice(null);
-        }}
-      />
+      <div className="ps-meter">
+        <span>{instructions.length} / 4000</span>
+        <span>
+          {files.files.length} из 4 файлов ·{" "}
+          {(
+            (new TextEncoder().encode(instructions).length +
+              files.files.reduce((sum, file) => sum + attachmentContextSize(file), 0)) /
+            1000
+          ).toLocaleString("ru", { maximumFractionDigits: 1 })}{" "}
+          из 24 КБ
+        </span>
+      </div>
+      <div className="ps-drop">
+        <ChatAttachmentPicker
+          projectDrop
+          textOnly
+          files={files.files}
+          reading={files.reading}
+          error={files.error}
+          disabled={pending || saved?.project_id !== projectId}
+          onAdd={(selected) => void files.add(selected)}
+          onRemove={(index) => {
+            files.replace(files.files.filter((_, position) => position !== index));
+            setNotice(null);
+          }}
+        />
+      </div>
       <p>
         Документы сохраняются как извлечённый текст. Изображения можно прикрепить к отдельному
         сообщению в чате.

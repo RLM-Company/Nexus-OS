@@ -86,7 +86,15 @@ describe("ChatService", () => {
       fallbackAllowed: false
     });
     const original = message("user", "Объясни функцию");
-    const plain = service.buildRequest({ chatId: "chat-1", runId: "plain", messages: [original] });
+    const plain = service.buildRequest({
+      chatId: "chat-1",
+      runId: "plain",
+      messages: [
+        original,
+        message("assistant", "Это сложение"),
+        message("user", "Как её протестировать?")
+      ]
+    });
     const attachments = [
       {
         name: "example.ts",
@@ -253,5 +261,25 @@ describe("ChatService", () => {
         messages: [message("user", "Привет")]
       })
     ).toThrow("Invalid model request identity: runId");
+  });
+
+  it("adapts ordinary dialogue but preserves a specialized system prompt", () => {
+    const options = {
+      preferredProvider: "mock",
+      preferredModelAlias: "chat",
+      fallbackAllowed: false
+    };
+    const context = {
+      chatId: "chat-1",
+      runId: "dialogue",
+      messages: [message("user", "Дальше")]
+    };
+    const normal = new ChatService(options).buildRequest(context);
+    expect(normal.messages[0]?.content).toContain("не начинай заново");
+    const custom = new ChatService({ ...options, systemPrompt: "Internal JSON only" }).buildRequest(
+      context
+    );
+    expect(custom.messages[0]?.content).not.toContain("Контекст общения");
+    expect(normal.messages[1]?.content).toBe("Дальше");
   });
 });

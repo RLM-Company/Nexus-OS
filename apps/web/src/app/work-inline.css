@@ -1,0 +1,280 @@
+.work-offer,
+.work-inline {
+  text-align: left;
+  white-space: normal;
+  font-family: inherit;
+  color: var(--text);
+}
+.work-offer {
+  text-align: right;
+}
+.work-offer .kosmora-actions-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--pigment);
+  margin: 6px 0;
+}
+.work-offer svg {
+  width: 16px;
+  height: 16px;
+}
+.work-inline {
+  margin: 16px auto;
+  max-width: 720px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 5px 20px #18083405;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.work-inline .wi-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 16px 18px;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.wi-top span:first-child {
+  display: flex;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 650;
+  gap: 9px;
+}
+.wi-top i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pigment);
+  box-shadow: 0 0 0 5px var(--lavender);
+}
+.wi-top [data-state="completed"] i {
+  background: #25a976;
+}
+.wi-top [data-state="failed"] i {
+  background: #de475f;
+}
+.wi-top span:nth-child(2) {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.wi-top[aria-expanded="true"] span:last-child {
+  transform: rotate(180deg);
+}
+.wi-body {
+  padding: 0 18px 16px;
+  min-width: 0;
+}
+.wi-body > details {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.wi-body summary {
+  font-weight: 550;
+  cursor: pointer;
+}
+.wi-body p {
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+.wi-body progress {
+  width: 100%;
+  accent-color: var(--pigment);
+  height: 8px;
+}
+.wi-body a {
+  color: var(--pigment);
+}
+.wi-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.wi-actions a {
+  margin-left: auto;
+  text-decoration: none;
+}
+.wi-body button {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  padding: 8px 12px;
+  border: 0;
+  background: var(--panel);
+  border-radius: 11px;
+}
+.wi-body button.wi-primary {
+  background: var(--pigment);
+  color: white;
+}
+.wi-body button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wi-body {
+    animation: wi-in 0.18s ease-out;
+  }
+  .wi-top [data-state="running"] i {
+    animation: wi-pulse 1.4s infinite alternate;
+  }
+}
+@keyframes wi-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+@keyframes wi-pulse {
+  to {
+    opacity: 0.5;
+    transform: scale(0.8);
+  }
+}
+.wi-body section[aria-label="Прогресс Work"] {
+  display: grid;
+  gap: 10px;
+  background: none;
+  box-shadow: none;
+  padding: 0 0 14px;
+  border: 0;
+  min-width: 0;
+  color: var(--text);
+}
+.wi-body section h3 {
+  display: none;
+}
+.wi-body section p {
+  font-size: 13px;
+  margin: 0;
+  color: var(--muted);
+}
+.wi-body ol[aria-label] {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+}
+.wi-body ol[aria-label] li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: none;
+  border: 0;
+  padding: 6px 0;
+  min-width: 0;
+}
+.wi-body ol[aria-label] li:before,
+.wi-body ol[aria-label] li:after {
+  display: none;
+}
+.wi-body li[data-state] > span:first-child {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 25px;
+  height: 25px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  background: var(--panel);
+  font-size: 12px;
+}
+.wi-body li:is([data-state="completed"], [data-state="running"]) > span:first-child {
+  background: var(--pigment);
+  color: white;
+}
+.wi-body li[data-state] > div {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+.wi-body li[data-state] strong {
+  font-size: 14px;
+  color: var(--text);
+  font-weight: 520;
+}
+.wi-body li[data-state] small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.wi-body li[data-state] p {
+  width: 100%;
+}
+.wi-body section summary {
+  font-size: 13px;
+  color: var(--muted);
+}
+.wi-body section a[download] {
+  display: block;
+  font-size: 14px;
+  padding: 10px 0;
+  font-weight: 550;
+}
+.wi-body progress {
+  appearance: none;
+  border: none;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--line);
+  height: 5px;
+}
+.wi-body progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.wi-body progress::-webkit-progress-value {
+  background: var(--pigment);
+  border-radius: 10px;
+  transition: width 0.25s ease;
+}
+
+.messages > .work-offer,
+.messages > .work-inline {
+  width: min(720px, 100%);
+  margin-inline: auto;
+  flex-shrink: 0;
+}
+.messages > .work-offer {
+  margin-top: -12px;
+}
+.wi-body section > details {
+  padding-bottom: 7px;
+}
+@media (max-width: 540px) {
+  .work-inline .wi-top {
+    padding: 14px 12px;
+    font-size: 12px;
+  }
+  .wi-body {
+    padding: 0 12px 12px;
+  }
+  .wi-body ol[aria-label] li {
+    gap: 8px;
+  }
+  .wi-body li[data-state] strong {
+    font-size: 13px;
+  }
+  .wi-actions button,
+  .wi-actions a {
+    font-size: 13px;
+    padding: 8px;
+  }
+}

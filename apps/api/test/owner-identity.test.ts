@@ -65,5 +65,8 @@ it("preserves explicit style preferences and treats the name as data", () => {
 
 it("reports only a known Kosmora profile", () => {
   expect(ownerIdentityPrompt(base, "Mars")).toContain("Текущий профиль модели: Mars");
+  expect(ownerIdentityPrompt(base, "Kosmora Mercurius")).toContain(
+    "Текущий профиль модели: Mercurius"
+  );
   expect(ownerIdentityPrompt(base, "unknown")).not.toContain("Текущий профиль модели:");
 });

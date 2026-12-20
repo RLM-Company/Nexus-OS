@@ -31,6 +31,10 @@ async function run() {
   await new Promise((resolve) => otherServer.listen(0, "127.0.0.1", resolve));
   const server = http.createServer((request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
+    if (["/worker-a", "/worker-b"].includes(request.url)) {
+      response.end("<h1>" + request.url + "</h1><input value='original'>");
+      return;
+    }
     if (request.url === "/deep") {
       response.end(`<!doctype html><body style="margin:20px"><h1>Complex fixture</h1>
         <div id="host"></div><div id="closed"></div>
@@ -72,7 +76,10 @@ async function run() {
         received = new URLSearchParams(body).get("query") || "";
         // Make navigation latency explicit: a requested click is not a committed response.
         setTimeout(
-          () => response.end("<h1>RESULT RECEIVED</h1><p>Local fixture completed.</p>"),
+          () =>
+            response.end(
+              "<input name='captcha' value='private-challenge'><h1>RESULT RECEIVED</h1><p>Local fixture completed.</p>"
+            ),
           250
         );
       });
@@ -164,12 +171,16 @@ async function run() {
     let stage = "open",
       sourceScreenshots = 0,
       providerCalls = 0;
+    let paused = Promise.withResolvers();
     const runner = new ComputerSession({
+      allowHumanResume: true,
       executionMode: "browser",
       driver: engine,
       identity: async () => ({ owner: "fixture", origin: "https://example.test" }),
       confirm: async () => true,
-      notify() {},
+      notify(event) {
+        if (event.phase === "awaiting_user") paused.resolve(true);
+      },
       planner: {
         begin: async () => ({ id: "fixture-session" }),
         authorize: async () => ({ authorized: true, valid_for_ms: 10000 }),
@@ -220,11 +231,26 @@ async function run() {
         }
       }
     });
-    const result = await runner.run({
+    const pendingRun = runner.run({
       project: "project",
       goal: "Complete the generated loopback form with its generated fixture attachment",
       maxSteps: 20
     });
+    const waitForPause = async () => {
+      assert.equal(await Promise.race([paused.promise, pendingRun]), true);
+      paused = Promise.withResolvers();
+    };
+    await waitForPause();
+    const callsAtPause = providerCalls;
+    assert.equal(runner.resume(), true);
+    await waitForPause();
+    assert.equal(providerCalls, callsAtPause);
+    const resultPage = views.findLast((v) => !v.webContents.isDestroyed()).webContents.page;
+    await resultPage.locator("input[name=captcha]").evaluate((el) => el.remove());
+    engine.takeControl();
+    assert.equal(runner.resume(), true);
+    const result = await pendingRun;
+    assert.equal(providerCalls, callsAtPause + 1);
     if (result.status !== "completed") process.stderr.write(JSON.stringify(trace) + "\n");
     assert.equal(result.status, "completed");
     assert.equal(received, "Koswork Привет 🌙");
@@ -297,6 +323,27 @@ async function run() {
     ])
       assert.equal(deep.observation.description.includes(forbidden), false, forbidden);
     assert.ok(deep.doc.skipped_frames >= 1);
+    await page.evaluate(() =>
+      document.body.prepend(Object.assign(document.createElement("input"), { name: "captcha" }))
+    );
+    await assert.rejects(
+      engine.execute(
+        { kind: "browser_click", ref: deep.doc.nodes[0].ref },
+        deep.observation,
+        abort
+      ),
+      /BROWSER_HUMAN_REQUIRED/
+    );
+    await page.locator("input[name=captcha]").evaluate((el) => (el.hidden = true));
+    await assert.rejects(
+      engine.execute(
+        { kind: "browser_click", ref: deep.doc.nodes[0].ref },
+        deep.observation,
+        abort
+      ),
+      /BROWSER_STALE/
+    );
+    deep = await observeDeep();
     const protectedSubmit = deep.doc.nodes.find((n) => n.name === "Protected submit");
     assert.ok(protectedSubmit);
     await page.locator("#mutable-form").evaluate((e) => (e.action = "/other-destination"));
@@ -579,6 +626,127 @@ async function run() {
     assert.equal(boundedSource.total_characters, 256000);
     assert.equal(boundedSource.source_truncated, true);
     assert.equal(boundedSource.complete_document, false);
+    for (const tab of engine.state().tabs.slice(1)) await engine.close(tab.id, true);
+    const ts = require("typescript");
+    const fileName = path.resolve(__dirname, "../../../apps/api/src/stars-local-runtime.ts");
+    const compiled = ts.transpileModule(fs.readFileSync(fileName, "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
+    });
+    const runtimePath = path.join(temporary, "stars.mjs");
+    fs.writeFileSync(runtimePath, compiled.outputText);
+    const { StarsLocalRuntime } = await import(pathToFileURL(runtimePath).href);
+    const readMetrics = [];
+    const pair = async (urls, labels) => {
+      const handles = [];
+      for (const address of urls) {
+        const tab = await engine.open(address);
+        await tab.view.webContents.ready;
+        await tab.view.webContents.page.locator("h1").first().waitFor({ timeout: 10000 });
+        handles.push(tab);
+      }
+      const selected = engine.state().active;
+      const grants = handles.map((tab, i) => ({
+        mission_id: "pair",
+        node_id: "node-" + i,
+        agent_id: "agent-" + i,
+        mission_digest: "digest-" + i,
+        observation_hash: "observation-pair-" + i,
+        tab_id: tab.id,
+        signal: abort
+      }));
+      const results = [];
+      const executor = engine.starsReadExecutor(grants, (id, result) => {
+        results[Number(id)] = result;
+      });
+      const requests = grants.map((g, i) => ({
+        kind: "browser",
+        mission_id: g.mission_id,
+        node_id: g.node_id,
+        agent_id: g.agent_id,
+        mission_digest: g.mission_digest,
+        request_id: String(i),
+        observation: {
+          observation_hash: g.observation_hash,
+          observed_at: new Date(Date.now() - 1000).toISOString(),
+          source: "desktop-bridge",
+          summary: "pair"
+        },
+        action: { kind: "browser_read_text", offset_utf16: 0, expected_version: null }
+      }));
+      await assert.rejects(
+        executor.execute({ ...requests[0], agent_id: "agent-1" }),
+        /INVALID_GRANT/
+      );
+      const rt = new StarsLocalRuntime(executor);
+      const localPair = urls[0].startsWith(url);
+      const first = handles[0].view.webContents.page;
+      if (localPair) await first.locator("input").evaluate((el) => (el.name = "captcha"));
+      const startRead = performance.now();
+      const receipts = await Promise.all(requests.map((r) => rt.enqueue(r, r.mission_digest)));
+      if (localPair) {
+        assert.equal(receipts[0].error, "BROWSER_HUMAN_REQUIRED");
+        assert.equal(results[0], undefined);
+        assert.equal(receipts[1].status, "executed");
+        assert.deepEqual(rt.state().awaiting_user, ["0"]);
+        await first.locator("input").evaluate((el) => el.removeAttribute("name"));
+        const fresh = "confirmed-observation-0";
+        assert.throws(
+          () => executor.renew({ ...grants[0], tab_id: handles[1].id, observation_hash: fresh }),
+          /INVALID_GRANT/
+        );
+        executor.renew({ ...grants[0], observation_hash: fresh });
+        receipts[0] = await rt.resumeRead(
+          "0",
+          {
+            ...requests[0],
+            request_id: "2",
+            observation: {
+              ...requests[0].observation,
+              observation_hash: fresh,
+              observed_at: new Date().toISOString()
+            }
+          },
+          grants[0].mission_digest
+        );
+        assert.deepEqual(rt.state().awaiting_user, []);
+        results[0] = results.pop();
+      }
+      assert.equal(results.length, 2);
+      assert.ok(
+        receipts.every(
+          (r) => r.status === "executed" && r.evidence.text_sha256 && !r.evidence.content
+        )
+      );
+      assert.equal(engine.state().active, selected);
+      results.forEach((r, i) => {
+        assert.equal(r.tab_id, handles[i].id);
+        assert.ok(!r.content.includes(labels[1 - i]));
+        assert.ok(r.content.replace(/\s+/g, " ").includes(labels[i]), labels[i]);
+        assert.equal(new URL(r.url).hostname, new URL(urls[i]).hostname);
+      });
+      const duration = Math.round(performance.now() - startRead);
+      const heap = await Promise.all(
+        handles.map((tab) => tab.view.webContents.cdp.send("Runtime.getHeapUsage"))
+      );
+      readMetrics.push({
+        source: localPair ? "loopback_with_pause" : "public",
+        duration_ms: duration,
+        js_heap_used_bytes: heap.map((h) => h.usedSize),
+        live_tabs: engine.state().liveTabs
+      });
+      assert.ok(engine.state().liveTabs <= engine.state().maxLiveTabs);
+      return handles;
+    };
+    const local = await pair([url + "worker-a", url + "worker-b"], ["worker-a", "worker-b"]);
+    await local[0].view.webContents.page.locator("input").fill("");
+    await assert.rejects(engine.close(local[0].id), /BROWSER_DIRTY_TAB/);
+    for (const tab of local) await engine.close(tab.id, true);
+    const publicRead = process.env.KOSWORK_PUBLIC_READ_SMOKE === "1";
+    if (publicRead)
+      await pair(
+        ["https://www.iana.org/", "https://www.w3.org/"],
+        ["Management of the DNS Root Zone", "Making the web work"]
+      );
     const preview = await browser.newPage({ viewport: { width: 1280, height: 840 } });
     await preview.addInitScript(() => {
       const state = {
@@ -940,7 +1108,12 @@ async function run() {
         engine: "real headless Chromium CDP via fixture adapter",
         model: "fixture only, no paid calls",
         verified_form: received,
+        readMetrics,
+        parallel_local_reads: 2,
+        stars_pause_resume: true,
+        public_reads: publicRead ? 2 : 0,
         form_submissions: submissions,
+        challenge: "two manual resumes, no extra model step, stale click blocked",
         first_party_search:
           "actual Chromium DOM rendered a generated source and opened its link; fixture search provider only",
         search_history: "actual Chromium back/forward restored two distinct cached queries",

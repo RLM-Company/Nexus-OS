@@ -1,5 +1,6 @@
 "use client";
 
+import { QuotaRing } from "./quota-ring";
 import Link from "next/link";
 import { useOrbitDetails } from "./ui/orbit-motion";
 import { useId, useRef, useState } from "react";
@@ -14,9 +15,9 @@ import {
 
 const WORKSPACE_MODES = [
   { id: "manager", label: "Kosmora", icon: "chats", description: "Диалоги и идеи" },
-  { id: "work", label: "Koswork", icon: "work", description: "Задачи и материалы" },
-  { id: "code", label: "Koscode", icon: "code", description: "Код и репозитории" },
-  { id: "multi-agent", label: "Stars", icon: "multi-agent", description: "Команда и роли" }
+
+  { id: "work", label: "Work", icon: "work", description: "Задачи и файлы" },
+  { id: "code", label: "Koscode", icon: "code", description: "Код и репозитории" }
 ] as const;
 
 type Surface = "manager" | ToolSurface;
@@ -38,12 +39,14 @@ export function WorkspaceModeMenu({
         <span className="brand-mark">
           <Icon name="cosmora" />
         </span>
-        <span className="brand-name">{surface === "code" ? "Koscode" : "Kosmora"}</span>
+        <span className="brand-name">
+          {surface === "code" ? "Koscode" : surface === "work" ? "Work" : "Kosmora"}
+        </span>
         <svg className="brand-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path
-            d="m7 10 5 5 5-5"
+            d="m6 9 6 6 6-6"
             stroke="currentColor"
-            strokeWidth="1.8"
+            strokeWidth="2.3"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -79,11 +82,13 @@ export function WorkspaceModeMenu({
 }
 
 export function AccountMenu({
-  onSettings,
-  controlCenterHref
+  controlCenterHref,
+  busy,
+  onSettings
 }: {
-  onSettings: () => void;
-  controlCenterHref: string;
+  controlCenterHref?: string;
+  busy?: boolean;
+  onSettings: (tab: string) => void;
 }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const id = useId();
@@ -92,46 +97,71 @@ export function AccountMenu({
     closeOrbitMenu();
   };
   return (
-    <details className="account-area" ref={ref}>
-      <summary
-        className="profile account-trigger"
-        aria-label="Аккаунт владельца"
-        aria-controls={id}
-      >
-        <span className="avatar">
-          <Icon name="owner" />
-        </span>
-        <span>
-          <strong>Владелец</strong>
-          <small>Локальный профиль</small>
-        </span>
-        <Icon name="more" />
-      </summary>
-      <div className="account-menu" id={id} aria-label="Меню аккаунта">
-        <div className="account-menu-heading">
-          <strong>Ваше пространство</strong>
-          <small>Kosmora · локальный профиль</small>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            close();
-            onSettings();
-          }}
+    <div className="rail-profile">
+      <details className="account-area" ref={ref}>
+        <summary
+          className="profile account-trigger"
+          aria-label="Аккаунт владельца"
+
+          aria-controls={id}
         >
-          <Icon name="settings" />
-          Аккаунт и настройки
-        </button>
-        <Link href="/model-status" onClick={close}>
-          <Icon name="cosmora" />
-          Модель и API
-        </Link>
-        <Link href={controlCenterHref} onClick={close}>
-          <Icon name="shield" />
-          Автономность и безопасность
-        </Link>
-      </div>
-    </details>
+          <span className="avatar">
+            <Icon name="owner" />
+          </span>
+          <span>
+            <strong>Владелец</strong>
+            <small>Локальный профиль</small>
+          </span>
+        </summary>
+        <div className="account-menu" id={id} aria-label="Меню аккаунта">
+          <div className="account-menu-heading">
+            <strong>Ваше пространство</strong>
+            <small>Kosmora · локальный профиль</small>
+          </div>
+          {(
+            [
+              ["Профиль", "owner", "profile-settings"],
+              ["Тарифы", "plans", "plans"],
+              ["Лимиты", "bolt", "account-usage"],
+              ["Настройки", "settings", "general"],
+              ["Кастомизация", "edit", "custom"],
+              ["Питомец", "multi-agent", "pet"],
+              ["Справка", "features", "help"]
+            ] as const
+          ).map(([label, icon, to]) =>
+            to.startsWith("/") ? (
+              <Link key={to} href={to} onClick={close}>
+                <Icon name={icon} />
+                {label}
+              </Link>
+            ) : (
+              <button
+                key={to}
+                type="button"
+                onClick={() => {
+                  close();
+                  onSettings(to);
+                }}
+              >
+                <Icon name={icon} />
+                {label}
+              </button>
+            )
+          )}
+          <Link href="/model-status" onClick={close}>
+            <Icon name="bolt" />
+            Модель и API
+          </Link>
+          {controlCenterHref && (
+            <Link href={controlCenterHref} onClick={close}>
+              <Icon name="settings" />
+              Автономность и безопасность
+            </Link>
+          )}
+        </div>
+      </details>
+      <QuotaRing busy={busy ?? false} />
+    </div>
   );
 }
 
@@ -169,7 +199,7 @@ export function MobileNavigation({
     close();
     onNavigate(id);
   };
-  const studioActive = ["files", "images", "video", "sound", "music"].includes(surface);
+  const studioActive = STUDIO_ITEMS.some((item) => item.id === surface);
   return (
     <>
       <nav className="mobile-nav" aria-label="Мобильная навигация">
@@ -184,34 +214,32 @@ export function MobileNavigation({
         </button>
         <button
           type="button"
-          aria-label="Режимы"
+          aria-label="Stars"
+          className={surface === "multi-agent" ? "active" : ""}
+          aria-current={surface === "multi-agent" ? "page" : undefined}
+          onClick={() => navigate("multi-agent")}
+        >
+          <Icon name="multi-agent" />
+          <span>Stars</span>
+        </button>
+        <button
+          type="button"
           aria-haspopup="dialog"
           aria-controls={menuId}
-          className={surface === "work" || surface === "code" ? "active" : ""}
-          aria-current={surface === "work" || surface === "code" ? "page" : undefined}
-          onClick={() => dialog.current?.showModal()}
+          className={studioActive ? "active" : ""}
+          aria-current={studioActive ? "page" : undefined}
+          onClick={() => {
+            dialog.current?.showModal();
+            dialog.current?.querySelector<HTMLButtonElement>(".drawer-studio button")?.focus();
+          }}
         >
-          <Icon name={surface === "code" ? "code" : "work"} />
-          <span>Режимы</span>
+          <Icon name="skills" />
+          <span>Навыки</span>
         </button>
-        {(["files"] as const).map((id) => {
-          const active = studioActive;
-          return (
-            <button
-              type="button"
-              key={id}
-              className={active ? "active" : ""}
-              aria-current={active ? "page" : undefined}
-              onClick={() => onNavigate(id)}
-            >
-              <Icon name={id} />
-              <span>Студия</span>
-            </button>
-          );
-        })}
         <button
           type="button"
           aria-label="Все разделы"
+          aria-current={surface === "code" || surface === "work" ? "page" : undefined}
           aria-haspopup="dialog"
           aria-controls={menuId}
           onClick={() => dialog.current?.showModal()}
@@ -243,6 +271,8 @@ export function MobileNavigation({
           <label className="drawer-search">
             <Icon name="search" />
             <input
+              type="search"
+              autoComplete="off"
               aria-label="Поиск чатов и проектов"
               placeholder="Найти чат или проект…"
               value={query}
@@ -256,77 +286,64 @@ export function MobileNavigation({
               }}
             />
           </label>
-          <section className={`drawer-modes ${styles.mobileModes}`} aria-label="Режимы работы">
-            <h3>Режим работы</h3>
-            {WORKSPACE_MODES.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                className={styles.row}
-                aria-label={item.label}
-                aria-current={surface === item.id ? "page" : undefined}
-                onClick={() => navigate(item.id)}
-              >
-                <Icon name={item.icon} />
-                <span>
-                  <strong>{item.label}</strong>
-                  <small>{item.description}</small>
-                </span>
-                {surface === item.id && <Icon name="check" />}
-              </button>
-            ))}
-          </section>
-          <div className="drawer-links">
-            {TOOL_ITEMS.filter(
-              (item) =>
-                !["work", "code", "multi-agent", ...STUDIO_ITEMS.map((i) => i.id)].includes(item.id)
-            ).map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                onClick={() => navigate(item.id)}
-                aria-current={surface === item.id ? "page" : undefined}
-              >
-                <Icon name={item.id} />
-                <span>
-                  <strong>{item.label}</strong>
-                  <small>{item.description}</small>
-                </span>
-              </button>
-            ))}
-          </div>
-          <section>
-            <h3>Kosmora Studio</h3>
-            <div className="drawer-studio">
-              {STUDIO_ITEMS.map((item) => (
-                <button type="button" key={item.id} onClick={() => navigate(item.id)}>
-                  <Icon name={item.id} />
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </section>
-          <section>
-            <h3>{search ? "Чаты" : "Последние чаты"}</h3>
-            {matchingChats.length ? (
-              matchingChats.map((chat) => (
-                <button
-                  type="button"
-                  className="drawer-history"
-                  key={chat.id}
-                  onClick={() => {
-                    close();
-                    onOpenChat(chat.id);
-                  }}
-                >
-                  <Icon name="chats" />
-                  {chat.title}
-                </button>
-              ))
-            ) : (
-              <p>{search ? "Чаты не найдены." : "Здесь появится история ваших диалогов."}</p>
-            )}
-          </section>
+          {!search && (
+            <>
+              <section className={`drawer-modes ${styles.mobileModes}`} aria-label="Режимы работы">
+                <h3>Режимы</h3>
+                {WORKSPACE_MODES.map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    className={styles.row}
+                    aria-label={item.label}
+                    aria-current={surface === item.id ? "page" : undefined}
+                    onClick={() => navigate(item.id)}
+                  >
+                    <Icon name={item.icon} />
+                    <span>
+                      <strong>{item.label}</strong>
+                      <small>{item.description}</small>
+                    </span>
+                    {surface === item.id && <Icon name="check" />}
+                  </button>
+                ))}
+              </section>
+              <section>
+                <h3>Навыки</h3>
+                <div className="drawer-studio">
+                  {STUDIO_ITEMS.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      aria-current={surface === item.id ? "page" : undefined}
+                      onClick={() => navigate(item.id)}
+                    >
+                      <Icon name={item.id} />
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+              <div className="drawer-links">
+                {TOOL_ITEMS.filter(
+                  (item) => !["code", ...STUDIO_ITEMS.map((i) => i.id)].includes(item.id)
+                ).map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    onClick={() => navigate(item.id)}
+                    aria-current={surface === item.id ? "page" : undefined}
+                  >
+                    <Icon name={item.id} />
+                    <span>
+                      <strong>{item.label}</strong>
+                      <small>{item.description}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           {(projects.length > 0 || search) && (
             <section>
               <h3>Проекты</h3>
@@ -350,6 +367,27 @@ export function MobileNavigation({
               )}
             </section>
           )}
+          <section>
+            <h3>{search ? "Чаты" : "Последние чаты"}</h3>
+            {matchingChats.length ? (
+              matchingChats.map((chat) => (
+                <button
+                  type="button"
+                  className="drawer-history"
+                  key={chat.id}
+                  onClick={() => {
+                    close();
+                    onOpenChat(chat.id);
+                  }}
+                >
+                  <Icon name="chats" />
+                  {chat.title}
+                </button>
+              ))
+            ) : (
+              <p>{search ? "Чаты не найдены." : "Здесь появится история ваших диалогов."}</p>
+            )}
+          </section>
         </div>
       </dialog>
     </>

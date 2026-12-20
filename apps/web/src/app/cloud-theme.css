@@ -1,0 +1,795 @@
+/* Each swatch supplies its own pigments. Only the document sets the interface tokens. */
+html[data-design="orbit"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="violet"] {
+  --pigment: #6931d7;
+  --cloud-0: #380694;
+  --cloud-1: #6110d6;
+  --cloud-2: #872eff;
+  --cloud-3: #e3b6ff;
+  --cloud-4: #ffb985;
+  --cloud-5: #ff58bd;
+  --cloud-6: #ef31ff;
+}
+html[data-design="orbit"][data-friend="sky"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="sky"] {
+  --pigment: #155cc5;
+  --cloud-0: #092780;
+  --cloud-1: #125ad8;
+  --cloud-2: #238bff;
+  --cloud-3: #afeaff;
+  --cloud-4: #fff0bf;
+  --cloud-5: #52ecff;
+  --cloud-6: #89abff;
+}
+html[data-design="orbit"][data-friend="rose"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="rose"] {
+  --pigment: #b61e70;
+  --cloud-0: #8f074c;
+  --cloud-1: #d60b76;
+  --cloud-2: #ff45a5;
+  --cloud-3: #ffbce3;
+  --cloud-4: #fff5a0;
+  --cloud-5: #ff957f;
+  --cloud-6: #ff54b7;
+}
+html[data-design="orbit"][data-friend="ruby"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="ruby"] {
+  --pigment: #c62736;
+  --cloud-0: #7e071f;
+  --cloud-1: #d4112d;
+  --cloud-2: #fb4449;
+  --cloud-3: #ffc6b3;
+  --cloud-4: #fffbb9;
+  --cloud-5: #ff9e44;
+  --cloud-6: #ff633e;
+}
+html[data-design="orbit"][data-friend="mint"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="mint"] {
+  --pigment: #007963;
+  --cloud-0: #00493e;
+  --cloud-1: #00977e;
+  --cloud-2: #05caa2;
+  --cloud-3: #aeffed;
+  --cloud-4: #fff4af;
+  --cloud-5: #c0fb5c;
+  --cloud-6: #49fbd3;
+}
+html[data-design="orbit"][data-friend="amber"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="amber"] {
+  --pigment: #aa5000;
+  --cloud-0: #8e3504;
+  --cloud-1: #e66a0c;
+  --cloud-2: #ffa81d;
+  --cloud-3: #ffe6ae;
+  --cloud-4: #fff8ce;
+  --cloud-5: #ffde56;
+  --cloud-6: #ff811e;
+}
+html[data-design="orbit"][data-friend] {
+  --violet: var(--pigment);
+  --accent-strong: var(--pigment);
+  --accent-hover: color-mix(in srgb, var(--pigment), black 16%);
+  --lavender: color-mix(in srgb, var(--pigment) 10%, var(--bg));
+  --tint: color-mix(in srgb, var(--pigment) 40%, var(--bg));
+  --halo: color-mix(in srgb, var(--pigment) 10%, transparent);
+  --midnight: color-mix(in srgb, var(--cloud-0) 58%, #090812);
+  --k-shadow: 0 12px 40px color-mix(in srgb, var(--pigment) 5%, transparent), 0 2px 6px #17131b06;
+  &:not([data-adaptive-theme="dark"], [data-adaptive-theme="warm"]) {
+    --edge: color-mix(in srgb, var(--pigment) 5%, #ececef);
+    --panel: color-mix(in srgb, var(--pigment) 2%, #fafafa);
+    --surface: var(--panel);
+    --surface-hover: color-mix(in srgb, var(--pigment) 6%, #f6f6f7);
+  }
+  &[data-adaptive-theme="dark"] {
+    --violet: var(--cloud-3);
+    --lavender: color-mix(in srgb, var(--pigment) 28%, #191920);
+  }
+}
+html[data-design="orbit"] .pet-stage {
+  background:
+    radial-gradient(ellipse at 50% 140%, var(--cloud-5), transparent 61%),
+    linear-gradient(145deg, var(--midnight), var(--cloud-0));
+}
+html[data-design="orbit"] .pet-settings .cloud-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  & button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 11px;
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    text-align: left;
+    color: var(--text);
+    border-radius: 15px;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 550;
+  }
+  & button:hover {
+    background: var(--panel);
+  }
+  & button[aria-pressed="true"] {
+    border-color: var(--tint);
+    background: var(--lavender);
+    color: var(--violet);
+  }
+  & button svg.k-friend {
+    width: 34px;
+    height: 34px;
+  }
+  & button svg:last-child {
+    margin-left: auto;
+    visibility: hidden;
+    flex: none;
+  }
+  & button[aria-pressed="true"] svg:last-child {
+    visibility: visible;
+  }
+  & small {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+    margin-top: 3px;
+  }
+}
+html[data-design="orbit"] .k-sky {
+  background: linear-gradient(
+    154deg,
+    var(--midnight),
+    var(--cloud-0) 55%,
+    color-mix(in srgb, var(--cloud-0), var(--cloud-5) 18%)
+  );
+  & i:first-child {
+    background: radial-gradient(
+      ellipse 52% 32% at 45% 21%,
+      var(--cloud-3),
+      var(--cloud-2) 45%,
+      transparent 80%
+    );
+  }
+  & i:nth-child(2) {
+    background: radial-gradient(
+      ellipse 58% 25% at 56% 80%,
+      var(--cloud-4),
+      var(--cloud-5) 35%,
+      var(--cloud-2) 70%,
+      transparent
+    );
+  }
+  & i:nth-child(3) {
+    background: radial-gradient(ellipse 48% 12% at 34% 64%, var(--cloud-3), transparent);
+  }
+  &:before {
+    background: radial-gradient(
+      ellipse at center,
+      color-mix(in srgb, var(--midnight) 60%, transparent),
+      transparent 70%
+    );
+  }
+}
+html[data-design="orbit"] .k-banner {
+  background:
+    radial-gradient(ellipse at 63% 130%, var(--cloud-5), transparent 55%),
+    linear-gradient(122deg, var(--midnight), var(--pigment), var(--cloud-0));
+}
+html[data-design="orbit"] .hero .k-friend {
+  filter: drop-shadow(0 11px 15px var(--halo));
+}
+html[data-design="orbit"][data-aurora="pro"]
+  .product-shell
+  .workspace:not(.chat-workspace, .tool-workspace)
+  :is(.topbar h1, .hero h2, .hero p) {
+  text-shadow: 0 2px 14px var(--midnight);
+}
+html[data-design="orbit"][data-aurora="pro"]
+  .workspace:not(.chat-workspace, .tool-workspace)
+  .topbar
+  > div:first-child
+  h1 {
+  background: color-mix(in srgb, var(--midnight) 72%, transparent);
+}
+html[data-design="orbit"] :is(svg.model-portrait, svg.k-friend) {
+  stroke: none;
+}
+html[data-design="orbit"] .pet-settings {
+  container-type: inline-size;
+}
+html[data-design="orbit"] .pet-settings > p {
+  margin: 12px 0 24px;
+  color: var(--muted);
+  font-size: 14px;
+}
+html[data-design="orbit"] .pet-settings h4 {
+  margin: 16px 0 12px;
+  font-size: 15px;
+  letter-spacing: -0.25px;
+}
+html[data-design="orbit"] .pet-settings .cloud-choices button svg:last-child {
+  width: 16px;
+  height: 16px;
+}
+html[data-design="orbit"] .pet-settings .cloud-choices button[aria-pressed="true"] {
+  box-shadow: 0 0 0 1px var(--tint);
+}
+@container (max-width:510px) {
+  html[data-design="orbit"] .pet-settings .cloud-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  html[data-design="orbit"] .pet-settings .cloud-choices button {
+    padding: 9px 7px;
+    gap: 6px;
+    font-size: 13px;
+  }
+}
+@container (max-width:300px) {
+  html[data-design="orbit"] .pet-settings .cloud-choices {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 1280px) {
+  html[data-design="orbit"] .workspace:has([data-model-picker][open]) .hero {
+    opacity: 0.12;
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) .workspace .hero {
+    transition:
+      opacity 0.2s,
+      translate 0.35s var(--motion-ease);
+  }
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) .cloud-choices button {
+    transition:
+      background 0.22s,
+      box-shadow 0.22s;
+  }
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) .cloud-choices button .k-friend {
+    transition: transform 0.28s var(--motion-ease);
+  }
+  html:not([data-still="true"], [data-adaptive-motion="reduced"])
+    .cloud-choices
+    button:hover
+    .k-friend {
+    transform: translateY(-2px) rotate(9deg);
+  }
+}
+@media (min-width: 1281px) {
+  html[data-design="orbit"] .workspace:has([data-model-picker][open]) .hero {
+    translate: clamp(70px, calc(420px - 24vw), 124px) 0;
+  }
+}
+
+html[data-design="orbit"][data-friend="sun"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="sun"] {
+  --pigment: #a84c00;
+  --cloud-0: #6a2102;
+  --cloud-1: #a84c00;
+  --cloud-2: #ff9b23;
+  --cloud-3: #ffeb94;
+  --cloud-4: #fff0d6;
+  --cloud-5: #ff9b23;
+  --cloud-6: #ffeb94;
+}
+html[data-design="orbit"][data-friend="mercury"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="mercury"] {
+  --pigment: #895346;
+  --cloud-0: #4d273b;
+  --cloud-1: #895346;
+  --cloud-2: #bc8068;
+  --cloud-3: #f2c8a9;
+  --cloud-4: #fff0d6;
+  --cloud-5: #bc8068;
+  --cloud-6: #f2c8a9;
+}
+html[data-design="orbit"][data-friend="venus"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="venus"] {
+  --pigment: #945500;
+  --cloud-0: #652c0c;
+  --cloud-1: #945500;
+  --cloud-2: #e6a240;
+  --cloud-3: #ffe6ac;
+  --cloud-4: #fff0d6;
+  --cloud-5: #e6a240;
+  --cloud-6: #ffe6ac;
+}
+html[data-design="orbit"][data-friend="earth"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="earth"] {
+  --pigment: #075dc2;
+  --cloud-0: #092577;
+  --cloud-1: #075dc2;
+  --cloud-2: #1885f2;
+  --cloud-3: #5fffc9;
+  --cloud-4: #fff0d6;
+  --cloud-5: #1885f2;
+  --cloud-6: #5fffc9;
+}
+html[data-design="orbit"][data-friend="moon"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="moon"] {
+  --pigment: #56579e;
+  --cloud-0: #2d225f;
+  --cloud-1: #56579e;
+  --cloud-2: #9a9ae3;
+  --cloud-3: #e4e9ff;
+  --cloud-4: #fff0d6;
+  --cloud-5: #9a9ae3;
+  --cloud-6: #e4e9ff;
+}
+html[data-design="orbit"][data-friend="mars"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="mars"] {
+  --pigment: #c2321a;
+  --cloud-0: #790e2c;
+  --cloud-1: #c2321a;
+  --cloud-2: #fa592f;
+  --cloud-3: #ffad85;
+  --cloud-4: #fff0d6;
+  --cloud-5: #fa592f;
+  --cloud-6: #ffad85;
+}
+html[data-design="orbit"][data-friend="jupiter"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="jupiter"] {
+  --pigment: #b34529;
+  --cloud-0: #6b222c;
+  --cloud-1: #b34529;
+  --cloud-2: #e88252;
+  --cloud-3: #ffd6ac;
+  --cloud-4: #fff0d6;
+  --cloud-5: #e88252;
+  --cloud-6: #ffd6ac;
+}
+html[data-design="orbit"][data-friend="saturn"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="saturn"] {
+  --pigment: #94601c;
+  --cloud-0: #65331d;
+  --cloud-1: #94601c;
+  --cloud-2: #db985f;
+  --cloud-3: #ffe3a8;
+  --cloud-4: #fff0d6;
+  --cloud-5: #db985f;
+  --cloud-6: #ffe3a8;
+}
+html[data-design="orbit"][data-friend="uranus"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="uranus"] {
+  --pigment: #00776e;
+  --cloud-0: #014956;
+  --cloud-1: #00776e;
+  --cloud-2: #18b8b2;
+  --cloud-3: #93fff6;
+  --cloud-4: #fff0d6;
+  --cloud-5: #18b8b2;
+  --cloud-6: #93fff6;
+}
+html[data-design="orbit"][data-friend="neptune"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="neptune"] {
+  --pigment: #3247d3;
+  --cloud-0: #180979;
+  --cloud-1: #3247d3;
+  --cloud-2: #365ffe;
+  --cloud-3: #96caff;
+  --cloud-4: #fff0d6;
+  --cloud-5: #365ffe;
+  --cloud-6: #96caff;
+}
+html[data-design="orbit"][data-friend="pluto"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="pluto"] {
+  --pigment: #a63678;
+  --cloud-0: #651d58;
+  --cloud-1: #a63678;
+  --cloud-2: #e5749a;
+  --cloud-3: #ffd1e1;
+  --cloud-4: #fff0d6;
+  --cloud-5: #e5749a;
+  --cloud-6: #ffd1e1;
+}
+html[data-design="orbit"] .pet-settings .pet-family {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 12px 0 16px;
+  padding: 4px;
+  background: var(--panel);
+  border-radius: 15px;
+  & button {
+    font: inherit;
+    font-weight: 500;
+    font-size: 13px;
+    border: 0;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--muted);
+    padding: 9px 14px;
+    cursor: pointer;
+  }
+  & button[aria-pressed="true"] {
+    background: var(--bg);
+    color: var(--violet);
+    box-shadow: 0 1px 5px #21123315;
+  }
+}
+html[data-design="orbit"] .pet-settings .cloud-choices button {
+  cursor: pointer;
+}
+html[data-design="orbit"] .pet-settings .cloud-choices button .solar-pet {
+  width: 37px;
+  height: 37px;
+}
+html[data-design="orbit"] .pet-settings .cloud-choices button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.solar-pet .pet-satellite,
+.solar-pet .pet-corona,
+.solar-pet .pet-surface {
+  transform-origin: 100px 94px;
+}
+.solar-pet .pet-surface {
+  filter: drop-shadow(0 3px 4px var(--halo));
+}
+@keyframes kos-orbit-moon {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes kos-pet-spin {
+  from {
+    transform: rotate(-8deg);
+  }
+  to {
+    transform: rotate(8deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-still="true"], [data-adaptive-motion="reduced"])
+    :is(.orbit-pet, .cloud-choices button:hover)
+    .solar-pet {
+    & .pet-satellite {
+      animation: kos-orbit-moon 13s linear infinite;
+    }
+    & .pet-corona {
+      animation: kos-orbit-moon 38s linear infinite;
+    }
+    & .pet-surface {
+      animation: kos-pet-spin 5s ease-in-out infinite alternate;
+    }
+  }
+}
+html[data-design="orbit"] .pet-settings .pet-stage {
+  position: relative;
+  padding: 28px 0;
+}
+html[data-design="orbit"] .pet-stage select {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  background: #100d2966;
+  border: 1px solid #ffffff36;
+  color: white;
+  border-radius: 20px;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+  width: auto;
+  z-index: 2;
+  cursor: pointer;
+  color-scheme: dark;
+}
+html[data-design="orbit"] .pet-stage option {
+  background: #211b37;
+}
+@container (max-width:510px) {
+  html[data-design="orbit"] .pet-settings .pet-stage {
+    padding: 18px 0;
+    border-radius: 17px;
+  }
+  html[data-design="orbit"] .pet-settings .pet-stage svg.k-friend {
+    width: 109px;
+    height: 109px;
+  }
+  html[data-design="orbit"] .pet-settings .pet-stage select {
+    right: 7px;
+    top: 7px;
+    max-width: 30%;
+    font-size: 11px;
+    padding: 5px;
+  }
+  html[data-design="orbit"] .pet-settings .pet-family button {
+    padding: 8px 10px;
+  }
+  html[data-design="orbit"] .pet-settings > p {
+    font-size: 12px;
+    margin: 9px 0 15px;
+  }
+}
+.lunar-o,
+.lunar-lids,
+.lunar-dots {
+  display: none;
+}
+.pet-stage:is([data-mood="sleep"], [data-mood="joy"]) .solar-pet :is(.k-eye, .k-open, .k-wink),
+.pet-stage:is([data-mood="sleep"], [data-mood="wow"]) .k-smile,
+.pet-stage[data-mood="think"] .k-spark {
+  display: none;
+}
+.pet-stage:is([data-mood="sleep"], [data-mood="joy"]) .lunar-lids,
+.pet-stage:is([data-mood="sleep"], [data-mood="wow"]) .lunar-o,
+.pet-stage[data-mood="think"] .lunar-dots {
+  display: block;
+}
+.pet-stage[data-mood="joy"] .lunar-lids {
+  transform: translateY(166px) scaleY(-1);
+}
+.pet-stage[data-mood="sleep"] .k-float {
+  rotate: -16deg;
+}
+.pet-stage[data-mood="wow"] .k-float {
+  scale: 1.08;
+}
+@keyframes lunar-wave {
+  0%,
+  100% {
+    rotate: -10deg;
+    translate: 0 0;
+  }
+  50% {
+    rotate: 12deg;
+    translate: 0 -10px;
+  }
+}
+@keyframes lunar-hop {
+  50% {
+    translate: 0 -14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) {
+    & .pet-stage[data-mood="hi"] .k-float {
+      animation: lunar-wave 1.4s ease-in-out infinite;
+    }
+    & .pet-stage[data-mood="joy"] .k-float {
+      animation: lunar-hop 0.75s ease-in-out infinite;
+    }
+    & .pet-stage[data-mood="think"] .lunar-dots {
+      animation: lunar-hop 1.6s ease-in-out infinite;
+    }
+  }
+}
+
+html[data-design="orbit"][data-friend="nova"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="nova"] {
+  --pigment: #b35900;
+  --cloud-0: #763407;
+  --cloud-1: #b35900;
+  --cloud-2: #ffb12a;
+  --cloud-3: #ffe69d;
+  --cloud-4: #fff0d6;
+  --cloud-5: #ffb12a;
+  --cloud-6: #ffe69d;
+}
+html[data-design="orbit"][data-friend="orbi"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="orbi"] {
+  --pigment: #154ed6;
+  --cloud-0: #110970;
+  --cloud-1: #154ed6;
+  --cloud-2: #1681ff;
+  --cloud-3: #82ebff;
+  --cloud-4: #fff0d6;
+  --cloud-5: #1681ff;
+  --cloud-6: #82ebff;
+}
+html[data-design="orbit"][data-friend="nebula"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="nebula"] {
+  --pigment: #9131ce;
+  --cloud-0: #44085e;
+  --cloud-1: #9131ce;
+  --cloud-2: #ca56ec;
+  --cloud-3: #f6abff;
+  --cloud-4: #fff0d6;
+  --cloud-5: #ca56ec;
+  --cloud-6: #f6abff;
+}
+html[data-design="orbit"][data-friend="pulsar"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="pulsar"] {
+  --pigment: #4d46d4;
+  --cloud-0: #160a74;
+  --cloud-1: #4d46d4;
+  --cloud-2: #6852ff;
+  --cloud-3: #afbeff;
+  --cloud-4: #fff0d6;
+  --cloud-5: #6852ff;
+  --cloud-6: #afbeff;
+}
+html[data-design="orbit"][data-friend="eclipse"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="eclipse"] {
+  --pigment: #59517c;
+  --cloud-0: #17112f;
+  --cloud-1: #59517c;
+  --cloud-2: #837abc;
+  --cloud-3: #d7d2fc;
+  --cloud-4: #fff0d6;
+  --cloud-5: #837abc;
+  --cloud-6: #d7d2fc;
+}
+html[data-design="orbit"][data-friend="comet"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="comet"] {
+  --pigment: #007788;
+  --cloud-0: #063253;
+  --cloud-1: #007788;
+  --cloud-2: #04bfda;
+  --cloud-3: #85faff;
+  --cloud-4: #fff0d6;
+  --cloud-5: #04bfda;
+  --cloud-6: #85faff;
+}
+html[data-design="orbit"][data-friend="atlas"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="atlas"] {
+  --pigment: #007856;
+  --cloud-0: #003b2a;
+  --cloud-1: #007856;
+  --cloud-2: #05bb83;
+  --cloud-3: #8afad1;
+  --cloud-4: #fff0d6;
+  --cloud-5: #05bb83;
+  --cloud-6: #8afad1;
+}
+html[data-design="orbit"][data-friend="quasar"],
+:is(.cloud-choices, [data-stars-world]) [data-friend="quasar"] {
+  --pigment: #c21a62;
+  --cloud-0: #72042b;
+  --cloud-1: #c21a62;
+  --cloud-2: #ff3687;
+  --cloud-3: #ffa1c5;
+  --cloud-4: #fff0d6;
+  --cloud-5: #ff3687;
+  --cloud-6: #ffa1c5;
+}
+html[data-design="orbit"] .pet-settings .pet-family {
+  flex-wrap: wrap;
+}
+html[data-design="orbit"] .pet-settings .pet-family button {
+  padding-inline: 11px;
+}
+@container (max-width:420px) {
+  html[data-design="orbit"] .pet-settings .pet-family button {
+    font-size: 12px;
+    padding: 8px 6px;
+  }
+}
+html[data-design="orbit"] .theme-picker {
+  padding: 16px 0;
+  margin-bottom: 12px;
+  max-width: 640px;
+}
+html[data-design="orbit"] .theme-picker > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  & button {
+    --paper: #fff;
+    --rail: #f2eff7;
+    --bar: #dbd7e4;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--edge);
+    border-radius: 16px;
+    min-width: 0;
+    padding: 7px 7px 11px;
+    text-align: center;
+  }
+  & button[data-scheme="dark"] {
+    --paper: #1d1b25;
+    --rail: #100e18;
+    --bar: #514c63;
+  }
+  & button[data-scheme="warm"] {
+    --paper: #fffaf1;
+    --rail: #f0e9dc;
+    --bar: #d6c6b0;
+  }
+  & button[aria-pressed="true"] {
+    color: var(--violet);
+    border-color: var(--violet);
+    box-shadow: 0 0 0 1px var(--violet);
+  }
+  & button:hover {
+    background: var(--panel);
+  }
+  & button > span {
+    display: block;
+    position: relative;
+    background: linear-gradient(90deg, var(--rail) 24%, var(--paper) 24%);
+    height: clamp(54px, 7vw, 85px);
+    border: 1px solid #87839335;
+    border-radius: 10px;
+    margin-bottom: 9px;
+  }
+  & i,
+  & b,
+  & span:after,
+  & span:before {
+    content: "";
+    position: absolute;
+    background: var(--bar);
+    border-radius: 10px;
+    height: 5px;
+  }
+  & i {
+    top: 20%;
+    left: 5%;
+    width: 14%;
+    box-shadow:
+      0 10px var(--bar),
+      0 20px var(--bar);
+  }
+  & b {
+    bottom: 14%;
+    left: 31%;
+    right: 7%;
+    height: 17%;
+    border: 1px solid var(--bar);
+    background: var(--rail);
+  }
+  & span:before {
+    left: 54%;
+    width: 32%;
+    top: 19%;
+    height: 14%;
+    background: var(--pigment);
+  }
+  & span:after {
+    width: 39%;
+    left: 32%;
+    top: 44%;
+  }
+}
+html[data-design="orbit"][data-adaptive-theme="dark"] {
+  color-scheme: dark;
+  --bg: #191820;
+  --panel: #121119;
+  --surface: #24232e;
+  --surface-hover: #302e3a;
+  --text: #f4f2fa;
+  --muted: #b3aec3;
+  --line: #393744;
+  --edge: #3a3746;
+  --line-strong: #646070;
+  --ink: var(--cloud-3);
+  --accent-strong: var(--violet);
+  --accent-hover: var(--cloud-3);
+  --k-shadow: 0 9px 36px #0002;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) .orbit-pet .cosmic-tail {
+    transform-origin: 105px 92px;
+    animation: kos-pet-spin 1.5s ease-in-out alternate infinite;
+  }
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) .orbit-pet .pulse-light {
+    animation: flare 1.5s ease-in-out alternate infinite;
+  }
+}
+html[data-design="orbit"][data-adaptive-theme="dark"] .product-shell {
+  & .workspace .topbar {
+    background: color-mix(in srgb, var(--bg) 94%, transparent) !important;
+  }
+  & .sidebar .navigation .project-item {
+    color: var(--text);
+  }
+  & .sidebar .navigation .project-item:hover {
+    background: var(--surface-hover);
+  }
+  & .workspace .chat-mode-switch .orbit-mode-indicator {
+    background: var(--surface-hover);
+  }
+  & .workspace .chat-mode-switch button[aria-pressed="true"] {
+    color: var(--text);
+    background: transparent;
+  }
+}

@@ -9,7 +9,7 @@ import {
 } from "@cosmora/contracts";
 import { IdempotencyConflictError, type PolicyStore, type ProjectStore } from "@cosmora/db";
 import { connectorToolId, type ConnectorRegistry } from "@cosmora/tool-runtime";
-import type { McpDiscovery } from "./mcp-discovery.js";
+import { scopedOutlineAllowed, type McpDiscovery } from "./mcp-discovery.js";
 
 type Params = { projectId: string };
 type RequestReference = { request_id: string; document_id?: string };
@@ -131,6 +131,15 @@ export function registerMcpDocumentRoutes(
       })
     ]);
     registry.bindTransport(read, {
+      validateScopedExecution: (input, verdict) => {
+        const request = input as Partial<ReadInput> | null;
+        return (
+          request?.revision === options.revision() &&
+          typeof request.documentId === "string" &&
+          !!findDocument(request.documentId) &&
+          scopedOutlineAllowed(pilot, verdict)
+        );
+      },
       async execute(input, context): Promise<ReadResult> {
         const { documentId, revision } = input as ReadInput;
         const document = findDocument(documentId);

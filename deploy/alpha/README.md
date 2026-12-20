@@ -201,12 +201,57 @@ Owner-triggered stops still use their existing bound step-up recovery. Restart t
 verify authenticated health, clear execution status, disabled mock fallback and one route
 attempt before a short live request. Keep the old protected environment file for rollback.
 
-Set `GITHUB_TOKEN`, `GITHUB_REPOSITORY` and `GITHUB_OWNER_ID` in the private API `model.env`.
+For a public repository without account delegation, set `GITHUB_PUBLIC_READ=true`,
+`GITHUB_OWNER_ID` and an explicit `GITHUB_REPOSITORY=owner/repo` in the private
+API environment. Do not supply a token in this mode. This switch suppresses
+token use and all draft publication. On /github the owner can browse branches,
+open text blobs and import into a chat. GitHub status returns `read_only: true`,
+`configured: false`, with no authenticated workspace scope. Anonymous limits
+apply per outbound IP. Disable the flag and recreate the API to disconnect.
+This does not enable scheduled jobs or grant account access.
+
+For private Koscode access, mount a dedicated read-only file in the API container
+at `/run/secrets/kosmora_github_token`. Set `GITHUB_TOKEN_FILE` to that exact path,
+`GITHUB_PUBLIC_READ=false`, `GITHUB_REPOSITORY=owner/repo` and `GITHUB_OWNER_ID` in
+the private API environment. Use a single regular file, owned by root or the API user,
+readable by the API user, mode 0400 or 0600. A trailing LF or CRLF is optional.
+Do not mount the file in Web, the executor or the model runner. The legacy direct
+`GITHUB_TOKEN` setting remains available only without a file. Ambiguous or invalid
+file settings fail startup. Public read mode ignores both sources.
+Recreate the API after rotation. Verify the owner sees the intended repository
+at `/api/v1/github/status` before requesting any changes. Revoke at GitHub and
+remove the mount and file variable to disconnect. Restore the original public
+read settings and recreate the API if needed.
 The configured owner ID must match the authenticated hosted owner. Missing owner binding disables
 GitHub in production. Use a fine-grained, expiring token scoped to one repository with Contents and
 Pull requests read/write and Metadata read. No GitHub key reaches the web container or JSON status API.
 Keep process emergency stop enabled until the owner resumes the live trial; GitHub publication
 also respects this stop, while repository reads and preparing review remain available.
+
+**GitHub connection check before Koscode jobs**
+
+The optional `compose.github-file.yaml` overlay sets the private mode only
+for the API. Provide `KOSMORA_GITHUB_OWNER_ID` and `KOSMORA_GITHUB_REPOSITORY`
+to Compose and mount the dedicated file from
+`/opt/kosmora/connector-secrets/github.token`. The source must already exist.
+Remove any direct `GITHUB_TOKEN` from the API environment before using the overlay.
+Inspect the resolved service mounts privately. Apply this overlay last, after
+checking that the installed API includes `apps/api/dist/github-preflight.js`.
+
+Use an independently verified default-branch SHA for the connected repository,
+which may differ from the Kosmora deployment revision. For example, inside a
+disposable container with the intended API settings and credentials, run:
+
+```sh
+node /app/apps/api/dist/github-preflight.js private "<owner-id>" "<owner/repo>" "<40-hex-sha>"
+```
+
+Use `public` with public read mode and no secret. A nonzero exit blocks acceptance.
+The command checks the configured owner binding, repository visibility and the
+default branch tree using GET requests only. It never submits a job, writes a
+branch, or verifies a signed-in user's session. A successful check reports
+`publication: "untested"`. Validate the session separately. Any live write
+requires review and explicit approval of the patch in a disposable repository.
 
 Optional search uses `compose.search.yaml` in every Compose invocation. Create private
 `search-settings.yml` with default settings, JSON search format, a generated server secret, and an
@@ -218,3 +263,12 @@ unavailable or empty result instead of fabricating sources or changing to a paid
 
 Back up before applying migrations 0021–0024. Rollback to the previous image remains compatible
 because these migrations only add tables/columns and retain all existing records.
+
+### Optional scoped DeepWiki preview
+
+Set `KOSMORA_MCP_PUBLIC_OUTLINE=1` only for an anonymous DeepWiki endpoint
+with one pinned `KOSMORA_MCP_DEEPWIKI_REPO`, a document name, an owner,
+and a project. With this opt-in, discovery and the outline preview can satisfy
+a bare SCOPED integration grant. Project read for preview must be autonomous
+or full. Extra conditions, object scopes, arbitrary tools, and save operations
+are outside this validator. Disable the flag and restart the API to revert.

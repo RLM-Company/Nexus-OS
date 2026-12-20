@@ -8,6 +8,7 @@ import { FormaWorkbench } from "../forma/forma-workbench";
 export function GamesWorkbench(props: {
   projects: { id: string; title: string; status: string }[];
   initialProjectId: string | null;
+  onProjectsChanged?: () => void;
 }) {
   const [kind, setKind] = useState<"game_project" | "game" | "model">("game_project");
   const [project, setProject] = useState(props.initialProjectId ?? props.projects[0]?.id ?? "");

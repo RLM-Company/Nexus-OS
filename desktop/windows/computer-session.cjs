@@ -222,6 +222,50 @@ class ComputerSession {
         throw Error("COMPUTER_REFERENCE_UNSUPPORTED");
       let previousResult = recovery?.previousResult ?? "";
       let approval = null;
+      const waitForOwner = async (question, step) => {
+        state.phase = "awaiting_user";
+        state.journal?.state("paused");
+        // No observations, paid calls or native input while the owner handles
+        // login/unlock. Resume carries no text or credentials back to the model.
+        await new Promise((resolve, reject) => {
+          const cleanup = () => {
+            state.controller.signal.removeEventListener("abort", abort);
+            delete state.resume;
+          };
+          const abort = () => {
+            cleanup();
+            reject(Error("COMPUTER_SESSION_STOPPED"));
+          };
+          state.resume = () => {
+            cleanup();
+            resolve();
+          };
+          state.controller.signal.addEventListener("abort", abort, { once: true });
+          if (state.controller.signal.aborted) return abort();
+          this.notify({ phase: "awaiting_user", message: question, step: step + 1 });
+        });
+        await this.assertLive(state);
+        state.phase = "running";
+        state.journal?.state("running");
+      };
+      const challengeMessage =
+        "Пройдите проверку сайта в исходной вкладке и нажмите «Продолжить». Не повторяйте отправку формы.";
+      const pauseChallenge = async (error, step) => {
+        await this.assertLive(state);
+        approval = null;
+        state.challengeTab ??= error.tabId;
+        if (!this.allowHumanResume) {
+          outcome = "needs_user";
+          return result({ status: "needs_user", summary: challengeMessage, steps: step });
+        }
+        await waitForOwner(challengeMessage, step);
+        previousResult = JSON.stringify({
+          status: "owner_resumed",
+          instruction:
+            "Inspect the new page first. The owner handled a site challenge. Never repeat a prior submission. If the outcome is unclear ask the owner."
+        });
+        return null;
+      };
       let pendingObservation = null;
       const retryGuard = this.executionMode === "work" ? new WorkRetryGuard() : null;
       for (let step = 0; step < maxSteps; step++) {
@@ -231,8 +275,23 @@ class ComputerSession {
         for (let capture = 0; ; capture++) {
           try {
             observation = await this.driver.observe(state.controller.signal);
+            if (state.challengeTab && observation.browser?.tab_id !== state.challengeTab) {
+              outcome = "needs_user";
+              return result({
+                status: "needs_user",
+                summary: "Активная вкладка изменилась. Проверьте результат на исходной странице.",
+                steps: step
+              });
+            }
+            delete state.challengeTab;
             break;
           } catch (error) {
+            if (error.message === "BROWSER_HUMAN_REQUIRED" && error.tabId) {
+              const terminal = await pauseChallenge(error, step);
+              if (terminal) return terminal;
+              capture = -1;
+              continue;
+            }
             if (
               capture >= 3 ||
               !["COMPUTER_WINDOW_CHANGED", "COMPUTER_USER_INPUT_ACTIVE", "BROWSER_STALE"].includes(
@@ -426,30 +485,7 @@ class ComputerSession {
             outcome = "needs_user";
             return result({ status: "needs_user", summary: action.question, steps: step + 1 });
           }
-          state.phase = "awaiting_user";
-          state.journal?.state("paused");
-          // No observations, paid calls or native input while the owner handles
-          // login/unlock. Resume carries no text or credentials back to the model.
-          await new Promise((resolve, reject) => {
-            const cleanup = () => {
-              state.controller.signal.removeEventListener("abort", abort);
-              delete state.resume;
-            };
-            const abort = () => {
-              cleanup();
-              reject(Error("COMPUTER_SESSION_STOPPED"));
-            };
-            state.resume = () => {
-              cleanup();
-              resolve();
-            };
-            state.controller.signal.addEventListener("abort", abort, { once: true });
-            if (state.controller.signal.aborted) return abort();
-            this.notify({ phase: "awaiting_user", message: action.question, step: step + 1 });
-          });
-          await this.assertLive(state);
-          state.phase = "running";
-          state.journal?.state("running");
+          await waitForOwner(action.question, step);
           previousResult = JSON.stringify({
             status: "owner_resumed",
             instruction:
@@ -499,6 +535,12 @@ class ComputerSession {
             try {
               fresh = await this.driver.observe(state.controller.signal);
             } catch (error) {
+              if (error.message === "BROWSER_HUMAN_REQUIRED" && error.tabId) {
+                state.journal?.mark(step + 1, "not_executed");
+                const terminal = await pauseChallenge(error, step);
+                if (terminal) return terminal;
+                continue;
+              }
               if (error.message !== "BROWSER_STALE") throw error;
               state.journal?.mark(step + 1, "not_executed");
               previousResult = JSON.stringify({
@@ -604,6 +646,12 @@ class ComputerSession {
           pendingObservation = step + 1;
           previousResult = serializeToolResult(response, action.kind);
         } catch (error) {
+          if (error.message === "BROWSER_HUMAN_REQUIRED" && error.tabId) {
+            state.journal?.mark(step + 1, "not_executed");
+            const terminal = await pauseChallenge(error, step);
+            if (terminal) return terminal;
+            continue;
+          }
           const knownWorkspaceRejection = [
             "WORKSPACE_VERSION_CONFLICT",
             "WORKSPACE_RANGE_INVALID",

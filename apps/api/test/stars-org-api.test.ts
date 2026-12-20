@@ -32,7 +32,10 @@ const setup = async () => {
       save: (value: unknown) => value
     } as never,
     orgStore: new StarsOrgStore(db.sqlite),
-    identityFor: () => identity
+    identityFor: (request) =>
+      request.headers["x-fixture-actor"] === "sub"
+        ? { ...identity, actor_id: "sub", actor_kind: "agent" }
+        : identity
   });
   return { app };
 };
@@ -51,12 +54,15 @@ const node = (
   status: "active",
   effective_from: "2026-11-27T10:00:00.000Z"
 });
-const send = (app: FastifyInstance, url: string, body?: unknown) =>
+const send = (app: FastifyInstance, url: string, body?: unknown, actor?: "sub") =>
   app.inject({
     method: body === undefined ? "GET" : "POST",
     url,
     ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
-    headers: body === undefined ? {} : { "content-type": "application/json" }
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(actor ? { "x-fixture-actor": actor } : {})
+    }
   });
 
 describe("Stars org HTTP lifecycle", () => {
@@ -95,5 +101,61 @@ describe("Stars org HTTP lifecycle", () => {
     });
     expect(duplicate.statusCode).toBe(422);
     expect(duplicate.json<{ error: { code: string } }>().error.code).toBe("DOUBLE_OWNER");
+  });
+
+  it("denies a manager reparenting a sibling team's agent but permits own direct edits", async () => {
+    const { app } = await setup();
+    const base = "/api/v1/stars/org/team-scope";
+    const own = node("own", "executor", "sub", ["delivery"], []);
+    const foreign = node("foreign", "executor", "other", ["delivery"], []);
+    const created = await send(app, base, {
+      nodes: [
+        node("chief", "chief", null, ["*"], ["p1", "p2"]),
+        node("sub", "submanager", "chief", ["delivery"], ["p1"]),
+        node("other", "submanager", "chief", ["delivery"], ["p2"]),
+        own,
+        foreign
+      ]
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const original = (await send(app, base)).json<{
+      version: number;
+      nodes: Array<{ id: string; manager_id: string | null }>;
+    }>();
+    const stolen = { ...foreign, manager_id: "sub" };
+    const denied = await send(
+      app,
+      base + "/change",
+      {
+        expected_version: original.version,
+        changes: [{ op: "update", node: stolen }]
+      },
+      "sub"
+    );
+    expect(denied.statusCode, denied.body).toBe(403);
+    expect(denied.json<{ error: { code: string } }>().error.code).toBe("STARS_ORG_CHANGE_DENIED");
+    expect((await send(app, base)).json()).toEqual(original);
+
+    const allowed = await send(
+      app,
+      base + "/change",
+      {
+        expected_version: original.version,
+        changes: [{ op: "update", node: { ...own, status: "paused" } }]
+      },
+      "sub"
+    );
+    expect(allowed.statusCode, allowed.body).toBe(200);
+    expect(allowed.json<{ version: number }>().version).toBe(original.version + 1);
+
+    // Reassignment remains an explicit owner action.
+    const reassigned = await send(app, base + "/change", {
+      expected_version: original.version + 1,
+      changes: [{ op: "update", node: stolen }]
+    });
+    expect(reassigned.statusCode, reassigned.body).toBe(200);
+    expect(reassigned.json<{ nodes: Array<{ id: string; manager_id: string }> }>().nodes).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "foreign", manager_id: "sub" })])
+    );
   });
 });

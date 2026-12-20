@@ -1,4 +1,5 @@
 "use client";
+import { OrbitSelect } from "../ui/orbit-select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./personal-settings.module.css";
 
@@ -189,25 +190,25 @@ export function ScheduledDispatches() {
       <div className={styles.scheduleForm}>
         <label>
           Тип
-          <select value={kind} onChange={(e) => setKind(e.target.value as Dispatch["kind"])}>
+          <OrbitSelect value={kind} onChange={(e) => setKind(e.target.value as Dispatch["kind"])}>
             {(Object.keys(KIND_LABEL) as Dispatch["kind"][]).map((key) => (
               <option key={key} value={key}>
                 {KIND_LABEL[key]}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         {kind === "message" && (
           <label>
             Исполнение
-            <select
+            <OrbitSelect
               value={automatic}
               onChange={(e) => setAutomatic(e.target.value as typeof automatic)}
             >
               <option value="manual">Подготовить к ручной отправке</option>
               <option value="chat">Автоматический запрос к ИИ</option>
               <option value="reminder">Напоминание без ИИ</option>
-            </select>
+            </OrbitSelect>
           </label>
         )}
         {kind === "message" && automatic !== "manual" && (
@@ -291,7 +292,7 @@ export function ScheduledDispatches() {
         )}
         <label>
           Повтор
-          <select
+          <OrbitSelect
             disabled={kind === "message" && automatic !== "manual" && (repeatInterval || watchCI)}
             value={mode}
             onChange={(e) => setMode(e.target.value as Dispatch["mode"])}
@@ -301,7 +302,7 @@ export function ScheduledDispatches() {
                 {MODE_LABEL[key]}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Когда

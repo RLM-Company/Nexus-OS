@@ -65,7 +65,7 @@ test("Kosmora and Work share navigation; Koscode isolates its chats and includes
   await page
     .getByLabel("Сообщение Kosmora", { exact: true })
     .fill("Сохранить черновик при смене режима");
-  await mode(page, "Koswork");
+  await mode(page, "Work");
   await expect(sidebar).toHaveAttribute("data-space", "kosmora");
   await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toHaveValue(
     "Сохранить черновик при смене режима"
@@ -155,7 +155,7 @@ test("model and effort picker persists the effort and fits mobile; Studio routes
   const slider = page.getByRole("slider", { name: "Уровень усилий" });
   await slider.focus();
   await slider.press("End");
-  await expect(slider).toHaveAttribute("aria-valuetext", "Высокие");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Высокое");
   await expect(slider).toBeEnabled();
   expect(effort).toBe("high");
   await page.screenshot({ path: "../../qa/targeted-model-desktop.png" });
@@ -168,10 +168,8 @@ test("model and effort picker persists the effort and fits mobile; Studio routes
   await page.getByLabel("Выбор модели", { exact: true }).press("Escape");
   await page.goto("/?mode=kosmora");
   await expect(page.getByLabel("Сообщение Kosmora", { exact: true })).toBeEnabled();
-  await page
-    .getByRole("navigation", { name: "Мобильная навигация" })
-    .getByRole("button", { name: "Студия", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Добавить в чат" }).click();
+  await page.locator(".composer-skills").getByRole("button", { name: "Анализ файлов" }).click();
   await expect(page).toHaveURL(/surface=files/);
   expect(new URL(page.url()).searchParams.has("mode")).toBe(false);
   await page.reload();

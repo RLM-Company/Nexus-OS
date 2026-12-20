@@ -27,6 +27,10 @@ const compile = (source, target) => {
 };
 try {
   writeFileSync(join(temp, "package.json"), '{"type":"module"}');
+  compile(
+    "apps/api/src/account-settings/communication-preferences.ts",
+    "communication-preferences.js"
+  );
   compile("apps/api/src/account-settings/account-store.ts", "account-store.js");
   compile("apps/api/src/account-settings/migration.ts", "migration.js");
   compile("apps/api/src/account-settings/privacy/archive.ts", "archive.js");
@@ -57,7 +61,7 @@ try {
     assert.equal(applied.length, journal.entries.length);
     assert.deepEqual(
       journal.entries.filter((x) => x.idx >= 25).map((x) => x.idx),
-      [25, 26, 27, 28, 30, 31, 32, 34, 35]
+      [25, 26, 27, 28, 30, 31, 32, 34, 35, 138]
     );
     assert.equal(sqlite.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   });

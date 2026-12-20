@@ -61,19 +61,24 @@ function createTabOwnership({ now = Date.now } = {}) {
   /** Serialize screen actions per tab; independent tabs do not block each other. */
   function enqueue(tabId, owner, claimant, action, run) {
     assertOwner(tabId, owner, claimant);
+    const original = tabs.get(tabId);
     const prior = queues.get(tabId) ?? Promise.resolve();
     const next = prior.then(async () => {
+      if (tabs.get(tabId) !== original) throw new TabOwnershipError("BROWSER_STALE");
       assertOwner(tabId, owner, claimant);
       const result = await run();
-      const state = ensure(tabId);
+      if (tabs.get(tabId) !== original) throw new TabOwnershipError("BROWSER_STALE");
+      assertOwner(tabId, owner, claimant);
+      const state = original;
       state.generation++;
       state.at = now();
       return { action, result, generation: state.generation };
     });
-    queues.set(
-      tabId,
-      next.catch(() => {})
-    );
+    const clear = () => {
+      if (queues.get(tabId) === tail) queues.delete(tabId);
+    };
+    const tail = next.then(clear, clear);
+    queues.set(tabId, tail);
     return next;
   }
   function pending(tabId) {

@@ -30,6 +30,11 @@ function createKosworkBrowser({
   const channel = executionMode === "work" ? "koswork:work" : "koswork:browser";
   const stepLimit = executionMode === "work" ? 90 : 30;
   const resultRelay = createWorkResultRelay();
+  // One native cursor per browser. Queue distinct Stars nodes, never duplicate
+  // an outstanding submission. A stop invalidates queued grants as well.
+  const starsJobs = new Map();
+  let starsTail = Promise.resolve();
+
   let showQueue = Promise.resolve();
   let shortcutHeld = false;
   function releaseShortcut() {
@@ -89,6 +94,26 @@ function createKosworkBrowser({
       window.webContents.send(channel + "-state", { ...state(), ...value });
   };
   const same = (a, b) => !!a && !!b && a.origin === b.origin && a.owner === b.owner;
+  async function runSession(value, context, resultTicket = null) {
+    const ownedRunner = runner;
+    if (
+      !globalShortcut.register("CommandOrControl+Alt+Shift+K", () => {
+        if (runner === ownedRunner) stop();
+        else ownedRunner.stop();
+      })
+    )
+      throw Error("COMPUTER_STOP_SHORTCUT_UNAVAILABLE");
+    shortcutHeld = true;
+    const running = ownedRunner.run({
+      ...value,
+      maxSteps: stepLimit,
+      expectedContext: context,
+      ...(resultTicket ? { resultTicket } : {})
+    });
+
+    tell();
+    return running;
+  }
   async function authorize(e, signal) {
     const revision = epoch,
       context = bound,
@@ -111,6 +136,8 @@ function createKosworkBrowser({
   });
   function stop() {
     resultRelay.cancel();
+    for (const job of starsJobs.values()) job.cancel();
+    starsJobs.clear();
     epoch++;
     selection?.abort();
     runner?.stop();
@@ -221,6 +248,7 @@ function createKosworkBrowser({
       context,
       takeover: () => {
         if (window === ownedWindow && runner?.active) {
+          if (runner.active.phase === "awaiting_user" && runner.active.challengeTab) return;
           stop();
           notice = "Управление у вас. Для новой задачи потребуется новое разрешение.";
           tell();
@@ -648,21 +676,7 @@ function createKosworkBrowser({
               document: binding.document
             }
           : null;
-        const ownedRunner = runner;
-        if (
-          !globalShortcut.register("CommandOrControl+Alt+Shift+K", () => {
-            if (runner === ownedRunner) stop();
-            else ownedRunner.stop();
-          })
-        )
-          throw Error("COMPUTER_STOP_SHORTCUT_UNAVAILABLE");
-        shortcutHeld = true;
-        const result = await ownedRunner.run({
-          ...value,
-          maxSteps: stepLimit,
-          expectedContext: context,
-          ...(resultTicket ? { resultTicket } : {})
-        });
+        const result = await runSession(value, context, resultTicket);
         resultRelay.finish(completion, result);
         tell();
         return result;
@@ -723,6 +737,235 @@ function createKosworkBrowser({
   });
   return {
     show,
+    async starsRun(context, input, current) {
+      const { mission, agent, goal } = input;
+      if (
+        ![mission, agent].every((v) => typeof v === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(v)) ||
+        typeof goal !== "string" ||
+        !goal.trim() ||
+        goal.length > 4000
+      )
+        return { status: "invalid" };
+      const key = JSON.stringify([mission, agent]);
+      if (starsJobs.has(key) || starsJobs.size >= 8) return { status: "busy" };
+      const revision = epoch,
+        owned = window;
+      const valid = () =>
+        epoch === revision && owned === window && same(bound, context) && current();
+      if (!valid()) return { status: "cancelled" };
+      let cancel;
+      const stopped = new Promise((resolve) => {
+        cancel = () => resolve({ status: "cancelled" });
+      });
+      const job = { cancel };
+      starsJobs.set(key, job);
+      const next = starsTail
+        .then(() =>
+          valid()
+            ? this.runStarsNode(context, { mission, agent, goal }, valid)
+            : { status: "cancelled" }
+        )
+        .finally(() => {
+          if (starsJobs.get(key) === job) starsJobs.delete(key);
+        });
+      starsTail = next.catch(() => {});
+      return Promise.race([next, stopped]);
+    },
+    async runStarsNode(context, input, current) {
+      const { mission, agent, goal } = input;
+      if (
+        executionMode !== "browser" ||
+        ![mission, agent].every((x) => typeof x === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(x)) ||
+        typeof goal !== "string" ||
+        !goal.trim() ||
+        goal.length > 4000
+      )
+        return { status: "invalid" };
+      if (pending || correctionPending || runner?.active || taskGate?.busy)
+        return { status: "busy" };
+      const revision = epoch,
+        owned = window;
+      const valid = () =>
+        current() && owned === window && epoch === revision && same(context, bound);
+      if (!valid()) return { status: "cancelled" };
+      let binding;
+      const target = async () => {
+        const data = await planner.request("/api/v1/stars/missions/" + mission, {
+          expected: context
+        });
+        const runtime = data.execution_status;
+        const member = runtime
+          ? runtime.nodes?.find((n) => n.id === agent)
+          : data.agents?.find((a) => a.id === agent);
+        if (
+          data.id !== mission ||
+          data.project_role ||
+          !member ||
+          ["completed", "cancelled", "failed", "replaced"].includes(member.status)
+        )
+          return null;
+        const prerequisites = runtime ? member.depends_on : data.dependencies?.[agent];
+        const participants = runtime?.nodes ?? data.agents;
+        if (
+          ["completed", "cancelled", "failed", "paused"].includes(runtime?.status ?? data.stage) ||
+          (prerequisites ?? []).some(
+            (id) => !participants.some((n) => n.id === id && n.status === "completed")
+          )
+        )
+          return null;
+        const fingerprint = JSON.stringify([
+          runtime?.graph_id,
+          member.assignee,
+          member.attempt,
+          member.goal,
+          member.task,
+          prerequisites
+        ]);
+        if (binding !== undefined && binding !== fingerprint) return null;
+        binding = fingerprint;
+        return runtime?.project_id ?? data.team_scope;
+      };
+      pending = true;
+      try {
+        const project = await target();
+        if (!project || !valid() || !(await this.canReturnResult(context, project)) || !valid())
+          return { status: "unavailable" };
+        if (taskGate?.busy) return { status: "busy" };
+        const result = await runSession(
+          { project, goal: "Stars · " + mission + " / " + agent + "\n" + goal.trim() },
+          context
+        );
+        if (!valid()) return { status: "cancelled" };
+        const outcome = require("../work-result.cjs").projectWorkOutcome(result);
+        if (!outcome.summary)
+          return { status: outcome.status === "completed" ? "local" : outcome.status };
+        const consent = await dialog.showMessageBox(owned, {
+          type: "question",
+          message: "Вернуть отчёт в Stars для " + agent + "?",
+          detail: outcome.summary,
+          buttons: ["Оставить в браузере", "Передать в Stars"],
+          defaultId: 0,
+          cancelId: 0
+        });
+        if (
+          consent.response !== 1 ||
+          !valid() ||
+          (await target()) !== project ||
+          !(await this.canReturnResult(context, project)) ||
+          !valid()
+        )
+          return { status: "local" };
+        return { status: "report", excerpt: outcome.summary };
+      } catch (error) {
+        return {
+          status: ["COMPUTER_CANCELLED", "COMPUTER_SESSION_STOPPED"].includes(error.message)
+            ? "cancelled"
+            : "failed"
+        };
+      } finally {
+        pending = false;
+        releaseShortcut();
+        if (window === owned) tell();
+      }
+    },
+    async starsExcerpt(context, mission, agent, current) {
+      if (![mission, agent].every((x) => typeof x === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(x)))
+        return { status: "invalid" };
+      if (pending || runner?.active || !same(context, bound) || !current())
+        return { status: "busy" };
+      const owned = window,
+        revision = epoch,
+        source = engine;
+      const snapshot = structuredClone(source.state().tabs);
+      const choices = snapshot.filter((t) => t.loaded && !t.loading && safeUrl(t.url));
+      if (!choices.length) return { status: "empty" };
+      pending = true;
+      const controller = (selection = new AbortController());
+      async function check() {
+        const user = await identity();
+        if (
+          !same(context, user) ||
+          owned !== window ||
+          epoch !== revision ||
+          source !== engine ||
+          controller.signal.aborted ||
+          !current()
+        )
+          throw Error("COMPUTER_CANCELLED");
+      }
+      try {
+        await check();
+        const pick = await dialog.showMessageBox(owned, {
+          type: "question",
+          message: "Выберите вкладку для Stars",
+          detail:
+            "Агент " +
+            agent +
+            " · миссия " +
+            mission +
+            ". Сначала откроется локальный предпросмотр.",
+          buttons: [
+            "Отмена",
+            ...choices.map(
+              (t) =>
+                new URL(t.url).hostname + " · " + t.title.slice(0, 36).replace(/[\p{C}&]/gu, "")
+            )
+          ],
+          defaultId: 0,
+          cancelId: 0
+        });
+        await check();
+        const tab = choices[pick.response - 1];
+        if (!tab) return { status: "cancelled" };
+        const unchanged = () =>
+          source
+            .state()
+            .tabs.some(
+              (t) =>
+                t.id === tab.id &&
+                t.generation === tab.generation &&
+                t.url === tab.url &&
+                t.loaded &&
+                !t.loading
+            );
+        if (!unchanged()) return { status: "changed" };
+        // Manual preview only. This never creates a mission receipt or an agent grant.
+        const read = source.tabReader(tab.id, controller.signal);
+        const result = await read({
+          kind: "browser_read_text",
+          offset_utf16: 0,
+          expected_version: null
+        });
+        const text = result.content
+          .slice(0, 1200)
+          .toWellFormed()
+          .replace(/[\p{C}]+/gu, " ")
+          .trim();
+        await check();
+        if (!unchanged()) return { status: "changed" };
+        if (!text) return { status: "no_text" };
+        const excerpt = "Источник " + new URL(tab.url).origin + " (выдержка сайта): «" + text + "»";
+        const answer = await dialog.showMessageBox(owned, {
+          type: "question",
+          message: "Передать этот текст в Stars для " + agent + "?",
+          detail: excerpt,
+          buttons: ["Отмена", "Передать в предпросмотр Stars"],
+          defaultId: 0,
+          cancelId: 0
+        });
+        await check();
+        if (answer.response !== 1 || !unchanged()) return { status: "cancelled" };
+        return { status: "ready", excerpt };
+      } catch (error) {
+        return { status: error.message === "BROWSER_HUMAN_REQUIRED" ? "challenge" : "cancelled" };
+      } finally {
+        controller.abort();
+        if (selection === controller) {
+          selection = null;
+          pending = false;
+        }
+      }
+    },
     async canReturnResult(context, project) {
       const owned = window,
         revision = epoch;

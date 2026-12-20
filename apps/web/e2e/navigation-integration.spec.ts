@@ -181,7 +181,7 @@ test("OAuth consent returns to the originating tab once, then chat access and di
     chat = false;
     return route.fulfill({ json: { state: "disconnected" } });
   });
-  await page.goto("/?surface=apps");
+  await page.goto("/?surface=apps&integration_view=services");
   const accounts = page.getByRole("region", { name: "Аккаунты сервисов", exact: true });
   await accounts.getByRole("button", { name: "Подключить Gmail", exact: true }).click();
   await expect(page).toHaveURL(/https:\/\/accounts.google.com\//);
@@ -269,8 +269,10 @@ test("integrations show the discovered MCP tool catalog and journal operation", 
       }
     });
   });
-  await page.goto("/?surface=apps");
-  await expect(page.getByLabel("Проект для интеграций")).toHaveValue(projectId);
+  await page.goto("/?surface=apps&integration_view=mcp");
+  await expect(
+    page.getByRole("combobox", { name: "Проект для интеграций" }).locator("..").locator("select")
+  ).toHaveValue(projectId);
   const panel = page.getByRole("region", { name: "MCP", exact: true });
   await panel.getByRole("button", { name: "Проверить MCP и показать инструменты" }).click();
   await expect(panel.getByText("read_fixture", { exact: true })).toBeVisible();
@@ -311,7 +313,7 @@ test("approved MCP calls wait for confirmation and preserve one request across r
       });
     }
   );
-  await page.goto("/?surface=apps");
+  await page.goto("/?surface=apps&integration_view=mcp");
   const panel = page.getByRole("region", { name: "Инструменты сервиса", exact: true });
   await panel.getByLabel("Аргументы JSON").fill('{"title":"Тестовая задача"}');
   await panel.getByRole("button", { name: "Выполнить операцию", exact: true }).click();
@@ -374,7 +376,7 @@ test("native service search is explicit, escapes supplier text and fits mobile",
       });
     }
   );
-  await page.goto("/?surface=apps");
+  await page.goto("/?surface=apps&integration_view=services");
   const services = page.getByRole("region", { name: "Подключения сервисов проекта", exact: true });
   await expect(services).toContainText("Доступ настроен");
   expect((await services.boundingBox())!.width).toBeGreaterThan(200);
@@ -411,7 +413,7 @@ test("planned directory entries never pretend to be connected or expose a launch
   const card = page
     .getByRole("article")
     .filter({ has: page.getByRole("heading", { name: "Figma", exact: true }) });
-  await expect(card).toContainText("Неподдерживаемое");
+  await expect(card).toContainText("В планах");
   await expect(card.getByRole("button")).toHaveCount(0);
   await expect(card.getByRole("link")).toHaveCount(0);
   await page.getByRole("button", { name: "Доступные", exact: true }).click();
@@ -605,13 +607,15 @@ test("imports a reviewed MCP document and explains access loss", async ({ page }
       json: { status: "EXECUTED", operation_id: id, version: 3, copy_name: "report-mcp-1.txt" }
     });
   });
-  await page.goto("/?surface=apps");
-  const selector = page.getByLabel("Документ для импорта");
-  await selector.selectOption(notes);
+  await page.goto("/?surface=apps&integration_view=mcp");
+  const selector = page.getByRole("combobox", { name: "Документ для импорта" });
+  await selector.click();
+  await page.getByRole("option", { name: /notes\.txt/ }).click();
   const document = page.getByRole("region", { name: "Документ MCP", exact: true });
   await document.getByRole("button", { name: "Предпросмотр документа" }).click();
   await expect(document).toContainText("Отдельные заметки.");
-  await selector.selectOption(report);
+  await selector.click();
+  await page.getByRole("option", { name: /report\.txt/ }).click();
   await expect(
     document.getByRole("button", { name: "Подтвердить сохранение в материалы" })
   ).toHaveCount(0);
@@ -751,6 +755,7 @@ test("renames a project, keeps pins and restores title on reload with one PATCH"
   const { writes } = await fixture(page);
   await page.goto(`/?project=${projectId}&view=project`);
   const panel = page.getByRole("tabpanel", { name: "Проект", exact: true });
+  await panel.getByRole("button", { name: "Переименовать проект" }).click();
   await panel.getByLabel("Название проекта", { exact: true }).fill("Новое название проекта");
   await panel.getByRole("button", { name: "Сохранить", exact: true }).click();
   await expect(page.locator(".topbar h1")).toHaveText("Новое название проекта");
@@ -875,7 +880,7 @@ for (const [service, app, title, inputLabel, effect] of [
       status = "observed";
       return route.fulfill({ json: receipt() });
     });
-    await page.goto("/?surface=apps");
+    await page.goto("/?surface=apps&integration_view=services");
     const journal = page.locator("details").filter({ has: page.getByText(title, { exact: true }) });
     await journal.locator("summary").click();
     await journal.getByLabel(inputLabel).fill("mail_123");
@@ -883,7 +888,10 @@ for (const [service, app, title, inputLabel, effect] of [
     const confirm = journal.getByRole("button", { name: "Подтвердить изменение" });
     await expect(confirm).toBeEnabled();
     expect(confirms).toBe(0);
-    await journal.getByLabel("Новое состояние").selectOption("false");
+    await journal.getByRole("combobox", { name: "Новое состояние" }).click();
+    await page
+      .getByRole("option", { name: service === "gmail" ? "без звезды" : "свободен", exact: true })
+      .click();
     await expect(confirm).toBeDisabled();
     await journal.getByRole("button", { name: "Предпросмотр изменения" }).click();
     await expect(confirm).toBeEnabled();
@@ -997,7 +1005,7 @@ test("MCP access stays revoked after reload and its journal link remains availab
     changes++;
     return route.fulfill({ json: { configured: connected } });
   });
-  await page.goto("/?surface=apps");
+  await page.goto("/?surface=apps&integration_view=mcp");
   const panel = page.getByRole("region", { name: "MCP", exact: true });
   await panel.getByRole("button", { name: "Отозвать доступ MCP" }).click();
   await expect(panel).toContainText("Доступ MCP для проекта отозван.");
@@ -1015,4 +1023,50 @@ test("MCP access stays revoked after reload and its journal link remains availab
     panel.getByRole("button", { name: "Проверить MCP и показать инструменты" })
   ).toBeVisible();
   expect(changes).toBe(2);
+});
+
+test("Kosmora rail aligns icons and labels including actual chats and projects", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1366, height: 880 });
+  await fixture(page);
+  await expect(page.locator("#sidebar-project-list .project-item").first()).toBeVisible();
+  await expect(page.locator(".sidebar .chat-item").first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [268, 224, 344]) {
+    await page
+      .locator(".product-shell")
+      .evaluate((el, w) => el.style.setProperty("--sidebar-width", w + "px"), width);
+    await page.screenshot({ path: "../../qa/rail-" + width + ".png" });
+    const points = await page
+      .locator(
+        ".sidebar :is(.brand,.new-project,.sidebar-section-toggle,.sidebar-tool,.sidebar-create-project,.project-item,.account-trigger,.k-stars)"
+      )
+      .evaluateAll((rows) =>
+        rows
+          .filter((row) => row.clientWidth)
+          .map((row) => {
+            const glyph = row.querySelector("svg,.avatar")!.getBoundingClientRect();
+            const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+            let start = 0;
+            while (walker.nextNode()) {
+              const n = walker.currentNode;
+              if (!n.textContent?.trim()) continue;
+              const rect = new Range();
+              rect.selectNode(n);
+              if (rect.getBoundingClientRect().width) {
+                start = rect.getBoundingClientRect().left;
+                break;
+              }
+            }
+            return { label: row.className, icon: glyph.x + glyph.width / 2, text: start };
+          })
+      );
+    for (const k of ["icon", "text"] as const) {
+      const values = points.map((row) => row[k]);
+      expect
+        .soft(Math.max(...values) - Math.min(...values), JSON.stringify(points))
+        .toBeLessThanOrEqual(1);
+    }
+  }
 });

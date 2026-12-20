@@ -84,9 +84,11 @@ async function fixture(options = {}) {
         await options.onFetch?.(url, state);
         return new Response(
           JSON.stringify(
-            url.endsWith("/privacy")
-              ? { lifecycle: state.lifecycle }
-              : { items: [{ id: "project", title: "Project", status: "ACTIVE" }] }
+            url.includes("/stars/missions/")
+              ? options.mission
+              : url.endsWith("/privacy")
+                ? { lifecycle: state.lifecycle }
+                : { items: [{ id: "project", title: "Project", status: "ACTIVE" }] }
           ),
           { headers: { "content-type": "application/json" } }
         );
@@ -116,7 +118,10 @@ async function fixture(options = {}) {
       },
       stop() {}
     }),
-    createEngine: () => engine,
+    createEngine: ({ takeover }) => {
+      engine.takeControl = takeover;
+      return engine;
+    },
     createRunner: (input) => {
       runnerOptions = input;
       return (runner = {
@@ -128,7 +133,8 @@ async function fixture(options = {}) {
         resume: () => true,
         run: async (args) => {
           calls.push({ run: args });
-          return { status: "completed" };
+          if (options.run) return options.run(args);
+          return options.result ?? { status: "completed" };
         }
       });
     }
@@ -140,6 +146,8 @@ async function fixture(options = {}) {
     calls,
     state,
     window,
+    engine,
+    takeover: () => engine.takeControl(),
     runnerOptions,
     get runner() {
       return runner;
@@ -411,4 +419,153 @@ test("stop and concurrent correction approval cannot commit a late mutation", as
   assert.equal(saved, 0);
   assert.equal((await f.invoke("correction", { taskId: id })).revision, revision);
   f.browser.invalidate();
+});
+
+test("challenge permits human input only during the explicit pause and stop still wins", async () => {
+  const f = await fixture({ mode: "work" });
+  f.runner.active = { phase: "awaiting_user", challengeTab: "one" };
+  f.takeover();
+  assert.ok(f.runner.active);
+  await f.invoke("stop");
+  assert.equal(f.runner.active, null);
+  f.runner.active = { phase: "running", challengeTab: "one" };
+  f.takeover();
+  assert.equal(f.runner.active, null);
+});
+
+test("Stars excerpt requires local preview, same identity, same tab and explicit approval", async () => {
+  for (const scenario of ["ready", "cancel", "changed", "reload", "account", "challenge", "stop"]) {
+    let dialogs = 0;
+    const tab = {
+      id: "a",
+      title: "Docs",
+      loaded: true,
+      url: "https://example.org/guide?private=hidden"
+    };
+    const f = await fixture({
+      onDialog: (options, state) => {
+        dialogs++;
+        assert.equal(options.cancelId, 0);
+        assert.equal(JSON.stringify(options).includes("private=hidden"), false);
+        if (dialogs === 2) {
+          assert.match(options.detail, /Example text/);
+          if (scenario === "account") state.context = { ...state.context, owner: "changed" };
+          if (scenario === "reload") tab.generation = 2;
+          if (scenario === "changed") tab.url = "https://example.org/new";
+          if (scenario === "stop") f.browser.stop();
+        }
+        return { response: dialogs === 2 && scenario === "cancel" ? 0 : 1 };
+      }
+    });
+    f.engine.state = () => ({ tabs: [tab] });
+    f.engine.tabReader = (id, signal) => async (action) => {
+      assert.equal(id, "a");
+      assert.equal(signal.aborted, false);
+      assert.equal(action.kind, "browser_read_text");
+      if (scenario === "challenge") throw Error("BROWSER_HUMAN_REQUIRED");
+      return { content: "Example text" };
+    };
+    const reply = await f.browser.starsExcerpt(f.state.context, "mission", "agent", () => true);
+    if (scenario === "ready") assert.match(reply.excerpt, /Example text/);
+    else assert.deepEqual(reply, { status: scenario === "challenge" ? "challenge" : "cancelled" });
+    assert.equal(dialogs, scenario === "challenge" ? 1 : 2);
+  }
+});
+
+test("Stars runs the authorized browser task once and releases only an approved report", async () => {
+  for (const mode of [
+    "report",
+    "deny",
+    "revoked",
+    "foreign",
+    "editor",
+    "replaced",
+    "stopped",
+    "step"
+  ]) {
+    const mission = { id: "m", team_scope: "project", agents: [{ id: "a", status: "active" }] };
+    if (mode === "step")
+      mission.execution_status = { project_id: "project", nodes: [{ id: "a", status: "pending" }] };
+    if (mode === "foreign") mission.team_scope = "other";
+    if (mode === "editor") mission.project_role = "editor";
+    if (mode === "replaced") mission.agents[0].status = "replaced";
+    const f = await fixture({
+      mission,
+      result: { status: "completed", summary: "Verified result" },
+      onDialog: () => {
+        if (mode === "revoked") mission.project_role = "viewer";
+        if (mode === "stopped") f.browser.stop();
+        return { response: mode === "deny" ? 0 : 1 };
+      }
+    });
+    const result = await f.browser.starsRun(
+      f.state.context,
+      { mission: "m", agent: "a", goal: "Read a page" },
+      () => true
+    );
+    const runs = f.calls.filter((x) => x.run);
+    if (["foreign", "editor", "replaced"].includes(mode)) {
+      assert.equal(runs.length, 0);
+      assert.equal(result.status, "unavailable");
+      continue;
+    }
+    assert.equal(runs.length, 1, mode + JSON.stringify(result));
+    assert.equal(runs[0].run.project, "project");
+    assert.match(runs[0].run.goal, /Read a page/);
+    if (["report", "step"].includes(mode))
+      assert.deepEqual(result, { status: "report", excerpt: "Verified result" });
+    else assert.equal(result.excerpt, undefined);
+  }
+});
+
+test("Stars serializes shared cursor, rejects duplicates and rechecks queued assignments", async () => {
+  for (const scenario of ["next", "stop", "replace", "dependency", "paused", "legacy"]) {
+    const entered = Promise.withResolvers(),
+      finish = Promise.withResolvers();
+    const mission = {
+      id: "m",
+      execution_status: {
+        project_id: "project",
+        nodes: [
+          { id: "a", status: "pending" },
+          { id: "b", status: "pending" }
+        ]
+      }
+    };
+    const f = await fixture({
+      mission,
+      run: async () => {
+        entered.resolve();
+        await finish.promise;
+        return { status: "completed" };
+      }
+    });
+    const start = (agent) =>
+      f.browser.starsRun(
+        f.state.context,
+        { mission: "m", agent, goal: "read " + agent },
+        () => true
+      );
+    const a = start("a");
+    await entered.promise;
+    const b = start("b");
+    assert.equal((await start("b")).status, "busy");
+    assert.equal(f.calls.filter((c) => c.run).length, 1);
+    if (scenario === "stop") f.browser.stop();
+    if (scenario === "paused") mission.execution_status.status = "paused";
+    if (scenario === "legacy") {
+      mission.agents = mission.execution_status.nodes;
+      delete mission.execution_status;
+      mission.dependencies = { b: ["a"] };
+    }
+    if (scenario === "replace") mission.execution_status.nodes[1].status = "replaced";
+    if (scenario === "dependency") mission.execution_status.nodes[1].depends_on = ["a"];
+    finish.resolve();
+    await a;
+    assert.equal(
+      (await b).status,
+      scenario === "next" ? "local" : scenario === "stop" ? "cancelled" : "unavailable"
+    );
+    assert.equal(f.calls.filter((c) => c.run).length, scenario === "next" ? 2 : 1);
+  }
 });

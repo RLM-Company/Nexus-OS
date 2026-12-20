@@ -41,7 +41,7 @@ export function delegateMission(
   projectId: string,
   zoneByAgent: Record<string, string>
 ): DelegationPlan {
-  const manager = accountableManager(org, projectId);
+  const manager = mission.team_scope === org.team_scope ? accountableManager(org, projectId) : null;
   const nodes: DelegatedNode[] = [];
   const skipped: DelegationPlan["skipped"] = [];
   const prefix = briefLine(mission);
@@ -63,19 +63,53 @@ export function delegateMission(
       skipped.push({ agent_id: member.id, reason: "Неизвестная зависимость в поручении." });
       continue;
     }
+    // Approved permanent agent instructions reach the actual Work DAG input.
+    // This is how a saved profile parameter affects execution rather than only
+    // being persisted. The slice keeps the bounded WorkDagNodeInput goal valid.
+    const baseParts = [prefix, `Задача: ${member.task}`, `Зона: ${zone}`].filter(Boolean);
+    const approved = assignee.agent_config?.instructions?.trim();
+    const marker = "\nИнструкции агента: ";
+    // The goal is a bounded WorkDagNodeInput (4000). Truncate the base first,
+    // then fill the remainder with approved instructions: never exceed the
+    // limit and never emit an empty or dangling instruction marker.
+    const room = approved ? 4000 - marker.length : 4000;
+    const base = baseParts.join("\n").slice(0, Math.max(1, room));
+    const instructions = approved
+      ? approved.slice(0, Math.max(0, 4000 - base.length - marker.length))
+      : "";
     nodes.push({
       id: member.id,
       title: member.task,
-      goal: [prefix, `Задача: ${member.task}`, `Зона: ${zone}`].filter(Boolean).join("\n"),
+      goal: instructions ? `${base}${marker}${instructions}` : base,
       depends_on: [...depends],
       requires_critic: false
     });
+  }
+  // A skipped or non-executor prerequisite must not leave a dangling edge.
+  // Resolve transitively, then exclude dependency cycles without inventing work.
+  const ready = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of nodes) {
+      if (!ready.has(node.id) && node.depends_on.every((dep) => ready.has(dep))) {
+        ready.add(node.id);
+        changed = true;
+      }
+    }
+  }
+  for (const node of nodes) {
+    if (!ready.has(node.id))
+      skipped.push({
+        agent_id: node.id,
+        reason: "Недоступная или циклическая зависимость в поручении."
+      });
   }
   return {
     project_id: projectId,
     composition_version: org.version,
     mission_version: mission.version,
-    nodes,
+    nodes: nodes.filter((node) => ready.has(node.id)),
     skipped
   };
 }

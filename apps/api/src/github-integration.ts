@@ -233,10 +233,12 @@ export class GithubIntegration {
   readonly repository: string;
   readonly ownerId: string;
   readonly #token: string;
+  readonly publicRead: boolean;
   readonly #fetch: typeof fetch;
   readonly issues: GithubIssuesClient;
   constructor(
     options: {
+      publicRead?: boolean;
       token?: string;
       repository?: string;
       ownerId?: string;
@@ -247,21 +249,30 @@ export class GithubIntegration {
     this.ownerId = options.ownerId ?? "local-owner";
     if (!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(this.repository))
       throw new Error("Invalid configured GitHub repository");
-    this.#token = options.token?.trim() ?? "";
+    this.#token = options.publicRead ? "" : (options.token?.trim() ?? "");
+    this.publicRead =
+      options.publicRead === true &&
+      !!options.repository &&
+      !!options.ownerId?.trim() &&
+      !this.#token &&
+      ![".", ".."].includes(this.repository.split("/")[1] ?? "");
     this.#fetch = options.fetchImplementation ?? fetch;
     this.issues = new GithubIssuesClient({
       repository: this.repository,
-      configured: this.configured,
+      configured: this.configured || this.publicRead,
       fetchImplementation: (url, init) =>
         this.#fetch(url, {
           ...init,
           headers: {
-            authorization: `Bearer ${this.#token}`,
+            ...this.#authHeaders(),
             accept: "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28"
           }
         })
     });
+  }
+  #authHeaders(): Record<string, string> {
+    return this.configured ? { authorization: "Bearer " + this.#token } : {};
   }
   get configured(): boolean {
     return this.#token.length > 0 && this.ownerId.length > 0;
@@ -272,14 +283,15 @@ export class GithubIntegration {
     scope?: GithubReadScope,
     lookup = false
   ): Promise<T> {
-    if (!this.configured) throw new GithubIntegrationError("GITHUB_NOT_CONFIGURED");
+    if (!this.configured && (!this.publicRead || body !== undefined))
+      throw new GithubIntegrationError("GITHUB_NOT_CONFIGURED");
     try {
       assertReadScope(scope);
       const response = await this.#fetch(`https://api.github.com/repos/${this.repository}${path}`, {
         method: body === undefined ? "GET" : "POST",
         redirect: "error",
         headers: {
-          authorization: `Bearer ${this.#token}`,
+          ...this.#authHeaders(),
           accept: "application/vnd.github+json",
           "X-GitHub-Api-Version": "2022-11-28",
           "content-type": "application/json"
@@ -333,7 +345,7 @@ export class GithubIntegration {
     }
   }
   async status(scope?: GithubReadScope) {
-    if (!this.configured)
+    if (!this.configured && !this.publicRead)
       return {
         configured: false,
         repository: this.repository,
@@ -345,6 +357,18 @@ export class GithubIntegration {
       private: boolean;
       permissions?: Record<string, boolean>;
     }>("", undefined, scope);
+    if (this.publicRead) {
+      if (repository.private !== false || !repository.default_branch)
+        throw new GithubIntegrationError("GITHUB_ACCESS_DENIED");
+      return {
+        configured: false,
+        read_only: true,
+        repository: this.repository,
+        default_branch: repository.default_branch,
+        private: false,
+        workspace_scope: null
+      };
+    }
     return {
       configured: true,
       repository: this.repository,
@@ -563,6 +587,7 @@ export class GithubIntegration {
     onCommit: (sha: string) => void,
     onWrite: () => void = () => {}
   ): Promise<string> {
+    if (this.publicRead) throw new GithubIntegrationError("GITHUB_ACCESS_DENIED");
     if (plan.repository !== this.repository) throw new GithubIntegrationError("GITHUB_CONFLICT");
     if (
       plan.workspace_scope &&
@@ -705,6 +730,7 @@ export class GithubIntegration {
     checkpoint: (stage: GithubPublicationCheckpoint) => void,
     dispatch: boolean
   ): Promise<string | null> {
+    if (this.publicRead) throw new GithubIntegrationError("GITHUB_ACCESS_DENIED");
     if (
       plan.repository !== this.repository ||
       plan.workspace_scope !== (await this.status(scope)).workspace_scope

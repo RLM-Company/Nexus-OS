@@ -73,7 +73,6 @@ import {
 import { StudioFiles } from "./studio-files";
 import styles from "./studio-data-workbench.module.css";
 import { ShiningText, SystemMessage } from "./ui/kosmora-controls";
-import { WorkspaceIcon } from "./workspace-icons";
 import { ProjectTables } from "./project-tables";
 import type { XlsxSheet } from "./studio-data-xlsx-import";
 
@@ -115,19 +114,21 @@ function download(blob: Blob, name: string) {
 }
 
 export function StudioDataSurface({
+  initialData = false,
   onCompose,
   projectId,
   onProjectCreated,
   onProjectAvailable,
   recoveryOwner = null
 }: {
+  initialData?: boolean;
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId: string | null;
   recoveryOwner?: string | null;
   onProjectCreated?: (id: string) => void;
   onProjectAvailable?: () => void;
 }) {
-  const [tab, setTab] = useState<"data" | "documents">("documents");
+  const [tab, setTab] = useState<"data" | "documents">(initialData ? "data" : "documents");
   return (
     <div className={styles.surface}>
       <nav aria-label="Раздел файлов Studio" className={styles.tabs}>
@@ -181,6 +182,7 @@ export function DataWorkbench({
   const nextId = useRef(0);
   const queryId = useRef(0);
   const exportRef = useRef<AbortController | null>(null);
+  const [clipboardText, setClipboardText] = useState("");
   const [table, setTable] = useState<CsvTable | null>(null);
   const [settings, setSettings] = useState<DataSettings | null>(null);
   const [name, setName] = useState("");
@@ -821,41 +823,73 @@ export function DataWorkbench({
       : null;
   return (
     <section className={styles.root} aria-label="Data Workbench">
-      <ProjectTables
-        projectId={projectId}
-        hasTable={!!table && !!settings}
-        blocked={busy || exporting}
-        sourceEpoch={sourceEpoch}
-        onBusy={setServerBusy}
-        {...(onProjectAvailable ? { onProjectAvailable } : {})}
-        snapshot={async () => {
-          if (!table || !settings) throw new Error("Сначала откройте таблицу.");
-          if (currentBook) return serializeDataWorkbook(currentBook);
-          return (
-            await exportWorkspace(name, table, settings, new AbortController().signal)
-          ).text();
-        }}
-        report={() => {
-          if (!table || !settings || !result) throw new Error("Сначала дождитесь пересчёта.");
-          return dataReport(name, calculated ?? table, settings, result);
-        }}
-        onLoad={(content) =>
-          void loadFile(
-            new File([content], "project.workspace.json", { type: "application/json" }),
-            true
-          )
-        }
-      />
-      <fieldset className={styles.workingBody} disabled={serverBusy}>
-        <header className={styles.header}>
-          <span className={styles.icon}>
-            <WorkspaceIcon name="files" />
-          </span>
+      {!table && !book && !xlsxSheets && (
+        <div className="grid-launch">
           <div>
-            <h2>Таблицы и диаграммы</h2>
-            <p>Фильтруйте данные, сравнивайте значения и сохраняйте результаты.</p>
+            <h2>Открыть данные</h2>
+            <p>CSV, TSV, Excel или сохранённый проект</p>
+            <button
+              type="button"
+              disabled={serverBusy || busy}
+              onClick={() => document.getElementById("data-file")?.click()}
+            >
+              Выбрать файл
+            </button>
+            <textarea
+              maxLength={1000000}
+              aria-label="Строки таблицы"
+              placeholder="Или вставьте строки из Excel вместе с заголовками…"
+              value={clipboardText}
+              onChange={(e) => setClipboardText(e.target.value)}
+            />
+            <button
+              type="button"
+              disabled={!clipboardText.trim() || busy || serverBusy}
+              onClick={() =>
+                void loadFile(
+                  new File(
+                    [clipboardText],
+                    clipboardText.includes("\t") ? "Буфер.tsv" : "Буфер.csv",
+                    { type: "text/plain" }
+                  )
+                )
+              }
+            >
+              Открыть из буфера
+            </button>
           </div>
-        </header>
+          <SampleSheet busy={serverBusy || busy} load={(file) => void loadFile(file)} />
+        </div>
+      )}
+      <details className="sheet-library" open={!!table || undefined}>
+        <summary>Сохранение и версии</summary>
+        <ProjectTables
+          projectId={projectId}
+          hasTable={!!table && !!settings}
+          blocked={busy || exporting}
+          sourceEpoch={sourceEpoch}
+          onBusy={setServerBusy}
+          {...(onProjectAvailable ? { onProjectAvailable } : {})}
+          snapshot={async () => {
+            if (!table || !settings) throw new Error("Сначала откройте таблицу.");
+            if (currentBook) return serializeDataWorkbook(currentBook);
+            return (
+              await exportWorkspace(name, table, settings, new AbortController().signal)
+            ).text();
+          }}
+          report={() => {
+            if (!table || !settings || !result) throw new Error("Сначала дождитесь пересчёта.");
+            return dataReport(name, calculated ?? table, settings, result);
+          }}
+          onLoad={(content) =>
+            void loadFile(
+              new File([content], "project.workspace.json", { type: "application/json" }),
+              true
+            )
+          }
+        />
+      </details>
+      <fieldset className={styles.workingBody} disabled={serverBusy}>
         <TableRecoveryPanel
           owner={recoveryOwner}
           projectId={projectId}
@@ -1753,6 +1787,63 @@ export function DataWorkbench({
           </>
         )}
       </fieldset>
+    </section>
+  );
+}
+
+function SampleSheet({ busy, load }: { busy: boolean; load: (file: File) => void }) {
+  const [cost, showCost] = useState(false);
+  const rows = [
+    ["Январь", 42000, 28000],
+    ["Февраль", 61000, 32000],
+    ["Март", 57000, 36000],
+    ["Апрель", 92000, 42000],
+    ["Май", 108000, 52000],
+    ["Июнь", 129000, 59000]
+  ] as const;
+  return (
+    <section className="sample-sheet">
+      <h3>Пример · Полугодие</h3>
+      <div>
+        {["Продажи", "Расходы"].map((label, i) => (
+          <button
+            type="button"
+            key={label}
+            aria-pressed={cost === !!i}
+            onClick={() => showCost(!!i)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <figure>
+        {rows.map(([month, sales, expenses]) => {
+          const amount = cost ? expenses : sales;
+          return (
+            <div key={month}>
+              <b>{amount / 1000}</b>
+              <i style={{ height: amount / 1000 + "px" }} />
+              <span>{month.slice(0, 3)}</span>
+            </div>
+          );
+        })}
+      </figure>
+      <p>Суммы в тысячах рублей</p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          load(
+            new File(
+              [["Месяц,Продажи,Расходы", ...rows.map((row) => row.join(","))].join("\n")],
+              "Пример.csv",
+              { type: "text/csv" }
+            )
+          )
+        }
+      >
+        Открыть пример
+      </button>
     </section>
   );
 }

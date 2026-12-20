@@ -109,10 +109,10 @@ export function OrganizationMembers({
   };
   return (
     <section className={styles.panel} aria-label="Сотрудники организации">
-      <h2>Сотрудники и приглашения</h2>
+      <h2>Пригласить коллегу</h2>
       <p className={styles.muted}>
-        Приглашайте существующий аккаунт на человеческую должность. Получатель должен принять
-        приглашение. Изменение версии структуры отзывает доступ, потребуется новое приглашение.
+        Коллега получит доступ после принятия приглашения. При изменении структуры команды его
+        потребуется пригласить заново.
       </p>
       <fieldset className={styles.form} disabled={disabled || busy}>
         <label>
@@ -120,7 +120,7 @@ export function OrganizationMembers({
           <input value={account} maxLength={128} onChange={(e) => setAccount(e.target.value)} />
         </label>
         <label>
-          Человеческая должность
+          Должность в команде
           <select value={assignment} onChange={(e) => setAssignment(e.target.value)}>
             <option value="">Выберите должность</option>
             {positions.map((a) => (

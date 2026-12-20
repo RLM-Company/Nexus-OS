@@ -1,0 +1,15 @@
+# Opt-in overlay. Use only after deploying an API with readGithubToken.
+services:
+  api:
+    environment:
+      GITHUB_PUBLIC_READ: "false"
+      GITHUB_OWNER_ID: ${KOSMORA_GITHUB_OWNER_ID:?Set the hosted owner ID}
+      GITHUB_REPOSITORY: ${KOSMORA_GITHUB_REPOSITORY:?Set the single authorized owner/repo}
+      GITHUB_TOKEN_FILE: /run/secrets/kosmora_github_token
+    volumes:
+      - type: bind
+        source: /opt/kosmora/connector-secrets/github.token
+        target: /run/secrets/kosmora_github_token
+        read_only: true
+        bind:
+          create_host_path: false

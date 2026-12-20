@@ -70,11 +70,15 @@ function resultMessage(value: unknown): ResultMessage | null {
 export function DesktopComputerButton({
   projectId,
   goal,
-  disabled
+  disabled,
+  onDispatch,
+  onReadStatus
 }: {
   projectId: string;
   goal: string;
   disabled: boolean;
+  onDispatch?: () => void;
+  onReadStatus?: (status: string) => void;
 }) {
   const [bridge, setBridge] = useState<ComputerOpener | null>(null);
   const [work, setWork] = useState(false);
@@ -134,6 +138,8 @@ export function DesktopComputerButton({
         className="manager-work-action"
         disabled={disabled || opening || !goal.trim()}
         onClick={() => {
+          if (openingVersion.current !== null) return;
+          onDispatch?.();
           const requestedVersion = version.current;
           openingVersion.current = requestedVersion;
           activeRequest.current = null;
@@ -186,6 +192,11 @@ export function DesktopComputerButton({
           style={{ overflowWrap: "anywhere" }}
         >
           {resultLabels[outcome.status]}
+          {onReadStatus && (
+            <button type="button" onClick={() => onReadStatus(resultLabels[outcome.status])}>
+              Озвучить статус
+            </button>
+          )}
           {outcome.summary && <> {outcome.summary}</>}
           {outcome.planSteps && (
             <>

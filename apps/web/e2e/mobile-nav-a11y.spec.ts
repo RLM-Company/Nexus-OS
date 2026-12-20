@@ -6,11 +6,11 @@ test("exposes the active mobile navigation destination", async ({ page }) => {
 
   const nav = page.getByRole("navigation", { name: "Мобильная навигация" });
   const newChat = nav.getByRole("button", { name: "Новый чат", exact: true });
-  const modes = nav.getByRole("button", { name: "Режимы", exact: true });
+  const modes = nav.getByRole("button", { name: "Все разделы", exact: true });
   const drawer = page.getByRole("dialog", { name: "Ваше пространство" });
   const modeRows = drawer.locator(".drawer-modes");
   const code = modeRows.getByRole("button", { name: "Koscode", exact: true });
-  const work = modeRows.getByRole("button", { name: "Koswork", exact: true });
+  const work = modeRows.getByRole("button", { name: "Work", exact: true });
 
   await expect(newChat).toHaveAttribute("aria-current", "page");
   await expect(modes).not.toHaveAttribute("aria-current");

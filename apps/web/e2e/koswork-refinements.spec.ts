@@ -10,8 +10,8 @@ test("new-chat mode preserves draft, stores Work and stays between title and act
   const modes = page.getByRole("group", { name: "Режим нового чата" });
   await input.fill("Режим работы " + crypto.randomUUID().slice(0, 6));
   const draft = await input.inputValue();
-  await modes.getByRole("button", { name: "Работа", exact: true }).click();
-  await expect(modes.getByRole("button", { name: "Работа", exact: true })).toHaveAttribute(
+  await modes.getByRole("button", { name: "Work", exact: true }).click();
+  await expect(modes.getByRole("button", { name: "Work", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
   );
@@ -65,7 +65,9 @@ test("sidebar drag, keyboard, persistence and outlined unframed brand", async ({
   await page.reload();
   await expect(handle).toHaveAttribute("aria-valuenow", "322");
   await expect(page.locator(".brand-mark img")).toHaveCount(0);
-  await expect(page.locator(".brand-mark svg").first()).toHaveAttribute("fill", "none");
+  const logo = page.locator(".brand-mark svg").first();
+  await expect(logo).toBeVisible();
+  await expect(logo.locator(".orbit-triad")).toHaveAttribute("fill", /^url\(#.+\)$/);
   expect(
     await page
       .locator(".brand-mark")
@@ -121,7 +123,7 @@ test("effort drag commits once on release and failed save restores previous valu
   await page.mouse.move(box!.x + 8, box!.y + box!.height / 2);
   await page.mouse.down();
   await page.mouse.move(box!.x + box!.width - 8, box!.y + box!.height / 2, { steps: 12 });
-  await expect(slider).toHaveAttribute("aria-valuetext", "Высокие");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Высокое");
   expect(saves).toBe(0);
   await page.mouse.up();
   await expect(slider).toBeEnabled();
@@ -132,7 +134,7 @@ test("effort drag commits once on release and failed save restores previous valu
   await slider.focus();
   await slider.press("Home");
   await expect(page.getByText("Усилия не изменены. Повторите выбор.")).toBeVisible();
-  await expect(slider).toHaveAttribute("aria-valuetext", "Высокие");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Высокое");
   expect(effort).toBe("high");
   expect(saves).toBe(2);
 });
@@ -177,12 +179,13 @@ test("usage analytics shows real counters, filters rows, opens details and fits 
       }
     })
   );
-  await page.goto("/personal-settings");
+  await page.goto("/personal-settings#account-usage");
   await expect(page.getByLabel("Показатели использования")).toContainText("250");
   await expect(
     page.getByRole("progressbar", { name: "Использование персонального лимита" })
   ).toHaveAttribute("value", "250");
-  await page.getByLabel("Состояние запроса", { exact: true }).selectOption("committed");
+  await page.getByRole("combobox", { name: "Состояние запроса" }).click();
+  await page.getByRole("option", { name: "Учтено", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Показано" })).toHaveText(
     "Показано 1 из 2 последних попыток"
   );
@@ -250,7 +253,7 @@ for (const lostResponses of [1, 2]) {
     const chatLink = `/?chat=${chat.id}`;
     await page.goto(chatLink);
     const transfer = page.getByRole("button", { name: "Передать поручение в Koswork" });
-    await expect(transfer).toBeHidden();
+    await expect(transfer).toBeVisible();
     if (lostResponses === 1) {
       await expect(page.locator(".message.assistant .response-actions")).toBeVisible();
       await page.locator(".messages").evaluate((element) => {
@@ -268,7 +271,7 @@ for (const lostResponses of [1, 2]) {
       await page.screenshot({ path: "../../qa/user-message-clean-mobile.png", fullPage: true });
       await page.setViewportSize({ width: 1280, height: 720 });
     }
-    await page.getByLabel("Дополнительные действия с сообщением", { exact: true }).click();
+
     await transfer.click();
     if (lostResponses === 2) {
       await expect(
@@ -276,10 +279,16 @@ for (const lostResponses of [1, 2]) {
       ).toBeVisible();
       expect(attempts).toBe(2);
       await page.reload();
-      await page.getByLabel("Дополнительные действия с сообщением", { exact: true }).click();
+
       await transfer.click();
     }
     await expect.poll(() => receipt?.id).toBeTruthy();
+    const card = page.locator(".work-inline");
+    await expect(card.locator(".wi-top [data-state]")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp("chat=" + chat.id));
+    await page.reload();
+    await expect(card.getByRole("link", { name: /К проекту/ })).toBeVisible();
+    await card.getByRole("link", { name: /К проекту/ }).click();
     await expect(page).toHaveURL(new RegExp(`work=${receipt!.id}`));
     expect(attempts).toBe(lostResponses + 1);
     await expect(page.getByRole("link", { name: "Исходное поручение из чата" })).toHaveAttribute(

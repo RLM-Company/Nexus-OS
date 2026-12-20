@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { AuthMfaStore } from "./auth-mfa-store.js";
 
 const SCRYPT = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const VERIFY_TTL = 30 * 60 * 1000;
@@ -27,15 +28,67 @@ export const verifyPassword = (password: string, hash: string | null): boolean =
   const value = hash && /^scrypt:[a-f0-9]{32}:[a-f0-9]{64}$/u.test(hash) ? hash : DUMMY_HASH;
   const [, salt, digest] = value.split(":");
   const candidate = scryptSync(password.slice(0, 512), salt!, 32, SCRYPT);
-  return timingSafeEqual(candidate, Buffer.from(digest!, "hex")) && value !== DUMMY_HASH;
+  return (
+    timingSafeEqual(candidate, Buffer.from(digest!, "hex")) &&
+    value !== DUMMY_HASH &&
+    password.length >= 12 &&
+    password.length <= 512
+  );
 };
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export class RegistrationStore {
+  readonly mfa: AuthMfaStore;
   constructor(
     private readonly db: DatabaseSync,
-    private readonly now: () => number = Date.now
-  ) {}
+    private readonly now: () => number = Date.now,
+    mfaKey?: string
+  ) {
+    this.mfa = new AuthMfaStore(db, now, mfaKey);
+  }
+
+  /** Durable bounded fixed-window admission. Keys are hashes, not email or IP strings. */
+  admitAuthAttempt(scope: string, subject: string, limit: number): boolean {
+    const key = tokenHash(JSON.stringify([scope, subject]));
+    const at = this.now();
+    const until = at + 15 * 60_000;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM auth_rate_buckets WHERE expires_ms<=?").run(at);
+      const prior = this.db.prepare("SELECT count FROM auth_rate_buckets WHERE key=?").get(key);
+      const count = Number(prior?.count ?? 0);
+      if (
+        count >= limit ||
+        (!prior &&
+          Number(this.db.prepare("SELECT COUNT(*) n FROM auth_rate_buckets").get()?.n) >= 8192)
+      ) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      this.db
+        .prepare(
+          "INSERT INTO auth_rate_buckets(key,count,expires_ms) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1"
+        )
+        .run(key, until);
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  verifyOwnerPassword(ownerId: string, password: string): boolean {
+    const row = this.db
+      .prepare(
+        "SELECT password_hash FROM auth_accounts WHERE owner_id=? AND verified_at IS NOT NULL"
+      )
+      .get(ownerId);
+    return verifyPassword(
+      password,
+      typeof row?.password_hash === "string" ? row.password_hash : null
+    );
+  }
 
   requestEmailVerification(
     email: string,
@@ -122,7 +175,12 @@ export class RegistrationStore {
         )
         .run(ownerId, ownerId, at, at);
       this.db.exec("COMMIT");
-      onConfirmed?.(ownerId, typeof row.display_name === "string" ? row.display_name : null);
+      // Optional profile initialization cannot roll back an already committed identity.
+      try {
+        onConfirmed?.(ownerId, typeof row.display_name === "string" ? row.display_name : null);
+      } catch {
+        // Authentication is independent of the display-name preference.
+      }
       return ownerId;
     } catch (cause) {
       this.db.exec("ROLLBACK");
@@ -257,8 +315,7 @@ export class RegistrationStore {
         this.db.exec("ROLLBACK");
         return false;
       }
-      this.db.prepare("DELETE FROM auth_email_changes WHERE owner_id=?").run(ownerId);
-      this.db.prepare("DELETE FROM auth_password_resets WHERE owner_id=?").run(ownerId);
+      this.invalidateAccountLinks(ownerId);
       revoke(ownerId);
       this.db.exec("COMMIT");
       return true;
@@ -372,28 +429,46 @@ export class RegistrationStore {
     }
   }
 
+  // A change of credentials invalidates proofs issued before it. Keep this
+  // inside the same transaction so a failed update leaves valid links alone.
+  private invalidateAccountLinks(ownerId: string) {
+    this.db.prepare("DELETE FROM auth_email_changes WHERE owner_id=?").run(ownerId);
+    this.db.prepare("DELETE FROM auth_password_resets WHERE owner_id=?").run(ownerId);
+  }
+
   addPassword(ownerId: string, password: string): boolean {
     const passwordHash = hashPassword(password);
-    const result = this.db
-      .prepare(
-        "UPDATE auth_accounts SET password_hash=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND password_hash IS NULL"
-      )
-      .run(passwordHash, new Date(this.now()).toISOString(), ownerId);
-    return result.changes === 1;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.db
+        .prepare(
+          "UPDATE auth_accounts SET password_hash=?,updated_at=? WHERE owner_id=? AND verified_at IS NOT NULL AND password_hash IS NULL"
+        )
+        .run(passwordHash, new Date(this.now()).toISOString(), ownerId);
+      if (result.changes === 1) this.invalidateAccountLinks(ownerId);
+      this.db.exec("COMMIT");
+      return result.changes === 1;
+    } catch (cause) {
+      this.db.exec("ROLLBACK");
+      throw cause;
+    }
   }
 
   requestPasswordReset(email: string): string | null {
     const normalized = normalizedEmail(email);
     if (!normalized) return null;
-    const account = this.db
-      .prepare("SELECT owner_id FROM auth_accounts WHERE email=? AND verified_at IS NOT NULL")
-      .get(normalized) as Row | undefined;
-    if (!account) return null;
-    const ownerId = String(account.owner_id);
-    const token = randomBytes(32).toString("base64url");
-    const at = new Date(this.now()).toISOString();
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      const account = this.db
+        .prepare("SELECT owner_id FROM auth_accounts WHERE email=? AND verified_at IS NOT NULL")
+        .get(normalized) as Row | undefined;
+      if (!account) {
+        this.db.exec("ROLLBACK");
+        return null;
+      }
+      const ownerId = String(account.owner_id);
+      const token = randomBytes(32).toString("base64url");
+      const at = new Date(this.now()).toISOString();
       this.db.prepare("DELETE FROM auth_password_resets WHERE owner_id=?").run(ownerId);
       this.db
         .prepare(
@@ -410,6 +485,16 @@ export class RegistrationStore {
 
   resetPassword(token: string, password: string, revoke: (ownerId: string) => void): boolean {
     if (!/^[A-Za-z0-9_-]{43}$/u.test(token)) return false;
+    if (password.length < 12 || password.length > 512) throw Error("INVALID_PASSWORD");
+    // Reject invalid tokens before expensive password hashing, then recheck in the transaction.
+    if (
+      !this.db
+        .prepare(
+          "SELECT 1 FROM auth_password_resets WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?"
+        )
+        .get(tokenHash(token), new Date(this.now()).toISOString())
+    )
+      return false;
     const passwordHash = hashPassword(password);
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -432,6 +517,7 @@ export class RegistrationStore {
       this.db
         .prepare("UPDATE auth_password_resets SET consumed_at=? WHERE token_hash=?")
         .run(at, tokenHash(token));
+      this.db.prepare("DELETE FROM auth_email_changes WHERE owner_id=?").run(ownerId);
       revoke(ownerId);
       this.db.exec("COMMIT");
       return true;
@@ -465,7 +551,7 @@ export class RegistrationStore {
       this.db
         .prepare("UPDATE auth_accounts SET password_hash=?,updated_at=? WHERE owner_id=?")
         .run(passwordHash, new Date(this.now()).toISOString(), ownerId);
-      this.db.prepare("DELETE FROM auth_password_resets WHERE owner_id=?").run(ownerId);
+      this.invalidateAccountLinks(ownerId);
       revoke(ownerId);
       this.db.exec("COMMIT");
       return true;
@@ -500,7 +586,7 @@ export class RegistrationStore {
       this.db
         .prepare(`UPDATE auth_accounts SET ${column}=NULL,updated_at=? WHERE owner_id=?`)
         .run(new Date(this.now()).toISOString(), ownerId);
-      this.db.prepare("DELETE FROM auth_password_resets WHERE owner_id=?").run(ownerId);
+      this.invalidateAccountLinks(ownerId);
       revoke(ownerId);
       this.db.exec("COMMIT");
       return true;

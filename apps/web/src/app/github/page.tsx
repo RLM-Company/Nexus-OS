@@ -96,6 +96,7 @@ async function api<T>(url: string, body?: unknown): Promise<T> {
 export default function GithubPage() {
   const [status, setStatus] = useState<{
     configured: boolean;
+    read_only?: boolean;
     repository: string;
     default_branch: string | null;
     workspace_scope: string | null;
@@ -224,7 +225,7 @@ export default function GithubPage() {
       const connected = await api<NonNullable<typeof status>>("/api/v1/github/status");
       if (id !== loadRequest.current) return;
       setStatus(connected);
-      if (!connected.configured) {
+      if (!connected.configured && !connected.read_only) {
         setTree(null);
         setFile(null);
         setChanges([]);
@@ -256,7 +257,9 @@ export default function GithubPage() {
               ? readWorkspace(sessionStorage, connected.workspace_scope, connected.repository)
               : {
                   snapshot: null,
-                  notice: "Сервер не поддерживает привязку восстановления. Обновите сервер GitHub."
+                  notice: connected.read_only
+                    ? null
+                    : "Сервер не поддерживает привязку восстановления. Обновите сервер GitHub."
                 };
       } catch {
         recovery = {
@@ -292,13 +295,14 @@ export default function GithubPage() {
     void load();
   }, []);
   const checkBinding = async () => {
-    if (!status?.configured) return false;
+    if (!status?.configured && !status?.read_only) return false;
     const generation = loadRequest.current;
     try {
       const current = await api<NonNullable<typeof status>>("/api/v1/github/status");
       if (generation !== loadRequest.current) return false;
       if (
-        !current.configured ||
+        (!current.configured && !current.read_only) ||
+        current.read_only !== status.read_only ||
         current.repository !== status.repository ||
         current.workspace_scope !== status.workspace_scope
       )
@@ -390,7 +394,7 @@ export default function GithubPage() {
     setDrafts([]);
     setDraft(null);
     setApproved(false);
-    if (!project) return;
+    if (!project || status?.read_only) return;
     setPending(true);
     void Promise.all([
       api<{ items: Draft[] }>(`/api/v1/projects/${encodeURIComponent(project)}/github-drafts`),
@@ -422,7 +426,7 @@ export default function GithubPage() {
         if (id === projectRequest.current) setError("Не удалось прочитать сохранённые изменения.");
       })
       .finally(() => setPending(false));
-  }, [project, refreshEpoch]);
+  }, [project, refreshEpoch, status?.read_only]);
   const open = async (entry: Tree["items"][number]) => {
     const id = ++requestId.current;
     setPending(true);
@@ -692,7 +696,9 @@ export default function GithubPage() {
             </button>
           </div>
           <p className={styles.lead}>
-            Читайте код, готовьте правки и проверяйте изменения перед отправкой.
+            {status?.read_only
+              ? "Публичный репозиторий · Только чтение. Откройте файл или передайте его в чат."
+              : "Читайте код, готовьте правки и проверяйте изменения перед отправкой."}
           </p>
         </header>
         {error && (
@@ -705,7 +711,7 @@ export default function GithubPage() {
             Проверяю подключение…
           </p>
         )}
-        {status && !status.configured && (
+        {status && !status.configured && !status.read_only && (
           <section className={styles.card}>
             <div className={styles.empty}>
               <h2>GitHub ещё не подключён</h2>
@@ -713,7 +719,7 @@ export default function GithubPage() {
             </div>
           </section>
         )}
-        {status?.configured && (
+        {(status?.configured || status?.read_only) && (
           <>
             {recoveryNotice && (
               <p role="status" className={styles.notice}>
@@ -734,10 +740,10 @@ export default function GithubPage() {
               </label>
               <span className={styles.repositoryState}>
                 <span aria-hidden="true" />
-                Подключение настроено
+                {status.read_only ? "Без входа в GitHub" : "Подключение настроено"}
               </span>
             </div>
-            <p className={styles.infoLine}>
+            <p hidden={status.read_only} className={styles.infoLine}>
               Правки в этой вкладке — 7 дней · Review — на сервере · До 8 файлов, 50 КБ на файл и
               160 КБ на набор
             </p>
@@ -764,7 +770,10 @@ export default function GithubPage() {
             <div className={`${styles.toolbar} ${styles.fileToolbar}`}>
               <button
                 type="button"
-                disabled={pending || dirty || !tree || changes.length >= 8 || !!rebase}
+                hidden={status.read_only}
+                disabled={
+                  status.read_only || pending || dirty || !tree || changes.length >= 8 || !!rebase
+                }
                 onClick={() => setFile({ path: "", original: "", content: "", isNew: true })}
               >
                 Новый файл
@@ -858,6 +867,7 @@ export default function GithubPage() {
                     )}
                     <textarea
                       aria-label="Содержимое файла"
+                      readOnly={status.read_only}
                       spellCheck={false}
                       value={file.content}
                       disabled={pending || !!rebase}
@@ -872,7 +882,9 @@ export default function GithubPage() {
                       </button>
                       <button
                         className={styles.primary}
+                        hidden={status.read_only}
                         disabled={
+                          status.read_only ||
                           pending ||
                           !!rebase ||
                           !!candidateError ||
@@ -925,269 +937,273 @@ export default function GithubPage() {
                     </span>
                     <h2>Ваш код, под рукой</h2>
                     <p>Выберите текстовый файл или исходный код.</p>
-                    <small>Правки можно собрать в набор и проверить перед созданием PR.</small>
+                    <small hidden={status.read_only}>
+                      Правки можно собрать в набор и проверить перед созданием PR.
+                    </small>
                   </div>
                 )}
               </section>
             </div>
-            <section className={styles.review}>
-              <LegacyCodeProposalAdapter
-                project={project}
-                branch={branch}
-                baseSha={baseSha}
-                disabled={pending || baseChanged || !!publication || dirty}
-              />
-              <div className={styles.reviewHeading}>
-                <h2>Подготовка изменений</h2>
-                <span>{changes.length} / 8 файлов</span>
-              </div>
-              <p>
-                База: {branch} · <code>{baseSha}</code>. Файлов: {changes.length}/8 ·{" "}
-                {changeBytes(changes).toLocaleString("ru-RU")} / 160 000 байт.
-              </p>
-              <div className={styles.toolbar}>
-                <button
-                  disabled={pending || dirty || !!publication || !!rebase}
-                  onClick={() => void checkBase()}
-                >
-                  Проверить новую базу
-                </button>
-                <button disabled={!changes.length && !file} onClick={downloadChanges}>
-                  Скачать мои правки
-                </button>
-                <button
-                  disabled={pending || !!publication || (!changes.length && !file)}
-                  onClick={() => {
-                    setChanges([]);
-                    setFile(null);
-                    setRebase(null);
-                    invalidateReview();
-                  }}
-                >
-                  Очистить набор файлов
-                </button>
-              </div>
-              {baseChanged && (
-                <p role="alert">
-                  Исходная база изменилась. Ваш текст сохранён. Проверьте новую базу и разрешите
-                  конфликты перед новым review.
+            {!status.read_only && (
+              <section className={styles.review}>
+                <LegacyCodeProposalAdapter
+                  project={project}
+                  branch={branch}
+                  baseSha={baseSha}
+                  disabled={pending || baseChanged || !!publication || dirty}
+                />
+                <div className={styles.reviewHeading}>
+                  <h2>Подготовка изменений</h2>
+                  <span>{changes.length} / 8 файлов</span>
+                </div>
+                <p>
+                  База: {branch} · <code>{baseSha}</code>. Файлов: {changes.length}/8 ·{" "}
+                  {changeBytes(changes).toLocaleString("ru-RU")} / 160 000 байт.
                 </p>
-              )}
-              {rebase && (
-                <section aria-label="Конфликты новой базы">
-                  <h3>Нужен ваш выбор для {rebase.conflicts.length} файлов</h3>
-                  {rebase.files
-                    .filter((item) => rebase.conflicts.includes(item.path))
-                    .map((item) => (
-                      <details key={item.path} open>
-                        <summary>{item.path}</summary>
-                        <div className={styles.diff}>
-                          <div>
-                            <strong>В новой базе</strong>
-                            <pre>{item.before ?? "Файл отсутствует"}</pre>
+                <div className={styles.toolbar}>
+                  <button
+                    disabled={pending || dirty || !!publication || !!rebase}
+                    onClick={() => void checkBase()}
+                  >
+                    Проверить новую базу
+                  </button>
+                  <button disabled={!changes.length && !file} onClick={downloadChanges}>
+                    Скачать мои правки
+                  </button>
+                  <button
+                    disabled={pending || !!publication || (!changes.length && !file)}
+                    onClick={() => {
+                      setChanges([]);
+                      setFile(null);
+                      setRebase(null);
+                      invalidateReview();
+                    }}
+                  >
+                    Очистить набор файлов
+                  </button>
+                </div>
+                {baseChanged && (
+                  <p role="alert">
+                    Исходная база изменилась. Ваш текст сохранён. Проверьте новую базу и разрешите
+                    конфликты перед новым review.
+                  </p>
+                )}
+                {rebase && (
+                  <section aria-label="Конфликты новой базы">
+                    <h3>Нужен ваш выбор для {rebase.conflicts.length} файлов</h3>
+                    {rebase.files
+                      .filter((item) => rebase.conflicts.includes(item.path))
+                      .map((item) => (
+                        <details key={item.path} open>
+                          <summary>{item.path}</summary>
+                          <div className={styles.diff}>
+                            <div>
+                              <strong>В новой базе</strong>
+                              <pre>{item.before ?? "Файл отсутствует"}</pre>
+                            </div>
+                            <div>
+                              <strong>Мой текст</strong>
+                              <pre>{item.content}</pre>
+                            </div>
                           </div>
-                          <div>
-                            <strong>Мой текст</strong>
-                            <pre>{item.content}</pre>
-                          </div>
-                        </div>
-                        <button disabled={pending} onClick={() => resolveBase(item.path, true)}>
-                          Оставить мой текст: {item.path}
-                        </button>
-                        <button disabled={pending} onClick={() => resolveBase(item.path, false)}>
-                          Убрать изменение: {item.path}
-                        </button>
-                      </details>
-                    ))}
-                </section>
-              )}
-              <div className={styles.reviewFields}>
-                <div>
+                          <button disabled={pending} onClick={() => resolveBase(item.path, true)}>
+                            Оставить мой текст: {item.path}
+                          </button>
+                          <button disabled={pending} onClick={() => resolveBase(item.path, false)}>
+                            Убрать изменение: {item.path}
+                          </button>
+                        </details>
+                      ))}
+                  </section>
+                )}
+                <div className={styles.reviewFields}>
+                  <div>
+                    <label>
+                      Проект Kosmora{" "}
+                      <select
+                        aria-label="Проект для изменений"
+                        disabled={pending}
+                        value={project}
+                        onChange={(event) => {
+                          invalidateReview();
+                          setProject(event.target.value);
+                        }}
+                      >
+                        <option value="">Выберите проект</option>
+                        {projects.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {projects.length === 0 && <p>Сначала создайте проект в чате Kosmora.</p>}
+                  </div>
                   <label>
-                    Проект Kosmora{" "}
-                    <select
-                      aria-label="Проект для изменений"
+                    Описание изменения{" "}
+                    <input
+                      value={title}
+                      maxLength={160}
                       disabled={pending}
-                      value={project}
                       onChange={(event) => {
+                        setTitle(event.target.value);
                         invalidateReview();
-                        setProject(event.target.value);
+                      }}
+                    />
+                  </label>
+                </div>
+                {changes.map((item) => (
+                  <div className={styles.changeRow} key={item.path}>
+                    <button
+                      disabled={pending || dirty || !!rebase}
+                      onClick={() => {
+                        const entry = tree?.items.find((entry) => entry.path === item.path);
+                        if (entry) void open(entry);
+                        else
+                          setFile({
+                            ...item,
+                            original: item.before ?? "",
+                            isNew: item.before === null,
+                            stagedPath: item.path
+                          });
                       }}
                     >
-                      <option value="">Выберите проект</option>
-                      {projects.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.title}
+                      {item.path}
+                    </button>{" "}
+                    <button
+                      disabled={pending || !!rebase}
+                      onClick={() => {
+                        setChanges((current) => current.filter((file) => file.path !== item.path));
+                        if (file?.path === item.path) setFile(null);
+                        invalidateReview();
+                      }}
+                    >
+                      Убрать
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className={styles.primary}
+                  disabled={
+                    pending ||
+                    dirty ||
+                    baseChanged ||
+                    !!publication ||
+                    !!changeSetError(changes) ||
+                    !tree ||
+                    !changes.length ||
+                    !project ||
+                    !title.trim() ||
+                    tree.truncated
+                  }
+                  onClick={() => void prepare()}
+                >
+                  Просмотреть перед отправкой
+                </button>
+                {drafts.length > 0 && (
+                  <label>
+                    Сохранённые изменения{" "}
+                    <select
+                      aria-label="Сохранённые изменения"
+                      disabled={pending}
+                      value={draft?.id ?? ""}
+                      onChange={(event) => {
+                        setDraft(drafts.find((item) => item.id === event.target.value) ?? null);
+                        savedDraft.current = event.target.value || null;
+                        setApproved(false);
+                      }}
+                    >
+                      <option value="">Выберите просмотр</option>
+                      {drafts.map((item) => (
+                        <option value={item.id} key={item.id}>
+                          {item.plan.title} · {item.status}
                         </option>
                       ))}
                     </select>
                   </label>
-                  {projects.length === 0 && <p>Сначала создайте проект в чате Kosmora.</p>}
-                </div>
-                <label>
-                  Описание изменения{" "}
-                  <input
-                    value={title}
-                    maxLength={160}
-                    disabled={pending}
-                    onChange={(event) => {
-                      setTitle(event.target.value);
-                      invalidateReview();
-                    }}
-                  />
-                </label>
-              </div>
-              {changes.map((item) => (
-                <div className={styles.changeRow} key={item.path}>
-                  <button
-                    disabled={pending || dirty || !!rebase}
-                    onClick={() => {
-                      const entry = tree?.items.find((entry) => entry.path === item.path);
-                      if (entry) void open(entry);
-                      else
-                        setFile({
-                          ...item,
-                          original: item.before ?? "",
-                          isNew: item.before === null,
-                          stagedPath: item.path
-                        });
-                    }}
-                  >
-                    {item.path}
-                  </button>{" "}
-                  <button
-                    disabled={pending || !!rebase}
-                    onClick={() => {
-                      setChanges((current) => current.filter((file) => file.path !== item.path));
-                      if (file?.path === item.path) setFile(null);
-                      invalidateReview();
-                    }}
-                  >
-                    Убрать
-                  </button>
-                </div>
-              ))}
-              <button
-                className={styles.primary}
-                disabled={
-                  pending ||
-                  dirty ||
-                  baseChanged ||
-                  !!publication ||
-                  !!changeSetError(changes) ||
-                  !tree ||
-                  !changes.length ||
-                  !project ||
-                  !title.trim() ||
-                  tree.truncated
-                }
-                onClick={() => void prepare()}
-              >
-                Просмотреть перед отправкой
-              </button>
-              {drafts.length > 0 && (
-                <label>
-                  Сохранённые изменения{" "}
-                  <select
-                    aria-label="Сохранённые изменения"
-                    disabled={pending}
-                    value={draft?.id ?? ""}
-                    onChange={(event) => {
-                      setDraft(drafts.find((item) => item.id === event.target.value) ?? null);
-                      savedDraft.current = event.target.value || null;
-                      setApproved(false);
-                    }}
-                  >
-                    <option value="">Выберите просмотр</option>
-                    {drafts.map((item) => (
-                      <option value={item.id} key={item.id}>
-                        {item.plan.title} · {item.status}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {draft && (
-                <section className={styles.draftReview} aria-label="Проверка изменений">
-                  <h3>{draft.plan.title}</h3>
-                  <p>
-                    {draft.plan.repository ?? status.repository} · {draft.plan.base_branch} ·{" "}
-                    <code>{draft.plan.base_sha}</code> → {draft.plan.branch}. Файлов:{" "}
-                    {draft.plan.files.length}
-                  </p>
-                  {draft.plan.files.map((item) => (
-                    <details key={item.path} open>
-                      <summary>{item.path}</summary>
-                      <div className={styles.diff}>
-                        <div>
-                          <strong>Было</strong>
-                          <pre>{item.before ?? "Новый файл"}</pre>
-                        </div>
-                        <div>
-                          <strong>Будет</strong>
-                          <pre>{item.content}</pre>
-                        </div>
-                      </div>
-                    </details>
-                  ))}
-                  {draft.status === "review" && !publication && (
-                    <>
-                      {!reviewMatches && (
-                        <p role="alert">
-                          Этот review не соответствует текущему набору или базе. Подготовьте новый
-                          просмотр изменений.
-                        </p>
-                      )}
-                      <label className={styles.approval}>
-                        <input
-                          type="checkbox"
-                          checked={approved}
-                          disabled={pending}
-                          onChange={(event) => setApproved(event.target.checked)}
-                        />{" "}
-                        Я просмотрел эти файлы и разрешаю создать отдельную ветку и черновик PR
-                      </label>
-                      <button
-                        className={styles.primary}
-                        disabled={pending || dirty || baseChanged || !reviewMatches || !approved}
-                        onClick={() => void publish()}
-                      >
-                        Создать черновик PR в GitHub
-                      </button>
-                    </>
-                  )}
-                  {draft.pr_url && (
-                    <p>
-                      <a href={draft.pr_url} target="_blank" rel="noreferrer">
-                        Открыть созданный PR
-                      </a>
-                    </p>
-                  )}
-                  {["publishing", "uncertain"].includes(draft.status) && (
-                    <>
-                      <p role="status">
-                        Результат отправки требует проверки. Повторная запись автоматически не
-                        запускается.
-                      </p>
-                      <button disabled={pending} onClick={() => void publish(true)}>
-                        Проверить результат в GitHub
-                      </button>
-                    </>
-                  )}
-                </section>
-              )}
-              {publication &&
-                (!draft ||
-                  draft.id !== publication.id ||
-                  !["publishing", "uncertain", "published"].includes(draft.status)) && (
-                  <div role="status">
-                    Результат прошлой отправки неизвестен. Доступна только сверка чтением.
-                    <button disabled={pending} onClick={() => void publish(true)}>
-                      Проверить сохранённую отправку
-                    </button>
-                  </div>
                 )}
-            </section>
+                {draft && (
+                  <section className={styles.draftReview} aria-label="Проверка изменений">
+                    <h3>{draft.plan.title}</h3>
+                    <p>
+                      {draft.plan.repository ?? status.repository} · {draft.plan.base_branch} ·{" "}
+                      <code>{draft.plan.base_sha}</code> → {draft.plan.branch}. Файлов:{" "}
+                      {draft.plan.files.length}
+                    </p>
+                    {draft.plan.files.map((item) => (
+                      <details key={item.path} open>
+                        <summary>{item.path}</summary>
+                        <div className={styles.diff}>
+                          <div>
+                            <strong>Было</strong>
+                            <pre>{item.before ?? "Новый файл"}</pre>
+                          </div>
+                          <div>
+                            <strong>Будет</strong>
+                            <pre>{item.content}</pre>
+                          </div>
+                        </div>
+                      </details>
+                    ))}
+                    {draft.status === "review" && !publication && (
+                      <>
+                        {!reviewMatches && (
+                          <p role="alert">
+                            Этот review не соответствует текущему набору или базе. Подготовьте новый
+                            просмотр изменений.
+                          </p>
+                        )}
+                        <label className={styles.approval}>
+                          <input
+                            type="checkbox"
+                            checked={approved}
+                            disabled={pending}
+                            onChange={(event) => setApproved(event.target.checked)}
+                          />{" "}
+                          Я просмотрел эти файлы и разрешаю создать отдельную ветку и черновик PR
+                        </label>
+                        <button
+                          className={styles.primary}
+                          disabled={pending || dirty || baseChanged || !reviewMatches || !approved}
+                          onClick={() => void publish()}
+                        >
+                          Создать черновик PR в GitHub
+                        </button>
+                      </>
+                    )}
+                    {draft.pr_url && (
+                      <p>
+                        <a href={draft.pr_url} target="_blank" rel="noreferrer">
+                          Открыть созданный PR
+                        </a>
+                      </p>
+                    )}
+                    {["publishing", "uncertain"].includes(draft.status) && (
+                      <>
+                        <p role="status">
+                          Результат отправки требует проверки. Повторная запись автоматически не
+                          запускается.
+                        </p>
+                        <button disabled={pending} onClick={() => void publish(true)}>
+                          Проверить результат в GitHub
+                        </button>
+                      </>
+                    )}
+                  </section>
+                )}
+                {publication &&
+                  (!draft ||
+                    draft.id !== publication.id ||
+                    !["publishing", "uncertain", "published"].includes(draft.status)) && (
+                    <div role="status">
+                      Результат прошлой отправки неизвестен. Доступна только сверка чтением.
+                      <button disabled={pending} onClick={() => void publish(true)}>
+                        Проверить сохранённую отправку
+                      </button>
+                    </div>
+                  )}
+              </section>
+            )}
           </>
         )}
         <p className={styles.previewLink}>

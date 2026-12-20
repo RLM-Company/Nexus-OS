@@ -49,7 +49,7 @@ type Session = {
   maxSteps: number;
   step: number;
   expires: number;
-  state: "authorizing" | "ready" | "running" | "closed" | "blocked";
+  state: "authorizing" | "ready" | "running" | "completed" | "closed" | "blocked";
   policyVersion: number;
   fingerprint: string;
   history: string[];
@@ -300,7 +300,7 @@ export class ComputerControlService {
       }
     };
   }
-  private live(s: Session): void {
+  private live(s: Session, allowCompletedReplay = false): void {
     const project = this.deps.projects.getProject(s.project, s.owner);
     const projectMode = this.deps.account.sqlite
       .prepare("SELECT mode FROM work_project_controls WHERE project_id=? AND owner_id=?")
@@ -310,6 +310,7 @@ export class ComputerControlService {
       this.fenced.has(s.owner) ||
       this.now() >= s.expires ||
       s.state === "closed" ||
+      (s.state === "completed" && !allowCompletedReplay) ||
       s.state === "blocked" ||
       this.deps.account.sqlite
         .prepare("SELECT 1 FROM kosmora_owner_data_lifecycle WHERE owner_id=? AND state<>'active'")
@@ -443,10 +444,11 @@ export class ComputerControlService {
     input: ComputerStep
   ): Promise<ComputerDecision> {
     const s = this.owned(owner, project, id, secret);
-    this.live(s);
     const fingerprint = hash(JSON.stringify(input)).toString("hex");
-    if (s.last?.step === input.step && s.last.hash === fingerprint)
-      return Promise.resolve(structuredClone(s.last.proposal));
+    const replay = s.last?.step === input.step && s.last.hash === fingerprint ? s.last : undefined;
+    // A dropped final response can be read again, without reactivating the grant.
+    this.live(s, replay?.proposal.action.kind === "done");
+    if (replay) return Promise.resolve(structuredClone(replay.proposal));
     if (s.state !== "ready" || s.active || input.step !== s.step || s.step >= s.maxSteps)
       throw new ComputerControlError("COMPUTER_STEP_CONFLICT");
     if ([...this.sessions.values()].filter((session) => session.active).length >= 4)
@@ -577,8 +579,8 @@ export class ComputerControlService {
         );
         s.history = s.history.slice(-6);
         s.step++;
-        s.state = proposal.action.kind === "done" ? "closed" : "ready";
-        return proposal;
+        s.state = proposal.action.kind === "done" ? "completed" : "ready";
+        return structuredClone(proposal);
       })
       .catch((error: unknown) => {
         s.state = "blocked";
@@ -616,8 +618,12 @@ export class ComputerControlService {
       hash(JSON.stringify(s.last.proposal.action)).toString("hex") !== input.action_hash
     )
       throw new ComputerControlError("COMPUTER_ACTION_CONFLICT");
+    // The desktop protocol requires the full grant interval. Never extend a session.
+    const grantMs = 10000;
+    if (s.expires - this.now() < grantMs)
+      throw new ComputerControlError("COMPUTER_SESSION_STOPPED");
     s.last.authorized = true;
-    return { authorized: true, valid_for_ms: 10000 };
+    return { authorized: true, valid_for_ms: grantMs };
   }
   private async model(
     s: Session,

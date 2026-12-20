@@ -514,3 +514,22 @@ test("grant expiry aborts pending native input without clearing its uncertain du
   assert.equal(record.requiresReview, true);
   assert.equal(f.create().recovery(context, record.id).requiresReview, true);
 });
+
+test("restart during a browser submission restores a review checkpoint without its action", (t) => {
+  const f = fixture(t),
+    task = f.store.start(context, { ...input, executionMode: "browser" });
+  task.proposal(
+    1,
+    { kind: "browser_click", ref: "never-replay-ref" },
+    { run_id: crypto.randomUUID(), mode: "provider" }
+  );
+  task.mark(1, "dispatching");
+  task.mark(1, "requested");
+  task.state("paused");
+  const recovered = f.create().recovery(context, task.id);
+  const data = JSON.parse(recovered.previousResult);
+  assert.equal(data.verify_before_retry, true);
+  assert.equal(data.uncertain_browser_step, 1);
+  assert.equal(data.last_observed_step, null);
+  assert.ok(!recovered.previousResult.includes("never-replay-ref"));
+});

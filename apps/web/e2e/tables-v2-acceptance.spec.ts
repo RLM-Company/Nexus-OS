@@ -6,7 +6,7 @@ import { unzipSync, strFromU8 } from "fflate";
 test("Tables 2.0 saves and reloads a complete workbook and exports both sheets", async ({
   page,
   request
-}) => {
+}, info) => {
   const project = randomUUID();
   expect(
     (
@@ -69,6 +69,9 @@ test("Tables 2.0 saves and reloads a complete workbook and exports both sheets",
   expect(saved.active_sheet).toBe("b");
   await page.reload();
   await page.getByRole("button", { name: "Таблицы и диаграммы", exact: true }).click();
+  const library = page.locator("details.sheet-library");
+  if (!(await library.evaluate((el) => el.hasAttribute("open"))))
+    await library.locator("summary").click();
   await panel.getByLabel("Сохранённые таблицы").selectOption(id);
   await panel.getByRole("button", { name: "Открыть таблицу проекта", exact: true }).click();
   await expect(page.getByRole("cell", { name: "84", exact: true })).toBeVisible();
@@ -81,4 +84,11 @@ test("Tables 2.0 saves and reloads a complete workbook and exports both sheets",
   expect(strFromU8(zip["xl/worksheets/sheet1.xml"]!)).toContain("<v>42</v>");
   expect(strFromU8(zip["xl/worksheets/sheet2.xml"]!)).toContain("<v>84</v>");
   expect(strFromU8(zip["xl/styles.xml"]!)).toContain("FFABCDEF");
+  expect(strFromU8(zip["xl/workbook.xml"]!)).toContain('name="Source"');
+  expect(strFromU8(zip["xl/workbook.xml"]!)).toContain('name="Total"');
+  await file.saveAs(info.outputPath("tables-v2-acceptance.xlsx"));
+  const afterExport = JSON.parse(
+    (await (await request.get(base + "/" + id)).json()).revision.content
+  );
+  expect(afterExport).toEqual(saved);
 });

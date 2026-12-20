@@ -3,10 +3,12 @@ import { expect, test, type Page } from "@playwright/test";
 async function speechFixture(
   page: Page,
   delay = 50,
-  phrases = ["Помоги составить план на завтра"]
+  phrases = ["Помоги составить план на завтра"],
+  controlledPlayback = false,
+  localRussian = false
 ) {
   await page.addInitScript(
-    ({ delay, phrases }) => {
+    ({ delay, phrases, controlledPlayback, localRussian }) => {
       const browser = window as unknown as { voiceSpoken: string[]; voiceStarted: number };
       browser.voiceSpoken = [];
       browser.voiceStarted = 0;
@@ -57,6 +59,13 @@ async function speechFixture(
         configurable: true,
         value: {
           cancel() {},
+          getVoices: () =>
+            localRussian
+              ? [
+                  { voiceURI: "remote-ru", name: "Remote", lang: "ru-RU", localService: false },
+                  { voiceURI: "fixture-local-ru", name: "Local", lang: "ru-RU", localService: true }
+                ]
+              : [],
           speak(utterance: {
             text: string;
             voice?: { voiceURI: string };
@@ -66,19 +75,26 @@ async function speechFixture(
             browser.voiceSpoken.push(utterance.text);
             Reflect.set(window, "voicePlaybackChoice", utterance.voice?.voiceURI);
             utterance.onstart?.();
-            setTimeout(() => {
+            const finish = () => {
               Reflect.set(
                 window,
                 "voiceFinished",
                 Number(Reflect.get(window, "voiceFinished")) + 1
               );
               utterance.onend?.();
-            }, 900);
+            };
+            if (controlledPlayback) {
+              if (Reflect.has(window, "finishSpeech")) throw Error("Overlapping playback");
+              Reflect.set(window, "finishSpeech", () => {
+                Reflect.deleteProperty(window, "finishSpeech");
+                finish();
+              });
+            } else setTimeout(finish, 900);
           }
         }
       });
     },
-    { delay, phrases }
+    { delay, phrases, controlledPlayback, localRussian }
   );
 }
 
@@ -231,11 +247,15 @@ test("speech turn sends once, names the real chat and speaks only its new answer
 test("in-app call takes turns, mutes the microphone and ends without a late chat write", async ({
   page
 }) => {
-  await speechFixture(page, 80, [
-    "Помоги составить план на завтра",
-    "Уточни первый шаг в плане",
-    "Сформулируй итог"
-  ]);
+  await speechFixture(
+    page,
+    80,
+    ["Помоги составить план на завтра", "Уточни первый шаг в плане", "Сформулируй итог"],
+    true
+  );
+  // Complete each synthetic utterance only after the intended user action.
+  const finishSpeech = () =>
+    page.evaluate(() => (window as unknown as { finishSpeech(): void }).finishSpeech());
   let posts = 0;
   page.on("request", (request) => {
     if (request.method() === "POST" && /\/api\/v1\/chats/.test(request.url())) posts++;
@@ -248,9 +268,11 @@ test("in-app call takes turns, mutes the microphone and ends without a late chat
   await dialog.getByRole("button", { name: "Позвонить помощнику" }).click();
   await expect.poll(spoken).toBe(1);
   expect(await count("voiceStarted")).toBe(1);
+  await finishSpeech();
   await expect.poll(spoken).toBe(2);
   expect(posts).toBe(2);
   await dialog.getByRole("button", { name: "Выключить микрофон" }).click();
+  await finishSpeech();
   await expect.poll(() => count("voiceFinished")).toBe(2);
   await expect(dialog.getByText("Микрофон выключен", { exact: true })).toBeVisible();
   expect(await count("voiceStarted")).toBe(2);
@@ -258,6 +280,7 @@ test("in-app call takes turns, mutes the microphone and ends without a late chat
   await expect.poll(spoken).toBe(3);
   await dialog.getByRole("button", { name: "Завершить звонок" }).click();
   await expect(dialog.getByText("Звонок завершён.", { exact: true })).toBeVisible();
+  await finishSpeech();
   await expect.poll(() => count("voiceFinished")).toBe(3);
   expect(await count("voiceStarted")).toBe(3);
   expect(posts).toBe(3);
@@ -589,6 +612,7 @@ test("composer opens Deep Research inside the workspace", async ({ page }) => {
   await expect(actions.getByRole("button", { name: "Прикрепить файл" })).toBeVisible();
   await actions.getByRole("button", { name: "Deep Research" }).click();
   await expect(page).toHaveURL(/\?surface=research/);
+  await page.getByRole("button", { name: "Рабочая область", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Глубокий поиск" })).toBeVisible();
 });
 
@@ -704,7 +728,7 @@ test("cancelled microphone permission releases a late stream without starting re
 });
 
 test("interrupts playback before listening for a second turn", async ({ page }) => {
-  await speechFixture(page, 30, ["Составь короткий план", "тихо"]);
+  await speechFixture(page, 30, ["Составь короткий план", "тихо"], true);
   await page.goto("/");
   await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
   await page.getByRole("button", { name: "Говорить", exact: true }).click();
@@ -715,6 +739,8 @@ test("interrupts playback before listening for a second turn", async ({ page }) 
     /распознавание \d+ мс/i
   );
   await interrupt.click();
+  // A late end event must not start another turn after interruption.
+  await page.evaluate(() => (window as unknown as { finishSpeech(): void }).finishSpeech());
   await expect(page.getByText("Озвучивание остановлено.")).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(2);
   expect(await page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).length)).toBe(
@@ -794,6 +820,7 @@ test("records a synthetic meeting role, revocation and linked outcomes", async (
   expect(created.status()).toBe(201);
   const { project } = (await created.json()) as { project: { id: string } };
   await page.goto("/?project=" + project.id);
+  await expect(page.locator("#workspace-title")).toHaveText("Тест связи встречи и Stars");
   await page.getByLabel("Настройки чата", { exact: true }).click();
   await page.getByRole("button", { name: "Голосовой помощник", exact: true }).click();
   const meeting = page.getByRole("region", { name: "Тестовый созвон с агентом" });
@@ -884,7 +911,7 @@ test("recovers a voice Work response after disconnect and downloads the exact sa
       })
     ).status()
   ).toBe(200);
-  await speechFixture(page, 25, ["поставь задачу подготовить тестовый отчёт"]);
+  await speechFixture(page, 25, ["поставь задачу подготовить тестовый отчёт"], false, true);
   const open = async () => {
     await expect(page.getByRole("heading", { name: "Результат голосового Work" })).toBeVisible();
     await page.getByLabel("Настройки чата", { exact: true }).click();
@@ -929,6 +956,9 @@ test("recovers a voice Work response after disconnect and downloads the exact sa
   await expect
     .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).join(" ")))
     .toContain("result.md");
+  expect(await page.evaluate(() => Reflect.get(window, "voicePlaybackChoice") as string)).toBe(
+    "fixture-local-ru"
+  );
   await expect
     .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).join(" ")))
     .toContain("Живая модель не вызывалась");

@@ -81,3 +81,22 @@ it("lets recorded audio, browser speech, and microphone interruption share a sin
   stopVoicePlayback();
   expect(pauseFirst).toHaveBeenCalledTimes(2);
 });
+
+it("does not send native shortcut answers to a remote speech service", () => {
+  const speak = vi.fn();
+  const voices = [
+    { voiceURI: "cloud", lang: "ru-RU", localService: false },
+    { voiceURI: "other", lang: "en-US", localService: true }
+  ];
+  vi.stubGlobal("window", {
+    SpeechSynthesisUtterance: UtteranceFixture,
+    speechSynthesis: { speak, cancel() {}, getVoices: () => voices }
+  });
+  vi.stubGlobal("SpeechSynthesisUtterance", UtteranceFixture);
+  const opts = { localOnly: true, onFinish: vi.fn() };
+  expect(playBrowserSpeech("Сейчас полдень", opts)).toBeNull();
+  expect(speak).not.toHaveBeenCalled();
+  voices.push({ voiceURI: "local", lang: "ru-RU", localService: true });
+  playBrowserSpeech("Сейчас полдень", opts);
+  expect(speak).toHaveBeenCalledWith(expect.objectContaining({ voice: voices[2] }));
+});

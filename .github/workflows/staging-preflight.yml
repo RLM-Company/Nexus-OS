@@ -1,0 +1,87 @@
+name: Staging target preflight
+
+on:
+  push:
+    branches:
+      - final/core-runtime-release
+      - integration/kosmora-core-stars-1216
+      - integration/kosmora-staging-preflight-review
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify transport, capacity and target rejection paths
+        run: node --test deploy/release/test/staging-image-transfer.test.mjs deploy/release/test/staging-capacity.test.mjs deploy/release/test/staging-target-preflight.test.mjs deploy/release/staging-config.test.mjs
+      - name: Exercise read-only local daemon and real resolved Compose on a hosted fixture
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import {createHash} from "node:crypto";
+          import {mkdirSync,writeFileSync} from "node:fs";
+          import {join} from "node:path";
+          import {recordTransfer} from "./deploy/release/staging-image-transfer.mjs";
+          import {getStagingDaemonIdentity,inspectStagingTarget} from "./deploy/release/staging-target-preflight.mjs";
+          const directory = join(process.env.RUNNER_TEMP,"staging-target-fixture");
+          mkdirSync(directory,{mode:0o700});
+          const commit = process.env.GITHUB_SHA;
+          const image = "sha256:" + "a".repeat(64);
+          writeFileSync(join(directory,"build.json"),JSON.stringify({
+            format:"kosmora-linux-x64-build-v1",commit,status:"ok",platform:"linux/amd64",
+            image:{revision:commit,architecture:"amd64",os:"linux",digest:image,bytes:762407178}
+          }));
+          writeFileSync(join(directory,"image.tar.gz"),"synthetic archive; never load");
+          const {receipt_sha256} = await recordTransfer(directory,commit);
+          const target = getStagingDaemonIdentity();
+          const production = createHash("sha256").update("synthetic-production-daemon-marker").digest("hex");
+          const report = await inspectStagingTarget({
+            project:"kosmora-staging-"+process.env.GITHUB_RUN_ID,transferDirectory:directory,
+            commit,receiptSha256:receipt_sha256,productionDaemonFingerprint:production,
+            approvedTargetDaemonFingerprint:target.daemon_fingerprint,isolatedTargetDeclared:true
+          });
+          assert.equal(report.samples.length,3);
+          assert.equal(report.distinct_daemon_observed,true);
+          assert.equal(report.offline_compose_structure_verified,true);
+          assert.equal(report.image_loaded,false);
+          assert.equal(report.deployment_authorized,false);
+          assert.equal(report.physical_isolation_independently_verified,false);
+          // Resource values are real hosted-runner readings, archive and comparison identity are fixtures.
+          writeFileSync(join(process.env.RUNNER_TEMP,"staging-target-evidence.json"),JSON.stringify({
+            scope:"hosted_runner_read_only_fixture",synthetic_production_identity:true,synthetic_archive:true,...report
+          },null,2)+"\n");
+          JS
+      - name: Preserve sanitized hosted fixture evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-target-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/staging-target-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write deploy/release/staging-image-transfer.mjs deploy/release/test/staging-image-transfer.test.mjs deploy/release/staging-capacity.mjs deploy/release/test/staging-capacity.test.mjs deploy/release/staging-target-preflight.mjs deploy/release/test/staging-target-preflight.test.mjs RELEASE_1_0/STAGING_EXISTING_RESOURCES_RU.md .github/workflows/staging-preflight.yml
+          git diff
+          git diff --exit-code

@@ -1,0 +1,38 @@
+encode zstd gzip
+header Cache-Control "private, no-store"
+@account path /login /auth/login /auth/logout /auth/account /auth/account/activity /auth/account/sessions /auth/account/sessions/revoke /auth/mfa /auth/account/mfa /auth/account/mfa/start /auth/account/mfa/confirm
+handle @account {
+	reverse_proxy api:3100 {
+		header_up -Authorization
+		header_up -X-Kosmora-Authorization
+		header_up X-Kosmora-Client-IP {remote_host}
+		header_down -X-Kosmora-Authorization
+	}
+}
+@unavailable path /auth/* /register /forgot-password /resend-verification /__owner/*
+handle @unavailable {
+	respond 404
+}
+handle {
+	forward_auth api:3100 {
+		uri /auth/verify
+		header_up -Authorization
+		header_up -X-Kosmora-Authorization
+		copy_headers X-Kosmora-Authorization>Authorization
+	}
+	@api path /api/*
+	handle @api {
+		reverse_proxy api:3100 {
+			header_up -Cookie
+			header_up -X-Kosmora-Authorization
+			header_down -X-Kosmora-Authorization
+		}
+	}
+	handle {
+		reverse_proxy web:3000 {
+			header_up -Authorization
+			header_up -Cookie
+			header_up -X-Kosmora-Authorization
+		}
+	}
+}

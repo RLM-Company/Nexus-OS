@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { ManagerWork } from "@cosmora/contracts";
 import { startVisibleReadPolling } from "../visible-read-poller";
 
-type Receipt = { requestId: string; workId?: string; goalHash?: string };
+export type Receipt = { requestId: string; workId?: string; goalHash?: string };
 type Action = "cancel" | "pause" | "resume";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
-function readReceipt(key: string): Receipt | null {
+export function readReceipt(key: string, durable = false): Receipt | null {
   try {
-    const raw = sessionStorage.getItem(key);
+    const raw = (durable ? localStorage : sessionStorage).getItem(key);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<Receipt> | null;
     if (typeof value?.requestId !== "string" || !uuid.test(value.requestId)) return null;
@@ -41,7 +41,7 @@ function persistReceipt(key: string, value: Receipt | null) {
   }
 }
 
-class WorkResponseError extends Error {
+export class WorkResponseError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string
@@ -79,22 +79,66 @@ export function terminalVoiceWork(status: ManagerWork["status"]) {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-export function useVoiceWork(projectId?: string) {
+export const followupKey = (owner: string) => "kosmora:voice-followup:v1:" + owner;
+
+export function saveWatch(owner: string, key: string, value: Receipt) {
+  if (!value.workId) return;
+  try {
+    if (localStorage.getItem(followupKey(owner)) === "1") {
+      localStorage.setItem(
+        key + ":" + value.requestId,
+        JSON.stringify({ requestId: value.requestId, workId: value.workId })
+      );
+    }
+  } catch {
+    /* The current tab can still follow this task. */
+  }
+}
+export function forgetWatch(key: string, requestId: string) {
+  if (!key.endsWith(":" + requestId)) key += ":" + requestId;
+  if (readReceipt(key, true)?.requestId === requestId) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* storage was disabled */
+    }
+  }
+}
+
+export const voiceReceiptChange = "kosmora:voice-receipt";
+export function voiceReceiptPrefix(owner: string | null | undefined) {
+  return "kosmora:voice-work:v2:" + encodeURIComponent(owner || "session") + ":";
+}
+
+export async function readVoiceWork(project: string, receipt: Receipt, signal: AbortSignal) {
+  const path = "/api/v1/projects/" + encodeURIComponent(project) + "/work";
+  return receipt.workId
+    ? await request<ManagerWork>(path + "/" + encodeURIComponent(receipt.workId), signal)
+    : (await request<{ items: ManagerWork[] }>(path, signal)).items.find(
+        (item) => item.request.client_request_id === receipt.requestId
+      );
+}
+
+export function useVoiceWork(projectId?: string, owner?: string | null) {
   const path = projectId ? `/api/v1/projects/${encodeURIComponent(projectId)}/work` : "";
-  const storageKey = "kosmora:voice-work:v1:" + projectId;
+  const storageKey = voiceReceiptPrefix(owner) + projectId;
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [work, setWork] = useState<ManagerWork | null>(null);
   const [unverified, setUnverified] = useState(false);
   const pointer = useRef<Receipt | null>(null);
   useEffect(() => {
     if (!path) return;
-    pointer.current = readReceipt(storageKey);
+    pointer.current = owner ? readReceipt(storageKey) : null;
     setReceipt(pointer.current);
-  }, [path, storageKey]);
+  }, [path, storageKey, owner]);
 
   function remember(value: Receipt | null) {
     pointer.current = value;
-    persistReceipt(storageKey, value);
+    if (owner) {
+      persistReceipt(storageKey, value);
+      if (value) saveWatch(owner, storageKey, value);
+    }
+    window.dispatchEvent(new Event(voiceReceiptChange));
     setReceipt(value);
   }
 
@@ -118,11 +162,8 @@ export function useVoiceWork(projectId?: string) {
     if (!path || !receipt || terminal) return;
     return startVisibleReadPolling(
       async (signal) => {
-        const current = receipt.workId
-          ? await request<ManagerWork>(path + "/" + encodeURIComponent(receipt.workId), signal)
-          : (await request<{ items: ManagerWork[] }>(path, signal)).items.find(
-              (item) => item.request.client_request_id === receipt.requestId
-            );
+        if (!projectId) return;
+        const current = await readVoiceWork(projectId, receipt, signal);
         if (!signal.aborted && current) observe(current, receipt);
       },
       {
@@ -134,7 +175,7 @@ export function useVoiceWork(projectId?: string) {
         }
       }
     );
-  }, [path, receipt, terminal]);
+  }, [path, receipt, terminal, projectId]);
 
   async function create(task: string, requestId: string) {
     if (!path) throw Error("Проект недоступен.");

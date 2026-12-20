@@ -213,10 +213,12 @@ export class WorkDagStore {
     return (
       this.sqlite
         .prepare(
-          "SELECT id FROM work_dags WHERE project_id = ? AND owner_id = ? ORDER BY rowid DESC LIMIT 100"
+          `SELECT d.state_json FROM work_dags d JOIN projects p ON p.id = d.project_id
+           WHERE d.project_id = ? AND d.owner_id = ? AND p.owner_id = ?
+           ORDER BY d.rowid DESC LIMIT 100`
         )
-        .all(project, owner) as { id: string }[]
-    ).flatMap((r) => this.get(r.id, owner) ?? []);
+        .all(project, owner, owner) as { state_json: string }[]
+    ).map((r) => JSON.parse(r.state_json) as WorkDag);
   }
   active(): WorkDag[] {
     return (

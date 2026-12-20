@@ -877,3 +877,161 @@ describe("OpenAICompatibleAdapter", () => {
     ).rejects.toMatchObject({ code: "PROVIDER_ERROR", retryable: true });
   });
 });
+
+it("does not resend an external operation with an uncertain outcome to any provider", async () => {
+  const calls: string[] = [];
+  const failing: ModelProviderAdapter = {
+    id: "external",
+    modelId: "external-model",
+    async *stream() {
+      calls.push("external");
+      await Promise.resolve();
+      yield* [] as ProviderStreamEvent[];
+      throw new GatewayRunError("PROVIDER_TIMEOUT", "external", "Timeout", true);
+    }
+  };
+  const gateway = new ModelGateway(
+    [failing, new MockProviderAdapter()],
+    router([
+      entry({ provider_id: "external", model_id: "external-model", protocol: "openai-compatible" }),
+      entry()
+    ]),
+    ["mock"],
+    { maxAttemptsPerRoute: 3, noReplayAfterDispatch: true }
+  );
+  const input = request();
+  input.routing.preferred_provider = "external";
+  input.routing.preferred_model_alias = "external-model";
+  await expect(collectGateway(gateway.stream(input))).rejects.toMatchObject({
+    code: "PROVIDER_TIMEOUT"
+  });
+  expect(calls).toEqual(["external"]);
+});
+
+it("selects a configured model and enforces a provider-wide admission limit", async () => {
+  const calls: string[] = [];
+  const adapter = (modelId: string): ModelProviderAdapter => ({
+    id: "external",
+    modelId,
+    async *stream() {
+      calls.push(modelId);
+      await Promise.resolve();
+      yield {
+        type: "response.completed",
+        provider: "external",
+        model: modelId,
+        finishReason: "stop",
+        usage: { inputTokens: 1, outputTokens: 1 }
+      };
+    }
+  });
+  const gateway = new ModelGateway(
+    [adapter("a"), adapter("b")],
+    router([
+      entry({ provider_id: "external", model_id: "a", protocol: "openai-compatible" }),
+      entry({ provider_id: "external", model_id: "b", protocol: "openai-compatible" }),
+      entry({
+        provider_id: "external",
+        model_id: "unconfigured",
+        protocol: "openai-compatible",
+        quality_tier: 5
+      })
+    ]),
+    [],
+    { providerRequestsPerMinute: 1, now: () => 1000 }
+  );
+  const input = request();
+  input.routing.preferred_provider = "external";
+  input.routing.preferred_model_alias = "b";
+  expect((await collectGateway(gateway.stream(input))).at(-1)).toMatchObject({ model: "b" });
+  input.routing.preferred_model_alias = "a";
+  await expect(collectGateway(gateway.stream(input))).rejects.toMatchObject({
+    code: "ROUTE_UNAVAILABLE"
+  });
+  expect(calls).toEqual(["b"]);
+});
+
+it("admits another request during retry backoff and preserves the provider rate limit", async () => {
+  let calls = 0;
+  const adapter: ModelProviderAdapter = {
+    id: "external",
+    modelId: "a",
+    async *stream() {
+      await Promise.resolve();
+      if (++calls === 1) throw new GatewayRunError("PROVIDER_ERROR", "external", "temporary", true);
+      yield {
+        type: "response.completed",
+        provider: "external",
+        model: "a",
+        finishReason: "stop",
+        usage: { inputTokens: 1, outputTokens: 1 }
+      };
+    }
+  };
+  const input = request();
+  input.routing.preferred_provider = "external";
+  input.routing.preferred_model_alias = "a";
+  input.routing.fallback_allowed = false;
+  const gateway: ModelGateway = new ModelGateway(
+    [adapter],
+    router([entry({ provider_id: "external", model_id: "a", protocol: "openai-compatible" })]),
+    [],
+    {
+      providerMaxConcurrent: 1,
+      providerRequestsPerMinute: 3,
+      maxAttemptsPerRoute: 2,
+      now: () => 1000,
+      sleep: async () => {
+        await collectGateway(
+          gateway.stream({ ...input, run_id: "other", idempotency_key: "other" })
+        );
+      }
+    }
+  );
+  await collectGateway(gateway.stream(input));
+  expect(calls).toBe(3);
+  await expect(collectGateway(gateway.stream(input))).rejects.toMatchObject({
+    code: "ROUTE_UNAVAILABLE"
+  });
+  expect(calls).toBe(3);
+});
+
+it("preserves the only rate slot when cancelled at route selection", async () => {
+  const input = request();
+  input.routing.preferred_provider = "external";
+  input.routing.preferred_model_alias = "a";
+  input.routing.fallback_allowed = false;
+  const adapter: ModelProviderAdapter = {
+    id: "external",
+    modelId: "a",
+    async *stream() {
+      await Promise.resolve();
+      yield {
+        type: "response.completed",
+        provider: "external",
+        model: "a",
+        finishReason: "stop",
+        usage: { inputTokens: 1, outputTokens: 1 }
+      };
+    }
+  };
+  const gateway = new ModelGateway(
+    [adapter],
+    router([entry({ provider_id: "external", model_id: "a", protocol: "openai-compatible" })]),
+    [],
+    { providerRequestsPerMinute: 1, now: () => 1000 }
+  );
+  const controller = new AbortController();
+  const stream = gateway.stream(input, controller.signal);
+  expect((await stream.next()).value).toMatchObject({ type: "route.selected" });
+  controller.abort();
+  expect((await stream.next()).value).toMatchObject({
+    type: "route.failed",
+    errorCode: "INTERRUPTED",
+    retryable: false
+  });
+  await expect(stream.next()).rejects.toMatchObject({ code: "INTERRUPTED" });
+  await expect(collectGateway(gateway.stream(input))).resolves.toContainEqual(
+    expect.objectContaining({ type: "response.completed" })
+  );
+});

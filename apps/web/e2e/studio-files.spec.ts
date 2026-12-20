@@ -45,7 +45,7 @@ test("finds and transfers a selected part of a large Unicode document without a 
   await expect(
     page
       .getByRole("region", { name: "Анализ файлов", exact: true })
-      .getByRole("heading", { name: "Анализ файлов", exact: true })
+      .getByRole("heading", { name: "Перетащите файл сюда", exact: true })
   ).toBeVisible();
   const content =
     "# Начало\n" +
@@ -157,7 +157,7 @@ test("keeps file analysis usable on mobile and restores the Studio section", asy
   await expect(
     page
       .getByRole("region", { name: "Анализ файлов", exact: true })
-      .getByRole("heading", { name: "Анализ файлов", exact: true })
+      .getByRole("heading", { name: "Перетащите файл сюда", exact: true })
   ).toBeVisible();
   await expect(page.getByLabel("Содержимое документа")).toHaveCount(0);
 });

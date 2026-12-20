@@ -393,7 +393,7 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
       <header className={styles.header}>
         <div>
           {!embedded && <Link href="/">← Kosmora</Link>}
-          <span className={styles.eyebrow}>STUDIO / PRESENTATIONS</span>
+          <span className={styles.eyebrow}>Kosmora Studio</span>
           <h1>Презентации</h1>
           <p>Соберите структуру, проверьте каждый слайд и скачайте редактируемый PPTX.</p>
         </div>
@@ -430,7 +430,7 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
           {error}
         </p>
       )}
-      <PresentationWork busy={busy} onImport={importWork} />
+      <PresentationWork showIdeas={!deck} busy={busy} onImport={importWork} />
       {deck && (
         <PresentationSource
           key={`source:${deck.id}:${deck.version}`}
@@ -471,7 +471,12 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
               maxLength={160}
               onChange={(event) => setTitle(event.target.value)}
             />
-            <button type="button" onClick={() => void create()} disabled={busy || !title.trim()}>
+            <button
+              data-studio-action
+              type="button"
+              onClick={() => void create()}
+              disabled={busy || !title.trim()}
+            >
               + Создать
             </button>
           </div>
@@ -744,10 +749,10 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
             </fieldset>
           </section>
         ) : (
-          <section className={styles.empty}>
-            <h2>Начните с первого слайда</h2>
+          <section className={styles.empty} data-slide-start>
+            <h2>Чистая презентация</h2>
             <p>
-              Создайте презентацию или откройте сохранённую. Файлы доступны только в вашем аккаунте.
+              Задайте название для пустой презентации или выберите сценарий выше для работы с ИИ.
             </p>
           </section>
         )}

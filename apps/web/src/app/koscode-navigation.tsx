@@ -20,6 +20,7 @@ type Props = {
   selectedProjectId?: string | null;
   selectedSessionId?: string | null;
   disabled?: boolean;
+  externalQuery?: string;
   newLabel?: string;
   onNewSession: (projectId?: string) => void;
   onCreateProject: () => void;
@@ -52,6 +53,7 @@ export function KoscodeNavigation({
   selectedProjectId,
   selectedSessionId,
   disabled,
+  externalQuery,
   newLabel = "Новая сессия",
   onNewSession,
   onCreateProject,
@@ -66,7 +68,7 @@ export function KoscodeNavigation({
 }: Props) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const search = query.trim().toLocaleLowerCase("ru");
+  const search = (externalQuery ?? query).trim().toLocaleLowerCase("ru");
   const matches = (value: string) => value.toLocaleLowerCase("ru").includes(search);
   const known = new Set(projects.map((project) => project.id));
   const loose = sessions.filter(
@@ -122,6 +124,7 @@ export function KoscodeNavigation({
       <button
         type="button"
         className={styles.newSession}
+        data-rail-action=""
         disabled={disabled}
         onClick={() => onNewSession()}
       >
@@ -129,23 +132,25 @@ export function KoscodeNavigation({
         <span>{newLabel}</span>
         <WorkspaceIcon name="plus" />
       </button>
-      <div className={styles.search}>
-        <WorkspaceIcon name="search" />
-        <input
-          aria-label="Поиск сессий и проектов Koscode"
-          placeholder="Найти сессию или проект"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setQuery("");
-          }}
-        />
-        {query && (
-          <button type="button" aria-label="Очистить поиск Koscode" onClick={() => setQuery("")}>
-            <WorkspaceIcon name="close" />
-          </button>
-        )}
-      </div>
+      {externalQuery === undefined && (
+        <div className={styles.search}>
+          <WorkspaceIcon name="search" />
+          <input
+            aria-label="Поиск сессий и проектов Koscode"
+            placeholder="Найти сессию или проект"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setQuery("");
+            }}
+          />
+          {query && (
+            <button type="button" aria-label="Очистить поиск Koscode" onClick={() => setQuery("")}>
+              <WorkspaceIcon name="close" />
+            </button>
+          )}
+        </div>
+      )}
       <nav className={styles.shortcuts} aria-label="Инструменты разработки">
         <Link
           onNavigate={(event) => onNavigate?.(event)}
@@ -165,7 +170,10 @@ export function KoscodeNavigation({
       </nav>
       <section className={styles.projects} aria-label="Сессии Koscode">
         <div className={styles.sectionHeading}>
-          <span>Проекты</span>
+          <span data-rail-heading="">
+            <WorkspaceIcon name="projects" />
+            Проекты
+          </span>
           <button
             type="button"
             title="Создать проект"

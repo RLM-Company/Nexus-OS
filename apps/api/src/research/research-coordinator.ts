@@ -3,12 +3,16 @@ import {
   deduplicateCandidates,
   RESEARCH_LIMITS,
   researchProfile,
+  researchRunProfile,
+  prioritizeResearchDomains,
+  researchDomainAllowed,
   researchPassages,
   researchSourceReceipts,
   type ResearchRun,
   type ResearchStatus,
   type ResearchSource
 } from "@cosmora/core";
+import { createEvidenceSelector } from "@cosmora/contracts/research-evidence";
 import type { WebSearch } from "../web-search.js";
 import { ResearchNetworkError, ResearchPageReader, ResearchRobotsCache } from "./page-reader.js";
 import {
@@ -138,7 +142,10 @@ export class ResearchCoordinator {
         missing_excerpts: source.passages.flatMap((passage, index) =>
           text.includes(passage) ? [] : [`E${index + 1}`]
         ),
-        new_passages: researchPassages(text, run.question)
+        new_passages:
+          run.search_mode && run.search_mode !== "search"
+            ? createEvidenceSelector(run.question, run.planned_queries)(text)
+            : researchPassages(text, run.question)
       };
     })();
     this.tasks.add(task);
@@ -216,7 +223,13 @@ export class ResearchCoordinator {
     if (parent?.project_id === run.project_id && parent.status === "completed") return parent;
   }
   private reusableSource(run: ResearchRun, url: string): ResearchSource | undefined {
-    if (!run.reuse_parent_evidence) return;
+    if (
+      !run.reuse_parent_evidence ||
+      !researchDomainAllowed(url, run.scope) ||
+      run.scope?.time_range ||
+      run.scope?.language
+    )
+      return;
     const parent = this.parentReport(run);
     if (!parent) return;
     const saved = parent.sources.find((source) => source.url === url && source.status === "read");
@@ -235,11 +248,13 @@ export class ResearchCoordinator {
   private async work(id: string, owner: string, outer: AbortSignal): Promise<void> {
     const initial = this.store.get(id, owner);
     if (!initial) return;
-    const profile = researchProfile(initial.search_mode);
-    const deep = profile.maxQueries > 1;
+    const profile = researchRunProfile(initial);
+    const deep = researchProfile(initial.search_mode).maxQueries > 1;
     const robotsCache = deep ? new ResearchRobotsCache() : undefined;
     const identities = new WarpSourceIdentityCache();
-    const selectPassages = createResearchPassageSelector(initial.question);
+    const selectPassages = deep
+      ? createEvidenceSelector(initial.question, initial.planned_queries)
+      : createResearchPassageSelector(initial.question);
     let readOutcomes = new Map<string, ReadOutcome<PreparedWarpPage>>();
     const deadline = this.clock() + profile.maxRunMilliseconds;
     const timed = AbortSignal.any([outer, AbortSignal.timeout(profile.maxRunMilliseconds)]);
@@ -269,9 +284,22 @@ export class ResearchCoordinator {
               state.stage = `Поиск: ${query}`;
             });
             if (searching?.status !== "searching") return;
-            const result = deep
-              ? await this.search.search(query, timed, undefined, { limit: 6 })
-              : await this.search.search(query, timed);
+            const scoped = searching.scope;
+            const result =
+              deep || scoped
+                ? await this.search.search(query, timed, undefined, {
+                    limit:
+                      scoped?.allow_domains?.length ||
+                      scoped?.exclude_domains?.length ||
+                      scoped?.prefer_domains?.length
+                        ? 20
+                        : deep
+                          ? 6
+                          : 5,
+                    ...(scoped?.language ? { language: scoped.language } : {}),
+                    ...(scoped?.time_range ? { timeRange: scoped.time_range } : {})
+                  })
+                : await this.search.search(query, timed);
             if (timed.aborted || this.clock() >= deadline) throw new Error("TIME_BUDGET");
             const excluded = this.excludedSourceIds(searching);
             run = this.activeUpdate(id, owner, ["searching"], (state) => {
@@ -279,15 +307,16 @@ export class ResearchCoordinator {
               state.discovery_count = deep ? (state.discovery_count ?? 0) + count : count;
               if (excluded.size) state.excluded_source_ids = [...excluded].sort();
               const known = new Set(state.candidates.map((candidate) => candidate.url));
-              const fresh = deduplicateCandidates(result.items, profile.maxCandidates).filter(
-                ({ url }) => !known.has(url) && !excluded.has(identities.get(url))
-              );
+              const fresh = deduplicateCandidates(
+                prioritizeResearchDomains(result.items, state.scope),
+                profile.maxCandidates
+              ).filter(({ url }) => !known.has(url) && !excluded.has(identities.get(url)));
               if (deep) {
                 state.candidates.push(
-                  ...rankResearchCandidates(fresh, query, state.candidates).slice(
-                    0,
-                    profile.maxCandidates - state.candidates.length
-                  )
+                  ...prioritizeResearchDomains(
+                    rankResearchCandidates(fresh, query, state.candidates),
+                    state.scope
+                  ).slice(0, profile.maxCandidates - state.candidates.length)
                 );
               } else {
                 state.candidates = fresh;

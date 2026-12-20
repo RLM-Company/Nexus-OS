@@ -11,6 +11,7 @@ import {
   type ConnectorTransport
 } from "@cosmora/tool-runtime";
 import { registerMcpRoutes, type McpRouteDependencies } from "./mcp-routes.js";
+import { registerCustomConnectorDraftRoutes } from "./integrations/custom-connector-draft-routes.js";
 import { driveConnectorTransports } from "./drive-connector-transport.js";
 import type { GoogleDriveRuntime } from "./cloud-storage/google-drive-runtime.js";
 import type { GithubIntegration } from "./github-integration.js";
@@ -72,13 +73,20 @@ export function registerConnectorRoutes(
   if (github)
     registry?.bindTransport(
       connectorToolId("github", "read_file"),
-      githubConnectorTransports(github)
+      githubConnectorTransports(
+        github,
+        (owner, project) =>
+          mcp.ownerActive(owner) &&
+          Boolean(mcp.projects?.getProject(project, owner)) &&
+          !mcp.stop?.getBlockingStop(project, owner)
+      )
     );
   if (fixtures) {
     registry?.register(FIXTURE_SERVICE_CONNECTORS);
     for (const [toolId, transport] of Object.entries(fixtures.transports))
       registry?.bindTransport(toolId, transport);
   }
+  registerCustomConnectorDraftRoutes(app, mcp);
   registerMcpRoutes(app, registry, { ...mcp, policy: policyStore });
   const serviceTools = registerServiceIntegrationRoutes(app, registry, mcp, services, accounts);
   registry?.bindToRuntime();

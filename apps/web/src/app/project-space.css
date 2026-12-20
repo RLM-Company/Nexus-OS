@@ -1,0 +1,563 @@
+html[data-design="orbit"] :is(.ps, .ps-create) {
+  --ps-a: var(--pick, #7343da);
+  --ps-line: color-mix(in srgb, var(--text) 12%, transparent);
+  --ps-wash: color-mix(in srgb, var(--text) 4%, transparent);
+  --ps-soft: color-mix(in srgb, var(--ps-a) 10%, transparent);
+  --ps-muted: color-mix(in srgb, var(--text) 66%, var(--bg));
+  color: var(--text);
+  font: 0.9rem/1.5 var(--font-ui, system-ui);
+  min-width: 0;
+  & [hidden] {
+    display: none !important;
+  }
+  & .ps-body {
+    max-width: 830px;
+    margin: clamp(12px, 4vh, 48px) auto 0;
+    padding: 0 22px 80px;
+    overflow-wrap: anywhere;
+  }
+  & :is(.ps-title, .ps-member, .ps-start, .ps-id, .ps-team form) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  & .ps-title > div,
+  & .ps-member > div {
+    flex: 1;
+    min-width: 0;
+  }
+  & .ps-title h2 {
+    margin: 0;
+    font-size: clamp(1.35rem, 2.6vw, 1.9rem);
+    line-height: 1.24;
+    font-weight: 660;
+    letter-spacing: -0.04em;
+    color: var(--text);
+  }
+  & .ps-title small,
+  & .ps-row small,
+  & .ps-member small {
+    display: block;
+    font-size: 0.835rem;
+    color: var(--ps-muted);
+    margin-top: 4px;
+    line-height: 1.5;
+  }
+  & .ps-folder {
+    width: 76px;
+    height: auto;
+    flex: none;
+    color: var(--ps-a);
+    filter: drop-shadow(0 5px 6px var(--ps-soft));
+  }
+  &
+    :is(
+      .ps-btn,
+      .ps-join,
+      .ps-tabs button,
+      .ps-choice button,
+      .ps-row,
+      .ps-id button,
+      .ps-team button
+    ) {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 530;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 9px 12px;
+    box-shadow: none;
+    cursor: pointer;
+    border-radius: 11px;
+    line-height: 1.4;
+    transition:
+      background-color 0.16s,
+      color 0.16s;
+  }
+  & :is(.ps-btn, .ps-join, .ps-tabs, .ps-row, .ps-icon, .ps-id) svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+  }
+  & .ps-btn,
+  & .ps-team .ps-btn {
+    border: 1px solid var(--ps-line);
+  }
+  & .ps-tabs {
+    display: flex;
+    gap: 22px;
+    margin: 26px 0 14px;
+    overflow: auto;
+    border-bottom: 1px solid var(--ps-line);
+    scrollbar-width: thin;
+  }
+  & .ps-tabs button {
+    border-radius: 0;
+    padding: 12px 0;
+    white-space: nowrap;
+    color: var(--ps-muted);
+    border-bottom: 2px solid transparent;
+    outline-offset: -3px;
+  }
+  & .ps-tabs button[aria-pressed="true"] {
+    border-color: currentColor;
+    color: var(--ps-a);
+  }
+  & .ps-row {
+    width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    gap: 16px;
+    padding: 17px 12px;
+    border-radius: 15px;
+    white-space: normal;
+  }
+  & .ps-row strong,
+  .ps-team strong {
+    font-size: 1rem;
+    font-weight: 590;
+    letter-spacing: -0.015em;
+  }
+  & .ps-row > svg {
+    margin-left: auto;
+    color: var(--ps-muted);
+  }
+  & .ps-icon {
+    border-radius: 14px;
+    display: grid;
+    place-items: center;
+    color: var(--ps-a);
+    background: var(--ps-soft);
+    width: 44px;
+    height: 44px;
+    flex: none;
+  }
+  & .ps-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+  & .ps-row:hover,
+  & .ps-btn:hover,
+  & .ps-join:hover,
+  & .ps-choice,
+  & .ps-team form,
+  & .ps-id button:hover {
+    background: var(--ps-wash);
+  }
+  & .ps-btn.primary,
+  & footer button[type="submit"] {
+    background: var(--pigment, #7040d4);
+    color: white;
+    border: 1px solid transparent;
+  }
+  & .ps-btn.primary:hover {
+    filter: brightness(1.08);
+  }
+  & .ps-choice {
+    display: inline-flex;
+    padding: 4px;
+    gap: 3px;
+    border-radius: 13px;
+  }
+  & .ps-choice button {
+    padding: 8px 12px;
+    color: var(--ps-muted);
+    font-size: 0.82rem;
+  }
+  & .ps-choice button[aria-pressed="true"] {
+    background: var(--bg);
+    color: var(--ps-a);
+    box-shadow: 0 1px 4px #150c2417;
+  }
+  & .ps-start {
+    margin: 15px 0;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    font-size: 0.82rem;
+  }
+  & .ps-join {
+    color: var(--ps-a);
+    font-size: 0.82rem;
+  }
+  & .ps-team {
+    padding-top: 10px;
+  }
+  & .ps-team form {
+    margin: 17px 0;
+    padding: 14px;
+    flex-wrap: wrap;
+    border-radius: 18px;
+  }
+  & .ps-team input,
+  & form input[type="text"],
+  & form input:not([type]),
+  & .ps-material textarea {
+    box-sizing: border-box;
+    color: var(--text);
+    background: var(--bg);
+    padding: 11px 13px;
+    border: 1px solid var(--ps-line);
+    font: inherit;
+    border-radius: 12px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  & .ps-team input {
+    flex: 1 1 155px;
+  }
+  & button:disabled {
+    opacity: 0.48;
+    cursor: default;
+  }
+  & .ps-team h3 {
+    margin: 0 auto 0 0;
+    font-size: 1.22rem;
+    font-weight: 610;
+  }
+  & .ps-member {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--ps-line);
+    flex-wrap: wrap;
+  }
+  & .ps-member > div {
+    min-width: 115px;
+  }
+  & .ps-id,
+  & .ps-team p {
+    color: var(--ps-muted);
+    font-size: 0.85rem;
+  }
+  & .ps-id code {
+    user-select: all;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  & .ps-team [role="alert"] {
+    color: var(--danger, #c34846);
+  }
+  & .ps-team [role="status"] {
+    color: var(--ps-a);
+  }
+  & .project-facts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 18px 12px;
+    border-top: 1px solid var(--ps-line);
+    margin: 15px 0;
+    gap: 19px;
+  }
+  & .project-facts > span {
+    min-width: 0;
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--text);
+  }
+  & .project-facts small {
+    font-size: 0.79rem;
+    color: var(--ps-muted);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  & .project-facts strong {
+    font-size: 0.94rem;
+    font-weight: 570;
+  }
+  & .ps-material > section {
+    padding: 0;
+    margin-top: 18px;
+    overflow: visible;
+  }
+  & .ps-material textarea {
+    min-height: 120px;
+  }
+  & .ps-body :is(input, button, textarea):focus-visible {
+    outline: 2px solid var(--ps-a);
+    outline-offset: 1px;
+  }
+  @media (max-width: 690px) {
+    & .ps-body {
+      padding: 0 10px 90px;
+    }
+    & .ps-title {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    & .ps-folder {
+      width: 52px;
+    }
+    & .ps-title .primary {
+      width: 100%;
+      margin-top: 8px;
+    }
+    & .ps-tabs {
+      gap: 16px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+    & .ps-tabs button {
+      font-size: 0.82rem;
+      padding: 9px 0;
+    }
+    & .ps-row {
+      padding: 13px 2px;
+      gap: 10px;
+    }
+    & .ps-icon {
+      width: 37px;
+      height: 37px;
+    }
+    & .ps-row small {
+      font-size: 0.8rem;
+    }
+    & .ps-team form > * {
+      width: 100%;
+      justify-content: center;
+    }
+    & .project-facts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    & .ps-member > div {
+      flex-basis: calc(100% - 56px);
+    }
+    & .ps-id {
+      flex-wrap: wrap;
+    }
+  }
+}
+html[data-design="orbit"] dialog.ps-create {
+  border-radius: 23px;
+  padding: 24px;
+  width: min(470px, 94vw);
+  box-sizing: border-box;
+  max-height: 90dvh;
+  background: var(--bg);
+}
+html[data-design="orbit"] dialog.ps-create header > span {
+  color: var(--ps-a);
+  background: var(--ps-soft);
+  padding: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+}
+html[data-design="orbit"] dialog.ps-create header svg {
+  width: 20px;
+  height: 20px;
+}
+html[data-design="orbit"] dialog.ps-create footer button {
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+@keyframes psReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-adaptive-motion="reduced"])
+    :is(
+      dialog.ps-create[open],
+      .ps-body > section:not([hidden]),
+      .ps-body > div:not([hidden], .ps-tabs)
+    ) {
+    animation: psReveal 0.2s ease-out;
+  }
+}
+html[data-design="orbit"] .ps {
+  & fieldset {
+    border: 0;
+    min-width: 0;
+    margin: 20px 0;
+    padding: 0;
+    font: inherit;
+    color: var(--text);
+  }
+  & legend {
+    font-size: 1.14rem;
+    font-weight: 610;
+    letter-spacing: -0.02em;
+    padding: 0;
+  }
+  & fieldset p,
+  & fieldset small,
+  & .ps-material p {
+    font-size: 0.85rem;
+    color: var(--ps-muted);
+    line-height: 1.6;
+  }
+  & fieldset a {
+    color: var(--ps-a);
+    display: inline-block;
+    margin: 0 0 10px;
+  }
+  & fieldset label {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    min-height: 42px;
+    cursor: pointer;
+  }
+  & fieldset input[type="checkbox"] {
+    appearance: none;
+    display: inline-block;
+    position: relative;
+    flex: none;
+    height: 21px;
+    width: 36px;
+    margin: 0;
+    background: color-mix(in srgb, var(--text) 24%, transparent);
+    border: 0;
+    border-radius: 15px;
+    cursor: pointer;
+  }
+  & fieldset input[type="checkbox"]:after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 1px 3px #0002;
+  }
+  & fieldset input[type="checkbox"]:checked {
+    background: var(--pigment, #7532d5);
+  }
+  & fieldset input[type="checkbox"]:checked:after {
+    left: 18px;
+  }
+  & fieldset input:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  & fieldset details {
+    border-top: 1px solid var(--ps-line);
+    padding: 12px 0;
+  }
+  & fieldset summary {
+    font-size: 0.91rem;
+    font-weight: 540;
+    cursor: pointer;
+  }
+  & fieldset button,
+  & .ps-material button:not(.ps-upload, .orbit-field button) {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 9px 13px;
+    border: 1px solid var(--ps-line);
+    border-radius: 11px;
+    color: var(--text);
+    background: var(--bg);
+    margin: 6px 6px 6px 0;
+    cursor: pointer;
+  }
+  & fieldset button:hover {
+    background: var(--ps-wash);
+  }
+  & fieldset > button:first-of-type,
+  & .ps-material > section > div:last-child button:first-child {
+    color: white;
+    background: var(--pigment, #7436db);
+  }
+  & fieldset > small {
+    display: block;
+    margin: 10px 0;
+  }
+  & .ps-material textarea {
+    min-height: 110px;
+  }
+  & .ps-material h2 {
+    font-size: 1.15rem;
+  }
+  & .ps-material header p {
+    display: none;
+  }
+}
+html[data-design="orbit"] .ps-drop .chat-attachment-picker {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: auto;
+  max-width: none;
+}
+html[data-design="orbit"] .ps-drop .ps-upload {
+  width: 100%;
+  height: auto;
+  min-height: 54px;
+  border: 1px dashed var(--line-strong, var(--muted));
+  border-radius: 14px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  color: var(--pick);
+  padding: 10px;
+  font-size: 0.87rem;
+}
+html[data-design="orbit"] .product-shell .ps-drop .chat-attachment-picker > button.ps-upload {
+  height: auto !important;
+  min-height: 52px;
+  width: 100% !important;
+  max-width: 100% !important;
+  flex: 1 1 auto;
+  position: static;
+  white-space: normal;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.ps-upload svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.ps-upload:disabled {
+  opacity: 0.55;
+}
+.ps-upload:hover {
+  background: var(--ps-soft);
+}
+html[data-design="orbit"] .product-shell .ps-drop .chat-attachment-picker {
+  width: 100% !important;
+  max-width: 100% !important;
+  flex: 1 1 auto;
+  position: relative;
+  display: block !important;
+  min-height: 54px;
+}
+html[data-design="orbit"] .ps-material .orbit-field {
+  display: block;
+  width: 100%;
+}
+
+html[data-design="orbit"] .ps-drop .attachment-actions {
+  inset: auto;
+  position: static;
+  display: flex;
+  box-shadow: none;
+  border: 0;
+  background: transparent;
+}
+.ps-meter {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 5px 0 16px;
+  font-size: 0.79rem;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-adaptive-motion="reduced"]) .ps fieldset input[type="checkbox"]:after {
+    transition: left 0.16s;
+  }
+}

@@ -4565,6 +4565,11 @@ body:has(.workspace-drawer[open]) {
   position: relative;
 }
 .attachment-actions {
+  width: min(256px, calc(100vw - 28px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  text-align: left;
   position: absolute;
   z-index: 20;
   bottom: calc(100% + 8px);
@@ -4577,13 +4582,73 @@ body:has(.workspace-drawer[open]) {
   border-radius: 12px;
   box-shadow: var(--shadow-popover);
 }
+.attachment-sources {
+  display: grid;
+  gap: 2px;
+}
+.attachment-sources .source-short {
+  display: none;
+}
+@media (max-width: 600px) {
+  .attachment-sources {
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+  }
+  .attachment-sources .source-full {
+    display: none;
+  }
+  .attachment-sources .source-short {
+    display: inline;
+  }
+  .attachment-sources button {
+    justify-content: center;
+    background: var(--surface);
+  }
+}
+.attachment-actions[data-side="below"] {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+.composer-skills {
+  display: grid;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+}
+.composer-skills > span {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 10px 4px;
+  color: var(--muted);
+}
+.attachment-actions button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.attachment-actions button svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
 .attachment-actions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  font-size: 14px;
+  line-height: 1.3;
   padding: 7px 10px;
   color: inherit;
   background: transparent;
   border: 0;
   border-radius: 6px;
   text-align: left;
+}
+@media (pointer: coarse) {
+  .attachment-actions button {
+    min-height: 44px;
+  }
 }
 .attachment-actions button:hover:not(:disabled) {
   background: var(--surface);

@@ -158,3 +158,21 @@ describe("Stars org hierarchy", () => {
     expect(blocked.skipped[0]!.reason).toContain("зоне");
   });
 });
+
+it("resolves both I03 assignments through scoped supervisors and rejects a different project", async () => {
+  const modulePath = new URL("../../../scripts/i03-stars-preflight.mjs", import.meta.url).href;
+  const { acceptanceRoster } = (await import(modulePath)) as {
+    acceptanceRoster: (project: string) => Omit<StarsOrgNode, "status">[];
+  };
+  const nodes = acceptanceRoster("project-a").map((n) => ({ ...n, status: "active" as const }));
+  const org = createStarsOrg("stars-i03", nodes);
+  expect(accountableManager(org, "project-a")?.id).toBe("sub");
+  expect(resolveAssignee(org, "sub", "research", "project-a")?.id).toBe("a");
+  expect(resolveAssignee(org, "sub", "delivery", "project-a")?.id).toBe("b");
+  expect(resolveAssignee(org, "sub", "delivery", "project-b")).toBeNull();
+  const restricted = createStarsOrg(
+    "stars-i03",
+    nodes.map((n) => (n.id === "chief" ? { ...n, responsibility_zones: ["research"] } : n))
+  );
+  expect(resolveAssignee(restricted, "sub", "delivery", "project-a")).toBeNull();
+});

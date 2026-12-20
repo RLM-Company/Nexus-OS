@@ -11,12 +11,13 @@ for (const surface of ["studio", "skills"] as const) {
     await expect(disclosure).toHaveAttribute("open", "");
     await expect(disclosure.locator('[aria-current="page"]')).toHaveCount(0);
 
-    await disclosure.getByRole("button", { name: "Koswork", exact: true }).click();
-    await expect(page).toHaveURL(/(?:\?|&)mode=work(?:&|$)/);
-    await expect(page.locator(".topbar h1")).toHaveText("Новый чат");
-    await expect(page.getByRole("button", { name: "Работа", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true"
+    await disclosure.getByRole("button", { name: "Koscode", exact: true }).click();
+    await expect(page).toHaveURL(/(?:\?|&)mode=coscode(?:&|$)/);
+    await expect(page.locator(".topbar h1")).toHaveText("Новая сессия");
+    await expect(trigger.locator(".brand-name")).toHaveText("Koscode");
+    await expect(disclosure.locator('button[aria-current="page"]')).toHaveAttribute(
+      "aria-label",
+      "Koscode"
     );
     await expect(disclosure).not.toHaveAttribute("open");
     await expect(trigger).toBeFocused();
@@ -46,7 +47,7 @@ test("Escape closes the mode menu from its buttons and after tabbing outside", a
   const trigger = page.getByLabel("Режимы Kosmora", { exact: true });
   const disclosure = page.locator(".workspace-mode-menu");
   await trigger.click();
-  const lastMode = disclosure.getByRole("button", { name: "Stars", exact: true });
+  const lastMode = disclosure.getByRole("button", { name: "Koscode", exact: true });
   await lastMode.focus();
   await page.keyboard.press("Escape");
   await expect(disclosure).not.toHaveAttribute("open");
@@ -57,7 +58,7 @@ test("Escape closes the mode menu from its buttons and after tabbing outside", a
   await lastMode.focus();
   await page.keyboard.press("Tab");
   await expect(
-    page.locator(".sidebar").getByRole("button", { name: "Новый чат", exact: true })
+    page.locator(".sidebar").getByRole("button", { name: "Свернуть боковую панель", exact: true })
   ).toBeFocused();
   await expect(disclosure).toHaveAttribute("open", "");
   await page.keyboard.press("Escape");

@@ -44,6 +44,7 @@ import {
   organizationDelegationCandidates,
   organizationCreationCandidates,
   organizationReassignmentCandidates,
+  selectOrganizationParallelWave,
   organizationTaskPlanView,
   projectDagStatuses,
   validateWorkDag,
@@ -526,6 +527,8 @@ export class WorkDagCoordinator {
           participant: participant.name,
           role: position.title,
           profile: participant.agent_profile ?? null,
+          communication_policy:
+            "Use this agent's profile.communication for tone, verbosity, address and emoji only; task format, evidence and existing execution rules take precedence. Never inherit another participant's style or permissions.",
           position_instructions: position.instructions ?? "",
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
@@ -1967,8 +1970,15 @@ export class WorkDagCoordinator {
               !n.attempts.length &&
               n.depends_on.every((id) => this.works.organizationSourceCompleted(record, id))
           )
-          .slice(0, free);
-        for (const node of ready) {
+          .map((node) => node.id);
+        const wave = selectOrganizationParallelWave(
+          org,
+          record,
+          ready,
+          free,
+          this.works.organizationActiveSlots(record.owner_id, org)
+        );
+        for (const nodeId of wave) {
           const latest = this.works.dag.get(record.id, record.owner_id)!;
           this.dispatchOrganizationNode(
             record.project_id,
@@ -1976,7 +1986,7 @@ export class WorkDagCoordinator {
             record.owner_id,
             record.id,
             latest.version,
-            node.id,
+            nodeId,
             plan,
             org,
             undefined,
@@ -2132,6 +2142,8 @@ export class WorkDagCoordinator {
           participant: participant.name,
           role: position.title,
           profile: participant.agent_profile ?? null,
+          communication_policy:
+            "Use this agent's profile.communication for tone, verbosity, address and emoji only; task format, evidence and existing execution rules take precedence. Never inherit another participant's style or permissions.",
           position_instructions: position.instructions ?? "",
           reassignment: { reason, previous_error: prior.error_code }
         }),

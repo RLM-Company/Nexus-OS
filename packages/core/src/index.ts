@@ -9,6 +9,7 @@ export * from "./intelligence-graph-workspace.js";
 export * from "./intelligence-graph-context.js";
 export * from "./manager.js";
 export * from "./chat.js";
+export * from "./dialogue-communication.js";
 export * from "./skill-conflict-resolution.js";
 export * from "./skill-correction-proposal.js";
 export * from "./skill-result-evaluation.js";
@@ -41,6 +42,7 @@ export * from "./stars-environment.js";
 export * from "./stars-agent-context.js";
 export * from "./stars-agent-memory.js";
 export * from "./stars-agent-skills.js";
+export * from "./stars-agent-description.js";
 // Integration from executor 05 (request 05-stars-environment-handoff-export).
 export * from "./stars-environment-handoff.js";
 export * from "./version-change-report.js";

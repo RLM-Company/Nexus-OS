@@ -46,7 +46,10 @@ try {
   // their workspace dependencies just as the API does, without substituting mocks.
   symlinkSync(resolve(root, "apps/api/node_modules"), join(temp, "node_modules"), "junction");
   for (const [src, dst] of [
+    ["apps/api/src/account-settings/communication-preferences.ts", "communication-preferences.js"],
     ["apps/api/src/account-settings/account-store.ts", "account-store.js"],
+    ["apps/api/src/account-settings/spend-policy.ts", "spend-policy.js"],
+    ["apps/api/src/account-settings/entitlements.ts", "entitlements.js"],
     ["packages/db/src/account-profile-upgrade.ts", "account-profile-upgrade.js"],
     ["apps/api/src/account-settings/execution-profile.ts", "execution-profile.js"],
     ["apps/api/src/account-settings/migration.ts", "migration.js"],

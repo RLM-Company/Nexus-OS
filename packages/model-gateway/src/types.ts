@@ -82,6 +82,11 @@ export interface ModelGatewayReliabilityOptions {
   retryMaxDelayMs: number;
   circuitFailureThreshold: number;
   circuitOpenMs: number;
+  /** Hosted runtime: never replay an external request after dispatch is possible. */
+  noReplayAfterDispatch?: boolean;
+  /** In-process admission limits per provider; not a distributed quota. */
+  providerMaxConcurrent?: number;
+  providerRequestsPerMinute?: number;
   now?: () => number;
   sleep?: (delayMs: number, signal?: AbortSignal) => Promise<void>;
 }
