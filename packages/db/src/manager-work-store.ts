@@ -526,6 +526,20 @@ export class ManagerWorkStore {
     ).map((row) => JSON.parse(row.state_json) as ManagerWork);
   }
 
+  /** A stop can be interrupted after the graph fence but before child checkpoints. */
+  interruptedCancellations(): Array<{ id: string; owner_id: string }> {
+    return this.sqlite
+      .prepare(
+        `SELECT w.id, w.owner_id FROM manager_work w
+       JOIN work_dags d ON d.id = json_extract(w.state_json, '$.dag_binding.graph_id')
+       AND d.project_id = w.project_id AND d.owner_id = w.owner_id
+       WHERE json_extract(d.state_json, '$.mode') = 'cancelled'
+       AND json_extract(w.state_json, '$.status') IN ('queued','paused','blocked','awaiting_approval')
+       AND json_extract(w.state_json, '$.dag_binding.bound') = 1`
+      )
+      .all() as Array<{ id: string; owner_id: string }>;
+  }
+
   liveWorkCount(): number {
     return (
       this.sqlite

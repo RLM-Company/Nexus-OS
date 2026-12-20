@@ -2715,6 +2715,33 @@ export class WorkDagCoordinator {
   /** A restart never silently re-arms future billable stages. */
   recoverAutomation(): void {
     this.works.recoverOrganizationAutomation();
+    for (const { id, owner_id } of this.works.interruptedCancellations()) {
+      if (!this.works.ownerWritable(owner_id)) continue;
+      const child = this.works.get(id, owner_id);
+      const binding = child?.dag_binding;
+      if (
+        !child ||
+        !binding?.bound ||
+        child.inflight_run_id ||
+        !["queued", "paused", "blocked", "awaiting_approval"].includes(child.status)
+      )
+        continue;
+      const graph = this.works.dag.get(binding.graph_id, owner_id);
+      if (graph?.mode !== "cancelled" || graph.project_id !== child.project_id) continue;
+      const node = graph.nodes.find((item) => item.id === binding.node_id);
+      const attempt = node?.attempts.at(-1);
+      if (
+        node?.status !== "cancelled" ||
+        attempt?.work_id !== id ||
+        attempt.number !== binding.attempt
+      )
+        continue;
+      try {
+        this.manager.control(id, owner_id, child.version, "cancel");
+      } catch (error) {
+        if (!(error instanceof ManagerWorkConflict)) throw error;
+      }
+    }
     for (const graph of this.works.dag.active()) {
       if (graph.organization_stage && this.works.ownerWritable(graph.owner_id)) {
         const waiting = graph.nodes.filter((n) => n.organization_wait?.status === "waiting");
@@ -3068,7 +3095,8 @@ export class WorkDagCoordinator {
       graph.archived_at = new Date().toISOString();
     } else {
       delete graph.archived_at;
-      graph.mode = this.works.dag.projectMode(graph.project_id, owner);
+      if (graph.mode !== "cancelled" && !graph.mission_paused)
+        graph.mode = this.works.dag.projectMode(graph.project_id, owner);
     }
     if (graph.execution && graph.execution.status !== "completed") {
       graph.execution.status = "stopped";
@@ -3199,6 +3227,7 @@ export class WorkDagCoordinator {
           this.works.save({ ...child, pause_requested: false });
       }
       graph.mode = "active";
+      delete graph.mission_paused;
       if (
         graph.execution?.status === "paused" &&
         (graph.execution.reason === "STARS_MISSION_PAUSED" ||
@@ -3212,6 +3241,8 @@ export class WorkDagCoordinator {
 
     const cancelled = action === "cancel";
     graph.mode = cancelled ? "cancelled" : "paused";
+    if (cancelled) delete graph.mission_paused;
+    else graph.mission_paused = true;
     if (graph.execution && (cancelled || ["running", "waiting"].includes(graph.execution.status))) {
       graph.execution.status = cancelled ? "stopped" : "paused";
       graph.execution.reason = cancelled ? "STARS_MISSION_CANCELLED" : "STARS_MISSION_PAUSED";
@@ -3311,6 +3342,11 @@ export class WorkDagCoordinator {
     if (["pause", "resume", "cancel"].includes(input.action)) {
       const mode =
         input.action === "pause" ? "paused" : input.action === "cancel" ? "cancelled" : "active";
+      const locallyStopped = (item: WorkDag) =>
+        item.mode === "cancelled" ||
+        (mode !== "cancelled" &&
+          item.mode === "paused" &&
+          (item.mission_paused || item.execution?.reason === "STARS_MISSION_PAUSED"));
       this.works.dag.setProjectMode(graph.project_id, owner, mode);
       for (const child of this.works.list(graph.project_id, owner)) {
         if (
@@ -3318,6 +3354,16 @@ export class WorkDagCoordinator {
           (mode !== "cancelled" && child.dag_binding && !child.dag_binding.bound)
         )
           continue;
+        if (mode !== "cancelled" && child.dag_binding) {
+          const parent = this.works.dag.get(child.dag_binding.graph_id, owner);
+          if (
+            !parent ||
+            parent.project_id !== graph.project_id ||
+            parent.archived_at ||
+            locallyStopped(parent)
+          )
+            continue;
+        }
         if (mode === "active") {
           if (child.status === "paused" && !child.inflight_run_id) {
             if (this.works.organizationWorkAllowed(child))
@@ -3332,8 +3378,8 @@ export class WorkDagCoordinator {
           );
       }
       for (const other of this.works.dag.list(graph.project_id, owner)) {
-        // Project-wide pause/resume must never reopen a cancelled Stars mission.
-        if (other.archived_at || other.mode === "cancelled") continue;
+        if (other.archived_at || locallyStopped(other)) continue;
+        if (mode === "cancelled") delete other.mission_paused;
         other.mode = mode;
         if (other.execution) {
           if (mode === "cancelled") {

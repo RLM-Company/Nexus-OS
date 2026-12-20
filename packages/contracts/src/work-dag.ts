@@ -172,6 +172,8 @@ export interface WorkDag {
   client_request_id: string;
   title: string;
   mode: "active" | "paused" | "cancelled";
+  /** A project-wide resume cannot release an independent Stars pause. */
+  mission_paused?: true;
   archived_at?: string;
   /** Immutable organization handoff; not an agent grant or execution authorization. */
   organization_stage?: {

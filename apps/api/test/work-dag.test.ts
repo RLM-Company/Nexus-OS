@@ -5690,6 +5690,74 @@ describe("executable durable Work DAG", () => {
     expect(f.calls).toHaveLength(calls);
   });
 
+  it("keeps a Stars mission manually paused across project controls", async () => {
+    const f = await fixture();
+    let graph = arm(f, f.create());
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const id = graph.nodes[0]!.attempts[0]!.work_id;
+    graph = f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "pause");
+    graph = f.dag.control(graph.id, owner, { version: graph.version, action: "pause" });
+    graph = f.dag.control(graph.id, owner, { version: graph.version, action: "resume" });
+    expect(graph.mode).toBe("paused");
+    expect(f.store.get(id, owner)?.status).toBe("paused");
+    await autoTick(f, graph.id);
+    expect(f.calls).toHaveLength(0);
+    graph = f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "resume");
+    expect(graph.mode).toBe("active");
+    expect(f.store.pending().map((work) => work.id)).toEqual([id]);
+  });
+
+  it("finishes an interrupted Stars cancellation on restart without replaying the child", async () => {
+    const f = await fixture();
+    let graph = arm(f, f.create());
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const id = graph.nodes[0]!.attempts[0]!.work_id;
+    const crash = vi.spyOn(f.coordinator, "control").mockImplementationOnce(() => {
+      throw new Error("interrupted after graph save");
+    });
+    expect(() =>
+      f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "cancel")
+    ).toThrow("interrupted after graph save");
+    crash.mockRestore();
+    expect(f.dag.get(graph.id, owner)?.mode).toBe("cancelled");
+    expect(f.store.get(id, owner)?.status).toBe("queued");
+    expect(f.store.pending()).toHaveLength(0);
+    f.store.recover();
+    f.dag.recoverAutomation();
+    const child = f.store.get(id, owner)!;
+    expect(child.status).toBe("cancelled");
+    f.dag.recoverAutomation();
+    expect(f.store.get(id, owner)?.version).toBe(child.version);
+    graph = f.dag.get(graph.id, owner)!;
+    graph = f.dag.archive(graph.id, owner, { expected_version: graph.version, archived: true });
+    graph = f.dag.archive(graph.id, owner, { expected_version: graph.version, archived: false });
+    expect(graph.mode).toBe("cancelled");
+    await autoTick(f, graph.id);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("leaves a mismatched Stars attempt untouched when recovering a cancellation", async () => {
+    const f = await fixture();
+    let graph = arm(f, f.create());
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const id = graph.nodes[0]!.attempts[0]!.work_id;
+    const queued = f.store.get(id, owner)!;
+    f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "cancel");
+    const current = f.store.get(id, owner)!;
+    const stale = f.store.save({
+      ...queued,
+      version: current.version,
+      dag_binding: { ...queued.dag_binding!, attempt: queued.dag_binding!.attempt + 1 }
+    });
+    f.dag.recoverAutomation();
+    expect(f.store.get(id, owner)).toMatchObject({ version: stale.version, status: "queued" });
+    expect(f.store.pending()).toHaveLength(0);
+    expect(f.calls).toHaveLength(0);
+  });
+
   it("refuses to resume a Stars mission after recovery finds an unknown dispatch", async () => {
     const f = await fixture();
     let graph = arm(f, f.create());
