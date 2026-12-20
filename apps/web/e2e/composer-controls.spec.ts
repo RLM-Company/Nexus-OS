@@ -728,7 +728,7 @@ test("cancelled microphone permission releases a late stream without starting re
 });
 
 test("interrupts playback before listening for a second turn", async ({ page }) => {
-  await speechFixture(page, 30, ["Составь короткий план", "тихо"]);
+  await speechFixture(page, 30, ["Составь короткий план", "тихо"], true);
   await page.goto("/");
   await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
   await page.getByRole("button", { name: "Говорить", exact: true }).click();
@@ -739,6 +739,8 @@ test("interrupts playback before listening for a second turn", async ({ page }) 
     /распознавание \d+ мс/i
   );
   await interrupt.click();
+  // A late end event must not start another turn after interruption.
+  await page.evaluate(() => (window as unknown as { finishSpeech(): void }).finishSpeech());
   await expect(page.getByText("Озвучивание остановлено.")).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(2);
   expect(await page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).length)).toBe(

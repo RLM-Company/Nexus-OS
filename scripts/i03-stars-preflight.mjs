@@ -7,6 +7,25 @@ const check = (condition, code) => {
   if (!condition) throw new Error(code);
 };
 
+export function acceptanceRoster(project) {
+  const at = new Date().toISOString();
+  const node = (id, role, manager_id, responsibility_zones, project_ids) => ({
+    id,
+    role,
+    manager_id,
+    responsibility_zones,
+    project_ids,
+    effective_from: at
+  });
+  return [
+    node("owner", "owner", null, ["research", "delivery"], [project]),
+    node("chief", "chief", "owner", ["plan", "review", "research", "delivery"], [project]),
+    node("sub", "submanager", "chief", ["research", "delivery"], [project]),
+    node("a", "executor", "sub", ["research"], []),
+    node("b", "executor", "sub", ["delivery"], [])
+  ];
+}
+
 // Default is zero-generation preflight. Live execution requires a separate explicit opt-in.
 export async function runStarsPreflight({
   origin,
@@ -101,29 +120,7 @@ export async function runStarsPreflight({
     phase("independent_bearer_sessions_invite_accept_role_change");
 
     const scope = "stars-i03-" + randomUUID();
-    const at = new Date().toISOString();
-    const node = (id, role, manager_id, responsibility_zones, project_ids) => ({
-      id,
-      role,
-      manager_id,
-      responsibility_zones,
-      project_ids,
-      effective_from: at
-    });
-    await post(
-      "/api/v1/stars/org/" + scope,
-      token,
-      {
-        nodes: [
-          node("owner", "owner", null, [], []),
-          node("chief", "chief", "owner", ["plan", "review"], []),
-          node("sub", "submanager", "chief", ["research", "delivery"], [project]),
-          node("a", "executor", "sub", ["research"], []),
-          node("b", "executor", "sub", ["delivery"], [])
-        ]
-      },
-      201
-    );
+    await post("/api/v1/stars/org/" + scope, token, { nodes: acceptanceRoster(project) }, 201);
     phase("hierarchy_created");
     const created = await post("/api/v1/stars/missions", token, {
       client_request_id: randomUUID(),

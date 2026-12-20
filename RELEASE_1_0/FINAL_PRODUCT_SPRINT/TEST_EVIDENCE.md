@@ -86,3 +86,15 @@ pnpm.cmd --filter @cosmora/api exec vitest run --testTimeout=30000 stars test/co
 ```
 
 С обычной параллельностью 110 прошли, 2 упали, 1 пропущен. Таймауты хуков document-answer-checkpoints и stars-trigger-routes, HTTP 400 вместо 201 в developer-stars-api.test.ts:84. На трёх процессах 42/42 файла, 113/113 за 118,28 с (105 Stars и 8 дополнительных, включая восстановление 576 страниц PDF). Счётчики пересекаются с набором 101, складывать их нельзя. Причина разового 400 не установлена. Конфигурация CI не менялась.
+
+## Сведение 0233ce37e8d662bc09a1ef65da21df462308c0eb
+
+- [CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/50600963837) выявил нестабильность прерывания речи. Синтетический голос заканчивал реплику через 900 мс. В исправленном сценарии завершение поступает после прерывания. Сохранены проверки числа реплик и запусков микрофона.
+- [I03 release-batch](https://github.com/RLM-Company/Nexus-OS/actions/runs/50601223303) — FAIL, 422 NO_ASSIGNEES до исполнения. Входной отчёт показывает ноль запросов до Stars и started_unconfirmed для миссии. Итоговый расход не подтверждён. Не повторять платный запуск автоматически.
+- В синтетической иерархии владельцу и руководителю явно назначены две зоны в одном тестовом проекте. Политика доступа сохранена. Добавлены проверки отказа при другом проекте и при отсутствии зоны у руководителя.
+- Windows после исправления — 8/8 и 3/3 соответственно. Для нового SHA требуется независимая проверка CI и stars-preflight без генерации.
+
+```powershell
+pnpm.cmd --filter @cosmora/core exec vitest run test/stars-hierarchy.test.ts
+pnpm.cmd --filter @cosmora/web exec playwright test e2e/composer-controls.spec.ts --grep "interrupts playback" --repeat-each=3 --workers=1
+```
