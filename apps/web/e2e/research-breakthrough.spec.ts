@@ -340,7 +340,15 @@ test("compares dated Orion reports and traces an accepted Work field to its save
   expect(reopened.materials).toEqual(work.materials);
 
   await page.goto(`/?project=${projectId}&view=plan&mode=work&work=${work.id}`);
-  await page.getByText("Снимки Research на момент запуска", { exact: true }).click();
+  // The asynchronously rendered CSV preview above the disclosure can move its click target.
+  await expect(
+    page.getByRole("tabpanel", { name: "supplier-comparison.csv", exact: true })
+  ).toContainText("Orion");
+  const snapshots = page
+    .locator("details")
+    .filter({ has: page.getByText("Снимки Research на момент запуска", { exact: true }) });
+  await snapshots.getByText("Снимки Research на момент запуска", { exact: true }).click();
+  await expect(snapshots).toHaveJSProperty("open", true);
   const savedInput = page.getByRole("region", { name: evidence.attachment.name });
   await expect(savedInput).toContainText(quote.quote);
   await expect(savedInput).toContainText(source.sha256);
