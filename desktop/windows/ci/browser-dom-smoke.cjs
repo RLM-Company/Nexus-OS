@@ -627,6 +627,14 @@ async function run() {
     assert.equal(boundedSource.source_truncated, true);
     assert.equal(boundedSource.complete_document, false);
     for (const tab of engine.state().tabs.slice(1)) await engine.close(tab.id, true);
+    const ts = require("typescript");
+    const fileName = path.resolve(__dirname, "../../../apps/api/src/stars-local-runtime.ts");
+    const compiled = ts.transpileModule(fs.readFileSync(fileName, "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
+    });
+    const runtimePath = path.join(temporary, "stars.mjs");
+    fs.writeFileSync(runtimePath, compiled.outputText);
+    const { StarsLocalRuntime } = await import(pathToFileURL(runtimePath).href);
     const pair = async (urls, labels) => {
       const handles = [];
       for (const address of urls) {
@@ -636,12 +644,75 @@ async function run() {
         handles.push(tab);
       }
       const selected = engine.state().active;
-      const results = await Promise.all(
-        handles.map((tab) =>
-          engine.tabReader(
-            tab.id,
-            abort
-          )({ kind: "browser_read_text", offset_utf16: 0, expected_version: null })
+      const grants = handles.map((tab, i) => ({
+        mission_id: "pair",
+        node_id: "node-" + i,
+        agent_id: "agent-" + i,
+        mission_digest: "digest-" + i,
+        observation_hash: "observation-pair-" + i,
+        tab_id: tab.id,
+        signal: abort
+      }));
+      const results = [];
+      const executor = engine.starsReadExecutor(grants, (id, result) => {
+        results[Number(id)] = result;
+      });
+      const requests = grants.map((g, i) => ({
+        kind: "browser",
+        mission_id: g.mission_id,
+        node_id: g.node_id,
+        agent_id: g.agent_id,
+        mission_digest: g.mission_digest,
+        request_id: String(i),
+        observation: {
+          observation_hash: g.observation_hash,
+          observed_at: new Date(Date.now() - 1000).toISOString(),
+          source: "desktop-bridge",
+          summary: "pair"
+        },
+        action: { kind: "browser_read_text", offset_utf16: 0, expected_version: null }
+      }));
+      await assert.rejects(
+        executor.execute({ ...requests[0], agent_id: "agent-1" }),
+        /INVALID_GRANT/
+      );
+      const rt = new StarsLocalRuntime(executor);
+      const localPair = urls[0].startsWith(url);
+      const first = handles[0].view.webContents.page;
+      if (localPair) await first.locator("input").evaluate((el) => (el.name = "captcha"));
+      const receipts = await Promise.all(requests.map((r) => rt.enqueue(r, r.mission_digest)));
+      if (localPair) {
+        assert.equal(receipts[0].error, "BROWSER_HUMAN_REQUIRED");
+        assert.equal(results[0], undefined);
+        assert.equal(receipts[1].status, "executed");
+        assert.deepEqual(rt.state().awaiting_user, ["0"]);
+        await first.locator("input").evaluate((el) => el.removeAttribute("name"));
+        const fresh = "confirmed-observation-0";
+        assert.throws(
+          () => executor.renew({ ...grants[0], tab_id: handles[1].id, observation_hash: fresh }),
+          /INVALID_GRANT/
+        );
+        executor.renew({ ...grants[0], observation_hash: fresh });
+        receipts[0] = await rt.resumeRead(
+          "0",
+          {
+            ...requests[0],
+            request_id: "2",
+            observation: {
+              ...requests[0].observation,
+              observation_hash: fresh,
+              observed_at: new Date().toISOString()
+            }
+          },
+          grants[0].mission_digest
+        );
+        assert.deepEqual(rt.state().awaiting_user, []);
+        results[0] = results.pop();
+      }
+      assert.equal(results.length, 2);
+      assert.ok(
+        receipts.every(
+          (r) => r.status === "executed" && r.evidence.text_sha256 && !r.evidence.content
         )
       );
       assert.equal(engine.state().active, selected);
@@ -1025,6 +1096,7 @@ async function run() {
         model: "fixture only, no paid calls",
         verified_form: received,
         parallel_local_reads: 2,
+        stars_pause_resume: true,
         public_reads: publicRead ? 2 : 0,
         form_submissions: submissions,
         challenge: "two manual resumes, no extra model step, stale click blocked",

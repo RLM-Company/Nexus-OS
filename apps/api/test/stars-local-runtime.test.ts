@@ -240,3 +240,50 @@ it("never upgrades an executor's uncertain outcome into success", async () => {
     evidence: null
   });
 });
+
+it("isolates a challenged node, discards queued writes and requires a fresh read after owner confirmation", async () => {
+  const calls: string[] = [];
+  const rt = runtime({
+    mode: "fixture",
+    async execute(r) {
+      calls.push(r.request_id!);
+      if (r.request_id === "req-1") throw Error("BROWSER_HUMAN_REQUIRED");
+      return { status: "executed", evidence: {} };
+    }
+  });
+  const read = { kind: "browser_read_text", offset_utf16: 0, expected_version: null };
+  const blocked = rt.enqueue(request({ action: read }), digest);
+  const stale = rt.enqueue(
+    request({ request_id: "queued", action: { kind: "browser_click", ref: "ref1" } }),
+    digest
+  );
+  const other = rt.enqueue(
+    request({ request_id: "independent", node_id: "node-2", agent_id: "executor-b", action: read }),
+    digest
+  );
+  expect((await blocked).error).toBe("BROWSER_HUMAN_REQUIRED");
+  expect((await stale).status).toBe("cancelled");
+  expect((await other).status).toBe("executed");
+  expect(rt.state().awaiting_user).toEqual(["req-1"]);
+  expect(() => rt.enqueue(request({ request_id: "retry" }), digest)).toThrow(
+    "STARS_HUMAN_REQUIRED"
+  );
+  expect(() =>
+    rt.resumeRead("req-1", request({ request_id: "retry", action: read }), digest)
+  ).toThrow("STARS_HUMAN_REQUIRED");
+  const next = request({
+    request_id: "fresh",
+    action: read,
+    observation: {
+      ...request().observation,
+      observation_hash: "b".repeat(64),
+      observed_at: new Date(now + 1).toISOString()
+    }
+  });
+  expect(() =>
+    rt.resumeRead("req-1", { ...next, action: { kind: "browser_click" } }, digest)
+  ).toThrow("STARS_HUMAN_REQUIRED");
+  expect((await rt.resumeRead("req-1", next, digest)).status).toBe("executed");
+  expect(rt.state().awaiting_user).toEqual([]);
+  expect(calls).toEqual(["req-1", "independent", "fresh"]);
+});

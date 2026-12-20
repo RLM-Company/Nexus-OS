@@ -129,6 +129,10 @@ const NATIVE_KINDS = new Set([
  * late responses from the previous holder cannot be applied.
  */
 export class StarsLocalRuntime {
+  private readonly waiting = new Map<string, StarsActionRequest>();
+  private taskKey(request: StarsActionRequest) {
+    return JSON.stringify([request.mission_id, request.node_id, request.agent_id]);
+  }
   private readonly queue: Entry[] = [];
   private readonly active = new Set<Entry>();
   private generation = 0;
@@ -146,6 +150,7 @@ export class StarsLocalRuntime {
       executor: this.executor.mode,
       holder: this.holder,
       generation: this.generation,
+      awaiting_user: Array.from(this.waiting.values(), (r) => r.request_id),
       queued: this.queue.length,
       active: [...this.active].map((entry) => entry.request.request_id),
       stopped: this.stopped
@@ -198,11 +203,25 @@ export class StarsLocalRuntime {
   }
 
   stop(): void {
+    this.waiting.clear();
     this.stopped = true;
     this.revoke();
   }
 
   enqueue(request: StarsActionRequest, authorizedDigest: string): Promise<StarsActionReceipt> {
+    return this.submit(request, authorizedDigest);
+  }
+
+  // Local owner confirmation only. Never requeue the old action or its dependants.
+  resumeRead(blockedId: string, request: StarsActionRequest, authorizedDigest: string) {
+    return this.submit(request, authorizedDigest, blockedId);
+  }
+
+  private submit(
+    request: StarsActionRequest,
+    authorizedDigest: string,
+    blockedId?: string
+  ): Promise<StarsActionReceipt> {
     if (this.stopped) throw new StarsLocalRuntimeError("STARS_RUNTIME_STOPPED", 409);
     if (
       !ID.test(request.mission_id) ||
@@ -241,9 +260,26 @@ export class StarsLocalRuntime {
     if (request.expected_holder && request.expected_holder !== holder)
       throw new StarsLocalRuntimeError("STARS_HOLDER_MISMATCH", 403);
     const native = request.kind === "computer" || NATIVE_KINDS.has(kindOf(request.action));
+    const key = this.taskKey(request);
+    const paused = this.waiting.get(key);
+    if (paused || blockedId !== undefined) {
+      if (
+        !paused ||
+        !blockedId ||
+        paused.request_id !== blockedId ||
+        request.kind !== "browser" ||
+        request.mission_digest !== paused.mission_digest ||
+        !["browser_read_text", "browser_find_text"].includes(kindOf(request.action)) ||
+        request.observation.observation_hash === paused.observation.observation_hash ||
+        Date.parse(request.observation.observed_at) <= Date.parse(paused.observation.observed_at)
+      )
+        throw new StarsLocalRuntimeError("STARS_HUMAN_REQUIRED", 409);
+    }
+    const copy = structuredClone({ ...request, request_id: requestId });
+    this.waiting.delete(key);
     return new Promise<StarsActionReceipt>((resolve) => {
       this.queue.push({
-        request: structuredClone({ ...request, request_id: requestId }),
+        request: copy,
         holder,
         generation: this.generation,
         native,
@@ -284,6 +320,22 @@ export class StarsLocalRuntime {
         this.receipt(entry, result.status, result.status === "executed" ? result.evidence : null)
       );
     } catch (error) {
+      if (
+        !this.stopped &&
+        !this.receipts.has(entry.request.request_id!) &&
+        entry.request.kind === "browser" &&
+        error instanceof Error &&
+        error.message === "BROWSER_HUMAN_REQUIRED"
+      ) {
+        const key = this.taskKey(entry.request);
+        this.waiting.set(key, entry.request);
+        for (let i = this.queue.length - 1; i >= 0; i--) {
+          const next = this.queue[i]!;
+          if (this.taskKey(next.request) !== key) continue;
+          this.queue.splice(i, 1);
+          this.settleRevoked(next, "cancelled", "STARS_OBSERVATION_STALE");
+        }
+      }
       const lost = error instanceof StarsLocalRuntimeError && error.code === "STARS_EXECUTOR_LOST";
       this.finish(
         entry,

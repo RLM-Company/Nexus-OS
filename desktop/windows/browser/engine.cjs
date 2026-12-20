@@ -1330,6 +1330,59 @@ function createBrowserEngine({
     search,
     observe,
     tabReader,
+    // Created by the local host after authorizing the mission. No tab selector,
+    // browser commands or raw page data in the Stars receipt.
+    starsReadExecutor(grants, deliver) {
+      const bindings = new Map();
+      const key = (r) => JSON.stringify([r.mission_id, r.node_id, r.agent_id]);
+      for (const grant of grants) {
+        const k = key(grant);
+        if (bindings.has(k) || !grant.mission_digest || !grant.observation_hash)
+          throw Error("STARS_INVALID_GRANT");
+        bindings.set(k, {
+          tab: grant.tab_id,
+          signal: grant.signal,
+          digest: grant.mission_digest,
+          hash: grant.observation_hash,
+          read: tabReader(grant.tab_id, grant.signal)
+        });
+      }
+      return {
+        mode: "real",
+        renew(grant) {
+          const b = bindings.get(key(grant));
+          if (
+            !b ||
+            b.signal.aborted ||
+            b.tab !== grant.tab_id ||
+            b.digest !== grant.mission_digest ||
+            !grant.observation_hash ||
+            b.hash === grant.observation_hash
+          )
+            throw Error("STARS_INVALID_GRANT");
+          b.read = tabReader(b.tab, b.signal);
+          b.hash = grant.observation_hash;
+        },
+        async execute(request) {
+          const binding = bindings.get(key(request));
+          if (
+            !binding ||
+            request.kind !== "browser" ||
+            request.mission_digest !== binding.digest ||
+            binding.hash !== request.observation?.observation_hash
+          )
+            throw Error("STARS_INVALID_GRANT");
+          const result = await binding.read(request.action);
+          const evidence = {
+            tab_id: result.tab_id,
+            generation: result.generation,
+            text_sha256: result.text_sha256
+          };
+          await deliver(request.request_id, result);
+          return { status: "executed", evidence };
+        }
+      };
+    },
     execute,
     isCurrent(observation) {
       try {
