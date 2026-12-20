@@ -28,9 +28,15 @@ import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
 import { StudioCover } from "../studio-cover";
-export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
+export function MediaWorkbench({
+  surface,
+  initialGallery = false
+}: {
+  initialGallery?: boolean;
+  surface: "images" | "video" | "sound" | "music";
+}) {
   const video = surface === "video";
-  const [gallery, setGallery] = useState(false);
+  const [gallery, setGallery] = useState(initialGallery && surface === "images");
   const [section, setSection] = useState<"create" | "edit" | "profiles">("create");
   const navigation = useRef(false);
   const editSection = useRef<HTMLDivElement>(null);

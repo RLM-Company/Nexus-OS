@@ -13,7 +13,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceIcon as Icon, type IconName } from "./workspace-icons";
 import { FeatureLibrary } from "./feature-library";
 import styles from "./workspace-sections.module.css";
-import { StudioDataSurface } from "./studio-data-workbench";
+import { CreativeProjectTool } from "./creative-project-tool";
+import { DataWorkbench, StudioDataSurface } from "./studio-data-workbench";
 import { MediaWorkbench } from "./media-generation/media-workbench";
 import { SitesWorkbench } from "./sites/sites-workbench";
 import { GamesWorkbench } from "./games/games-workbench";
@@ -26,6 +27,11 @@ import type { GoogleDriveConnectionView } from "@cosmora/contracts";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 
 export type ToolSurface =
+  | "gallery"
+  | "documents"
+  | "tables"
+  | "canvas"
+  | "forma"
   | "research"
   | "presentations"
   | "sites"
@@ -955,7 +961,16 @@ export function WorkspaceSections(props: Props) {
   // Do not mount an editable room under a temporary anonymous key during hydration.
   if (
     props.studioOwnerPending &&
-    ["sites", "games", "presentations", "research"].includes(props.surface)
+    [
+      "sites",
+      "games",
+      "presentations",
+      "research",
+      "documents",
+      "tables",
+      "canvas",
+      "forma"
+    ].includes(props.surface)
   )
     return <p role="status">Открываю рабочую область…</p>;
   const roomKey = JSON.stringify([
@@ -979,6 +994,38 @@ export function WorkspaceSections(props: Props) {
       break;
     case "studio":
       content = <StudioRedirect {...props} />;
+      break;
+    case "gallery":
+      content = <MediaWorkbench surface="images" initialGallery />;
+      break;
+    case "documents":
+    case "canvas":
+    case "forma":
+      content = props.loading ? (
+        <p role="status">Открываю рабочую область…</p>
+      ) : (
+        <CreativeProjectTool
+          key={roomKey}
+          tool={props.surface}
+          projects={props.projects}
+          activeProjectId={props.activeProjectId}
+          onCompose={props.onCompose}
+          onProjectsChanged={props.onDataProjectAvailable}
+        />
+      );
+      break;
+    case "tables":
+      content = props.loading ? (
+        <p role="status">Открываю таблицы…</p>
+      ) : (
+        <DataWorkbench
+          key={roomKey}
+          projectId={props.activeProjectId}
+          recoveryOwner={props.dataRecoveryOwner ?? null}
+          onCompose={props.onCompose}
+          onProjectAvailable={props.onDataProjectAvailable}
+        />
+      );
       break;
     case "files":
       // Resolve the URL's project before accepting local input. Otherwise a late
@@ -1051,7 +1098,10 @@ export function WorkspaceSections(props: Props) {
     <section
       data-studio={STUDIO_ITEMS.some((i) => i.id === props.surface) ? props.surface : undefined}
       className={`capability-workspace ${styles.root}`}
-      aria-label={TOOL_ITEMS.find((item) => item.id === props.surface)?.label}
+      aria-label={
+        TOOL_ITEMS.find((item) => item.id === props.surface)?.label ??
+        COMPOSER_SKILLS.find((item) => item.id === props.surface)?.label
+      }
     >
       <StudioRibbon active={props.surface} go={props.onNavigate} />
       {props.surface === "sites" ||

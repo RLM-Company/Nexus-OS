@@ -29,6 +29,7 @@ import { VoiceAssistant } from "./voice/voice-assistant";
 import { writeMeetingStarsDraft } from "./voice/meeting-stars-handoff";
 import { LoadingDots } from "./ui/feedback";
 import { ModelPicker, SystemMessage } from "./ui/kosmora-controls";
+import { COMPOSER_SKILLS } from "./composer-skills";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
 import canvasChat from "./canvas-editor/canvas-chat.module.css";
 import { ChatHistoryActions } from "./chat-history-actions";
@@ -228,6 +229,11 @@ const SURFACE_TITLE: Record<WorkspaceSurface, string> = {
   manager: "Kosmora",
   research: "Deep Research",
   presentations: "Презентации",
+  gallery: "Галерея",
+  documents: "Документы",
+  tables: "Таблицы",
+  canvas: "Canvas",
+  forma: "3D-модели",
   sites: "Сайты",
   games: "Games",
   studio: "Kosmora Studio",
@@ -493,6 +499,7 @@ const isToolSurface = (value: string | null): value is ToolSurface =>
   value === "sound" ||
   value === "music" ||
   value === "video" ||
+  COMPOSER_SKILLS.some((item) => item.id === value) ||
   TOOL_ITEMS.some((item) => item.id === value);
 /** Legacy `?surface=studio` links: the overview page was removed, so they open
  * the first real Studio tool. Keeps shared links working without the catalog. */

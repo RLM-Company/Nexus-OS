@@ -48,6 +48,10 @@ export type IconName =
   | "paintbrush"
   | "panel-close"
   | "panel-open"
+  | "gallery"
+  | "documents"
+  | "tables"
+  | "forma"
   | "canvas"
   | "stop"
   | "trash";
@@ -78,6 +82,21 @@ const paths: Record<Exclude<IconName, "cosmora">, React.ReactNode> = {
   ),
   "panel-close": <path d="M4 5h16M4 12h8m0-4-4 4 4 4M4 19h16M18 10v4" />,
   "panel-open": <path d="M4 5h16M4 12h10m-4-4 4 4-4 4M4 19h16M19 10v4" />,
+  gallery: (
+    <>
+      <rect x="6" y="3" width="15" height="15" rx="2" />
+      <path d="m6 14 5-5 5 5 2-2 3 3M3 7v12a2 2 0 0 0 2 2h12" />
+      <circle cx="16.5" cy="7" r="1" />
+    </>
+  ),
+  documents: <path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h5" />,
+  tables: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18M3 14.5h18M9 9v11" />
+    </>
+  ),
+  forma: <path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10" />,
   canvas: (
     <>
       <rect x="4" y="3" width="16" height="18" rx="3" />
