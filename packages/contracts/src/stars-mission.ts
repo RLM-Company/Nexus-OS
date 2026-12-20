@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import { EntityIdSchema } from "./primitives.js";
+import { SkillResultEvaluationSchema } from "./chat-skills.js";
 
 /** Additive Stars mission contract. No existing contract shape is changed. */
 const versioned = { expected_version: Type.Integer({ minimum: 0 }) };
@@ -80,6 +81,9 @@ export const StarsMissionEventSchema = Type.Union([
       agent_id: EntityIdSchema,
       summary: Type.String({ minLength: 1, maxLength: 8000 }),
       artifact_ref: Type.Optional(Type.Union([Type.Null(), EntityIdSchema])),
+      // Optional explicit style/structure check supplied by the step producer.
+      // Absence is "not checked", never "passed".
+      style_evaluation: Type.Optional(SkillResultEvaluationSchema),
       ...versioned
     },
     { additionalProperties: false }

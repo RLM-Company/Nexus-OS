@@ -6,6 +6,9 @@
  * least one executor; the senior agent verifies the combined result, while a
  * human acceptance remains a separate, explicit act.
  */
+import type { SkillResultEvaluation, SkillResultReport } from "@cosmora/contracts";
+import { checkStarsStyle } from "./stars-agent-skills.js";
+
 export type AgentRole = "manager" | "executor" | "senior";
 
 export type MissionAgent = {
@@ -33,6 +36,8 @@ export type MissionResult = {
   artifact_ref: string | null;
   verification: "pending" | "verified" | "rejected";
   verified_by: string | null;
+  /** Explicit, deterministic style/structure check. Absent means not checked. */
+  style_check?: SkillResultReport;
 };
 
 export type MissionStage =
@@ -91,6 +96,7 @@ export type StarsMissionEvent =
       agent_id: string;
       summary: string;
       artifact_ref?: string | null;
+      style_evaluation?: SkillResultEvaluation;
       expected_version?: number;
     }
   | {
@@ -320,7 +326,10 @@ export function applyStarsMissionEvent(
               summary: event.summary,
               artifact_ref: event.artifact_ref ?? null,
               verification: "pending",
-              verified_by: null
+              verified_by: null,
+              ...(event.style_evaluation
+                ? { style_check: checkStarsStyle(event.style_evaluation) }
+                : {})
             }
           ]
         },

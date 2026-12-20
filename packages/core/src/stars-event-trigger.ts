@@ -35,7 +35,11 @@ export function shouldWakeStars(mission: StarsMission, input: StarsWakeInput): S
       };
     if (input.condition === "pending_result")
       return {
-        wake: mission.agents.some((agent) => agent.status === "assigned"),
+        wake: mission.agents.some(
+          (agent) =>
+            (agent.status === "assigned" || agent.status === "working") &&
+            !mission.results.some((result) => result.agent_id === agent.id)
+        ),
         reason: "pending_result",
         mission_id: mission.id
       };
