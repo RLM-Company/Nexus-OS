@@ -2,7 +2,7 @@
 
 Исполнитель: второй разработчик. Ветка `final/product-completion-1.0`.
 База: `62f288ca43a2851232cd48cd34861e3eab9a4844` (PR #1092, включает #1079, #1080 и дизайн XXVIII).
-Дата старта: 2026-12-18. Последнее обновление: 2026-12-19.
+Дата старта: 2026-12-18. Последнее обновление: 2026-12-20.
 
 ## Источники и прочитанное
 
@@ -32,7 +32,7 @@ F презентации, G Sites, H Games/Forma, I видео, J UX, K межм
 | H Games/Forma         | PASS (fixture)      | `game-development`, `games-v2-acceptance`, `forma-modeling`, `forma-bundle` (лицензия/источники).                                                                                                                                        |
 | I Видео               | PARTIAL (fixture)   | storyboard durability/locked retry добавлены; live generation — BLOCKED (провайдер).                                                                                                                                                     |
 | J UX                  | PASS (fixture)      | orbit-design, interface-kit, mobile-nav-a11y, owner-surfaces-mobile; Studio draft persistence исправлена.                                                                                                                                |
-| K Межмодульные        | PARTIAL (fixture)   | K6 reconnect replay добавлен; Research→Canvas, presentation export, Games/Sites цепочки покрыты отдельными тестами; полный сквозной прогон A11 live — BLOCKED.                                                                           |
+| K Межмодульные        | PARTIAL (fixture)   | K6 reconnect replay добавлен; Research → сохранённый Canvas → DOCX и ручной перенос в PPTX проверяются вместе. Games/Sites покрыты отдельно; полный сквозной прогон A11 live — BLOCKED.                                                  |
 
 ## Внешние блокеры
 
@@ -41,8 +41,8 @@ F презентации, G Sites, H Games/Forma, I видео, J UX, K межм
 
 ## CI точного head
 
-`572bd2b8f2b7d8afc66e224a957aa250bb4a37d3`, run `50475466578`: Browser scenarios 1–6 + dedicated PASS, Verify monorepo PASS, sandbox/identity/installer PASS, `CLEAN`. Каждый предыдущий SHA также имел зелёный CI; ссылки в комментариях PR #1093.
+c7c904f4afef8f69c21ace7971241ee85b25a7db — [CI базового среза](https://github.com/RLM-Company/Nexus-OS/actions/runs/50589475865) PASS. Новый коммит проверяется отдельно по headSha в GitHub Actions.
 
 ## Принцип доказательств
 
-Каждая строка STATUS обновляется только по проверенному тесту/результату; synthetic и live разделяются.Никакие таймауты/тесты не отключались; тяжёлый e2e перенесён в отдельный CI-shard без ослабления проверок.
+Каждая строка STATUS обновляется только по проверенному тесту/результату; synthetic и live разделяются. Никакие таймауты/тесты не отключались; тяжёлый e2e перенесён в отдельный CI-shard без ослабления проверок.
