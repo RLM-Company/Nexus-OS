@@ -168,3 +168,21 @@ export async function* readSseData(
     }
   }
 }
+
+// Providers report cumulative counters. Missing fields are not resets.
+export function usageCounter(
+  value: unknown,
+  previous: number | null,
+  provider: string
+): number | null {
+  if (value == null) return previous;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new GatewayRunError(
+      "PROVIDER_ERROR",
+      provider,
+      "Provider returned invalid token usage",
+      false
+    );
+  }
+  return value;
+}

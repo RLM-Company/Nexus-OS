@@ -48,14 +48,20 @@ import {
 import {
   OrganizationTaskPlanInputSchema,
   OrganizationTaskUpdateSchema,
+  OrganizationTaskTransferSchema,
+  OrganizationTaskRebaseSchema,
   type OrganizationTaskPlanInput,
-  type OrganizationTaskUpdate
+  type OrganizationTaskUpdate,
+  type OrganizationTaskTransfer,
+  type OrganizationTaskRebase
 } from "@cosmora/contracts";
 import {
   organizationTaskPlanView,
   organizationReassignmentCandidates,
   validateOrganizationTaskPlan,
-  validateOrganizationTaskUpdate
+  validateOrganizationTaskUpdate,
+  validateOrganizationTaskTransfer,
+  validateOrganizationTaskRebase
 } from "@cosmora/core";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import {
@@ -85,6 +91,7 @@ import {
 import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
+import { OrganizationCanvasUpdateSchema, type OrganizationCanvasUpdate } from "@cosmora/contracts";
 
 const base = "/api/v1/stars/organizations";
 const Scope = Type.String({ pattern: "^org-draft-v1:[0-9a-f]{64}$" });
@@ -151,11 +158,37 @@ export function registerStarsOrganizationRoutes(
       if (error instanceof StarsOrganizationStoreError) {
         const status =
           error.code === "NOT_FOUND" ? 404 : error.code === "OWNER_DATA_FENCED" ? 423 : 409;
-        return reply.code(status).send({ error: error.code });
+        return reply.code(status).send({
+          error: error.code,
+          ...(error.tasks ? { tasks: error.tasks } : {})
+        });
       }
       throw error;
     }
   };
+
+  app.get<{ Params: { teamScope: string } }>(
+    base + "/:teamScope/canvas",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationCanvas(request.params.teamScope, identity.owner_id)
+      )
+  );
+  app.put<{ Params: { teamScope: string }; Body: OrganizationCanvasUpdate }>(
+    base + "/:teamScope/canvas",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: { params, body: OrganizationCanvasUpdateSchema }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.saveOrganizationCanvas(request.params.teamScope, identity.owner_id, request.body)
+      )
+  );
 
   app.get<{ Querystring: { after?: string } }>(
     base,
@@ -211,6 +244,34 @@ export function registerStarsOrganizationRoutes(
         );
         return record ? view(record) : reply.code(404).send({ error: "NOT_FOUND" });
       })
+  );
+  app.get<{
+    Params: { teamScope: string; participantId: string };
+    Querystring: { before?: string };
+  }>(
+    base + "/:teamScope/agents/:participantId/history",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          participantId: Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" })
+        }),
+        querystring: Type.Object(
+          { before: Type.Optional(Type.String({ pattern: "^[1-9][0-9]{0,14}$" })) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        store.organizationAgentHistory(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.participantId,
+          request.query.before === undefined ? undefined : Number(request.query.before)
+        )
+      )
   );
   app.get<{ Params: { teamScope: string } }>(
     base + "/:teamScope/resources",
@@ -1374,6 +1435,58 @@ export function registerStarsOrganizationRoutes(
         );
       })
   );
+  app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskRebase }>(
+    base + "/:teamScope/task-plans/:planId/rebase",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: OrganizationTaskRebaseSchema
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const plan = store.rebaseOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.params.planId,
+          request.body,
+          validateOrganizationTaskRebase
+        );
+        const current = store.organization(request.params.teamScope, identity.owner_id)!;
+        return organizationTaskPlanView(plan, current);
+      })
+  );
+  app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskTransfer }>(
+    base + "/:teamScope/task-plans/:planId/transfer",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: OrganizationTaskTransferSchema
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        const plan = store.transferOrganizationTask(
+          request.params.teamScope,
+          identity.owner_id,
+          identity.actor_id,
+          request.params.planId,
+          request.body,
+          validateOrganizationTaskTransfer
+        );
+        const current = store.organization(request.params.teamScope, identity.owner_id)!;
+        return organizationTaskPlanView(plan, current);
+      })
+  );
   app.post<{ Params: { teamScope: string; planId: string }; Body: OrganizationTaskUpdate }>(
     base + "/:teamScope/task-plans/:planId/report",
     {
@@ -1810,12 +1923,32 @@ export function registerStarsOrganizationRoutes(
       )
   );
 
-  app.get<{ Params: { teamScope: string }; Querystring: { after?: string } }>(
+  app.get<{
+    Params: { teamScope: string };
+    Querystring: { after?: string; participant_id?: string };
+  }>(
     base + "/:teamScope/initiatives",
-    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, querystring: memberQuery } },
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        querystring: Type.Object(
+          {
+            after: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })),
+            participant_id: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }))
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
     (request, reply) =>
       ownerOnly(request, reply, (identity) =>
-        store.listProactiveRules(request.params.teamScope, identity.owner_id, request.query.after)
+        store.listProactiveRules(
+          request.params.teamScope,
+          identity.owner_id,
+          request.query.after,
+          request.query.participant_id
+        )
       )
   );
   app.post<{ Params: { teamScope: string }; Body: StarsProactiveInput }>(

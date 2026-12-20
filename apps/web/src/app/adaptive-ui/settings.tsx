@@ -1,4 +1,5 @@
 "use client";
+import { OrbitSelect } from "../ui/orbit-select";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -48,7 +49,7 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
       <div className="adaptive-controls">
         <label>
           Профиль
-          <select
+          <OrbitSelect
             value={settings.active}
             disabled={busy}
             onChange={(event) => void commit({ ...settings, active: event.target.value })}
@@ -56,7 +57,7 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
             {settings.profiles.map((p) => (
               <option key={p.name}>{p.name}</option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Новый профиль
@@ -94,7 +95,7 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
       <div className="adaptive-appearance-fields">
         <label>
           Тема
-          <select
+          <OrbitSelect
             value={draft.theme}
             onChange={(event) =>
               setDraft((p) => ({ ...p, theme: event.target.value as AdaptiveProfile["theme"] }))
@@ -105,11 +106,11 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
                 {label}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Акцент
-          <select
+          <OrbitSelect
             value={draft.accent}
             onChange={(event) =>
               setDraft((p) => ({ ...p, accent: event.target.value as AdaptiveProfile["accent"] }))
@@ -120,11 +121,11 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
                 {label}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Шрифт
-          <select
+          <OrbitSelect
             value={draft.font}
             onChange={(event) =>
               setDraft((p) => ({ ...p, font: event.target.value as AdaptiveProfile["font"] }))
@@ -135,11 +136,11 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
                 {label}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Плотность
-          <select
+          <OrbitSelect
             value={draft.density}
             onChange={(event) =>
               setDraft((p) => ({ ...p, density: event.target.value as AdaptiveProfile["density"] }))
@@ -150,11 +151,11 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
                 {label}
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Боковая панель
-          <select
+          <OrbitSelect
             value={draft.sidebar}
             onChange={(event) =>
               setDraft((p) => ({ ...p, sidebar: event.target.value as AdaptiveProfile["sidebar"] }))
@@ -162,11 +163,11 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
           >
             <option value="left">Слева</option>
             <option value="right">Справа</option>
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           Скругление
-          <select
+          <OrbitSelect
             value={draft.radius}
             onChange={(event) =>
               setDraft((p) => ({
@@ -180,7 +181,7 @@ function ProfileEditor({ initial }: { initial: AdaptiveProfile }) {
                 {v} px
               </option>
             ))}
-          </select>
+          </OrbitSelect>
         </label>
         <label>
           <input

@@ -1,5 +1,6 @@
 "use client";
 
+import { OrbitSelect } from "./ui/orbit-select";
 import { useEffect, useRef, useState } from "react";
 import { ProfileCandidates } from "./profile-candidates";
 import { MemoryUsageHistory } from "./memory-usage-history";
@@ -514,7 +515,7 @@ function MemoryForm({ target, disabled }: { target: MemoryTarget; disabled: bool
           <legend>{editing ? "Изменение записи" : "Новая запись"}</legend>
           <label>
             Область записи
-            <select
+            <OrbitSelect
               value={
                 draft.scope === "personal"
                   ? "personal"
@@ -542,11 +543,11 @@ function MemoryForm({ target, disabled }: { target: MemoryTarget; disabled: bool
                 (editing.scope !== target.kind || editing.scope_id !== target.id) && (
                   <option value="original">Исходное пространство: {editing.scope_id}</option>
                 )}
-            </select>
+            </OrbitSelect>
           </label>
           <label>
             Тип записи
-            <select
+            <OrbitSelect
               value={draft.kind}
               onChange={(e) =>
                 setDraft({ ...draft, kind: e.target.value as ContextMemoryInput["kind"] })
@@ -557,7 +558,7 @@ function MemoryForm({ target, disabled }: { target: MemoryTarget; disabled: bool
                   {label}
                 </option>
               ))}
-            </select>
+            </OrbitSelect>
           </label>
           <label>
             Название воспоминания
@@ -607,13 +608,13 @@ function MemoryForm({ target, disabled }: { target: MemoryTarget; disabled: bool
             </p>
             <label>
               Вид источника
-              <select
+              <OrbitSelect
                 value={sourceKind}
                 onChange={(e) => setSourceKind(e.target.value as typeof sourceKind)}
               >
                 <option value="chat_message">Сообщение обычного чата</option>
                 <option value="project_message">Сообщение проекта</option>
-              </select>
+              </OrbitSelect>
             </label>
             <label>
               ID сообщения

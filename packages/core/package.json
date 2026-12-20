@@ -18,6 +18,10 @@
       "types": "./src/documents-v2-browser.ts",
       "default": "./src/documents-v2-browser.ts"
     },
+    "./stars-browser": {
+      "types": "./src/stars-browser.ts",
+      "default": "./src/stars-browser.ts"
+    },
     "./package.json": "./package.json"
   },
   "files": [

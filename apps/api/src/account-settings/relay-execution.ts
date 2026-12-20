@@ -150,15 +150,14 @@ export class RelayExecution {
     const supportsReasoning = /^(gpt-[56]|o[1-9])/i.test(
       preference.preferred_model ?? request.routing.preferred_model_alias ?? ""
     );
+    const savedEffort = this.store.getReasoning(owner);
     const effort =
-      supportsReasoning && execution.turbo
+      savedEffort ??
+      (supportsReasoning && (execution.turbo || execution.model_profile === "mercurius")
         ? "low"
-        : (this.store.getReasoning(owner) ??
-          (supportsReasoning && execution.model_profile === "mercurius"
-            ? "low"
-            : supportsReasoning && execution.model_profile === "jupiter"
-              ? "high"
-              : null));
+        : supportsReasoning && execution.model_profile === "jupiter"
+          ? "high"
+          : null);
     const adjusted = {
       ...request,
       constraints: {
@@ -179,14 +178,17 @@ export class RelayExecution {
         ...(preference.preferred_model ? { preferred_model_alias: preference.preferred_model } : {})
       }
     };
-    adjusted.messages = [
-      ...adjusted.messages.slice(0, 1),
-      {
-        role: "system",
-        content: ownerIdentityPrompt(this.store.get(owner))
-      },
-      ...adjusted.messages.slice(1)
-    ];
+    const identityBlock = ownerIdentityPrompt(preference, profile.name);
+    if (
+      !adjusted.messages.some(
+        (message) => message.role === "system" && message.content.includes(identityBlock)
+      )
+    )
+      adjusted.messages = [
+        ...adjusted.messages.slice(0, 1),
+        { role: "system", content: identityBlock },
+        ...adjusted.messages.slice(1)
+      ];
     if (execution.version > 0)
       adjusted.messages = [
         ...adjusted.messages.slice(0, 1),
@@ -198,9 +200,9 @@ export class RelayExecution {
       ];
     const style =
       preference.chat_style === "concise"
-        ? "Answer as concisely as possible."
+        ? "Prefer concise answers unless the current request or genre requires more detail."
         : preference.chat_style === "detailed"
-          ? "Explain thoroughly with examples when relevant."
+          ? "Prefer thorough explanations when relevant; follow explicit current length requirements."
           : null;
     if (style)
       adjusted.messages = [
@@ -210,8 +212,7 @@ export class RelayExecution {
       ];
     adjusted.routing.estimated_input_tokens = estimateInputTokensUpperBound(adjusted.messages);
     if (!relay) {
-      const manualEffort =
-        this.store.getReasoning(owner) ?? request.constraints.reasoning_effort ?? null;
+      const manualEffort = savedEffort ?? request.constraints.reasoning_effort ?? null;
       const allowAutoRoute =
         decompositionAllowed &&
         preference.task_decomposition &&

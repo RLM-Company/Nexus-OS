@@ -1,5 +1,19 @@
 # Product work rules
 
+## Required skill workflow — 2026-12-14
+
+Use relevant skills for every Kosmora task. Before implementation, identify the
+applicable skills, read their SKILL.md instructions unless already reviewed in
+this session, and apply them during both design and verification.
+
+For UI work, check applicability of frontend-design, web-design-guidelines,
+apple-design, design-systems, motion-design, better-typography and ui-ux-pro-max.
+Audit the existing screen, define the intended changes within the approved scope,
+then implement. Inspect rendered screenshots at desktop and mobile sizes, exercise
+affected interactions and states, fix issues and repeat the visual review.
+Run relevant technical checks before delivery. Report what was actually verified
+and disclose unavailable skills or checks that could not be completed.
+
 ## Requested scope and completion — 2026-12-06
 
 Finish the scope the owner actually requested. If asked to complete a task fully,

@@ -115,3 +115,34 @@ describe("Stars lifecycle core", () => {
     expect(cancelLease(heartbeat(lease, at)).status).toBe("cancelled");
   });
 });
+
+it("rejects expired, invalid and regressing lease signals", () => {
+  const lease = requestRunnerLease({
+    lease_id: "l",
+    runner: "local",
+    task_id: "t",
+    holder: "pc",
+    active: [],
+    expires_at: "2026-11-27T12:01:00Z"
+  });
+  const active = heartbeat(lease, at);
+  for (const invalid of [lease.expires_at, "bad", "2026-11-27T11:59:59Z"])
+    expect(() => heartbeat(active, invalid)).toThrow("LEASE_NOT_ACTIVE");
+});
+
+it("does not allocate a second pending lease for the same task or reuse a lease id", () => {
+  const spec = {
+    lease_id: "lease",
+    runner: "local" as const,
+    task_id: "mission",
+    holder: "desktop",
+    expires_at: "2026-11-27T12:05:00Z"
+  };
+  const pending = requestRunnerLease({ ...spec, active: [] });
+  expect(() => requestRunnerLease({ ...spec, lease_id: "other", active: [pending] })).toThrow(
+    "DOUBLE_LEASE"
+  );
+  expect(() => requestRunnerLease({ ...spec, task_id: "other", active: [pending] })).toThrow(
+    "DOUBLE_LEASE"
+  );
+});

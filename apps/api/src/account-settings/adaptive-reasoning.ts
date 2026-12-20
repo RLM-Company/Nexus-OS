@@ -46,10 +46,10 @@ export function adaptReasoningRequest(
   )
     return request;
   const plan = estimateReasoningPlan(subject);
-  const effort = turbo
-    ? "low"
-    : (manualEffort ??
-      (profile === "mercurius" ? "low" : profile === "jupiter" ? "high" : plan.effort));
+  // Turbo skips the extra self-check. Only automatic effort gets its speed preset.
+  const effort =
+    manualEffort ??
+    (turbo || profile === "mercurius" ? "low" : profile === "jupiter" ? "high" : plan.effort);
   const withEffort = (base: ModelRequest): ModelRequest => {
     const constraints = { ...base.constraints };
     if (nativeEffort(base.routing.preferred_model_alias)) constraints.reasoning_effort = effort;

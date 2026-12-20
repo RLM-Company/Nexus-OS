@@ -59,8 +59,8 @@ test("catalog shows implemented integrations and honest connector state", async 
   await expect(panel.getByRole("heading", { name: "Интеграции" })).toBeVisible();
   // Google Drive is implemented (not "planned") and links to its settings.
   const drive = panel.locator("article").filter({ hasText: "Google Drive" });
-  await expect(drive).toContainText("Доступно к настройке");
-  await expect(drive).not.toContainText("Неподдерживаемое");
+  await expect(drive.getByTitle("Настроить", { exact: true })).toBeVisible();
+  await expect(drive).not.toContainText("В планах");
   await expect(drive.getByRole("link", { name: "Настроить Drive" })).toHaveAttribute(
     "href",
     "/personal-settings#drive-storage"
@@ -69,18 +69,16 @@ test("catalog shows implemented integrations and honest connector state", async 
   driveState = "connected";
   await page.reload();
   await expect(drive.getByText("Подключён", { exact: true }).first()).toBeVisible();
-  await expect(drive).toContainText("Подключённое");
+  await expect(drive.getByTitle("Подключено", { exact: true })).toBeVisible();
   driveState = "unavailable";
   await page.reload();
   await expect(drive.getByText("Подключение Drive недоступно", { exact: true })).toBeVisible();
   // Office is present from the connector registry.
-  await expect(panel.locator("article").filter({ hasText: "Office" })).toContainText(
-    "Доступно к настройке"
-  );
+  await expect(
+    panel.locator("article").filter({ hasText: "Office" }).getByTitle("Настроить", { exact: true })
+  ).toBeVisible();
   // Telegram is still honestly marked as unsupported.
-  await expect(panel.locator("article").filter({ hasText: "Telegram" })).toContainText(
-    "Неподдерживаемое"
-  );
+  await expect(panel.locator("article").filter({ hasText: "Telegram" })).toContainText("В планах");
 });
 
 test("catalog reflects account access for the selected project", async ({ page }) => {
@@ -122,10 +120,12 @@ test("catalog reflects account access for the selected project", async ({ page }
   });
   await expect(gmail.getByText("Подключён", { exact: true }).first()).toBeVisible();
   await expect(calendar).toContainText("OAuth требует настройки");
-  const project = page.getByLabel("Проект для интеграций");
-  await project.selectOption("catalog-b");
+  const project = page.getByRole("combobox", { name: "Проект для интеграций" });
+  await project.click();
+  await page.getByRole("option", { name: "catalog-b", exact: true }).click();
   await expect(gmail).toContainText("Доступ истёк или отозван");
   fail = true;
-  await project.selectOption("catalog-a");
+  await project.click();
+  await page.getByRole("option", { name: "catalog-a", exact: true }).click();
   await expect(gmail).toContainText("Не удалось проверить доступ");
 });

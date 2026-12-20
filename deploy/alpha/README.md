@@ -201,6 +201,15 @@ Owner-triggered stops still use their existing bound step-up recovery. Restart t
 verify authenticated health, clear execution status, disabled mock fallback and one route
 attempt before a short live request. Keep the old protected environment file for rollback.
 
+For a public repository without account delegation, set `GITHUB_PUBLIC_READ=true`,
+`GITHUB_OWNER_ID` and an explicit `GITHUB_REPOSITORY=owner/repo` in the private
+API environment. Do not supply a token in this mode. This switch suppresses
+token use and all draft publication. On /github the owner can browse branches,
+open text blobs and import into a chat. GitHub status returns `read_only: true`,
+`configured: false`, with no authenticated workspace scope. Anonymous limits
+apply per outbound IP. Disable the flag and recreate the API to disconnect.
+This does not enable scheduled jobs or grant account access.
+
 Set `GITHUB_TOKEN`, `GITHUB_REPOSITORY` and `GITHUB_OWNER_ID` in the private API `model.env`.
 The configured owner ID must match the authenticated hosted owner. Missing owner binding disables
 GitHub in production. Use a fine-grained, expiring token scoped to one repository with Contents and
@@ -218,3 +227,12 @@ unavailable or empty result instead of fabricating sources or changing to a paid
 
 Back up before applying migrations 0021–0024. Rollback to the previous image remains compatible
 because these migrations only add tables/columns and retain all existing records.
+
+### Optional scoped DeepWiki preview
+
+Set `KOSMORA_MCP_PUBLIC_OUTLINE=1` only for an anonymous DeepWiki endpoint
+with one pinned `KOSMORA_MCP_DEEPWIKI_REPO`, a document name, an owner,
+and a project. With this opt-in, discovery and the outline preview can satisfy
+a bare SCOPED integration grant. Project read for preview must be autonomous
+or full. Extra conditions, object scopes, arbitrary tools, and save operations
+are outside this validator. Disable the flag and restart the API to revert.

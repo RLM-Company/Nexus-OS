@@ -1,0 +1,58 @@
+name: Release H boundaries acceptance
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-h-boundaries-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'feat/release-h05-security-boundaries' || github.ref_name == 'feat/release-h05-security-boundaries'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck API
+        run: pnpm --filter @cosmora/api typecheck
+      - name: Identity, owner boundaries and key rotation
+        if: always()
+        run: >-
+          pnpm --filter @cosmora/api exec vitest run test/auth-hardening.test.ts
+          test/registration.test.ts test/account-sessions.test.ts test/identity-boundary.test.ts
+          test/owner-identity.test.ts test/chat-fifo-runtime.test.ts
+          test/manager-background-run-coordinator.test.ts test/privacy-segments.test.ts
+          test/runtime-metrics-owner-scope.test.ts test/finance-controls.test.ts
+      - name: Integration and external request guards
+        if: always()
+        run: |
+          pnpm --filter @cosmora/api exec vitest run test/mcp-tool-call.test.ts test/mcp-discovery.test.ts test/mcp-transport.test.ts test/service-oauth.test.ts test/web-search.test.ts test/policy.test.ts test/google-drive-authorization.test.ts
+          pnpm --filter @cosmora/tool-runtime exec vitest run test/http-connector.test.ts test/connector-registry.test.ts
+      - name: Secret scanner
+        if: always()
+        run: |
+          node --test scripts/test/check-secrets.test.mjs
+          node scripts/check-secrets.mjs
+      - name: Formatting diagnostics
+        if: always()
+        run: |
+          pnpm exec prettier --write apps/api/src/auth-mfa-store.ts apps/api/test/auth-hardening.test.ts apps/api/src/app.ts apps/api/src/manager-runtime-project-store.ts apps/api/test/manager-background-run-coordinator.test.ts apps/api/src/mcp-routes.ts apps/api/src/web-search.ts packages/tool-runtime/src/http-connector.ts packages/tool-runtime/test/http-connector.test.ts scripts/check-secrets.mjs scripts/test/check-secrets.test.mjs RELEASE_1_0/H05_H08_ACCEPTANCE.md
+          git diff
+          git diff --exit-code

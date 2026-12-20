@@ -91,7 +91,7 @@ describe("runner transfer local to remote", () => {
     runner,
     task_id: "task-1",
     holder: "agent-1",
-    expires_at: at,
+    expires_at: new Date(Date.now() + 3600000).toISOString(),
     heartbeat_at: null,
     status,
     artifacts: [],
@@ -107,6 +107,7 @@ describe("runner transfer local to remote", () => {
       active: [source, target],
       checkpoint: {
         completed_steps: ["read", "compute"],
+        nested: { credentials: "never-copy" },
         device_handle: "cursor-7",
         credentials: { token: "must-not-travel" },
         secrets: ["secret-1"],
@@ -120,6 +121,19 @@ describe("runner transfer local to remote", () => {
     expect(JSON.stringify(result.checkpoint)).not.toContain("token");
   });
 
+  it("refuses a checkpoint for another task or structured step payloads", () => {
+    const source = lease("src", "local", "active"),
+      target = lease("dst", "remote", "requested");
+    for (const checkpoint of [
+      { task_id: "other", completed: [] },
+      { completed: [{ data: 1 }] },
+      { completed: [], completed_steps: ["conflict"] }
+    ]) {
+      expect(() =>
+        transferRunnerLease({ source, target, active: [source, target], checkpoint })
+      ).toThrow("INVALID_CHECKPOINT");
+    }
+  });
   it("refuses a second active lease or a non-active source", () => {
     const source = lease("lease-a", "local", "active");
     const other = lease("lease-b", "local", "active");

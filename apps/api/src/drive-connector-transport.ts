@@ -22,11 +22,12 @@ export function driveConnectorTransports(runtime: GoogleDriveRuntime | undefined
       execute(_input, context) {
         if (!runtime?.bundleStore)
           return Promise.resolve({ state: "not_connected", items: [], files: [] });
+        const status = runtime.store.status(context.actorId);
+        if (!status?.connection_id || status.folder_state !== "ready")
+          return Promise.resolve({ state: "disconnected", items: [], files: [] });
         const sources = runtime.bundleStore.sources(context.actorId);
         return Promise.resolve({
-          state: runtime.store.status(context.actorId)?.connection_id
-            ? "connected"
-            : "disconnected",
+          state: "connected",
           items: sources.items,
           files: sources.files
         });

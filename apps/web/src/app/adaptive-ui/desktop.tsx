@@ -1,4 +1,5 @@
 "use client";
+import { OrbitSelect } from "../ui/orbit-select";
 import { useState } from "react";
 import { defaultMiniApp, type AdaptiveWidget } from "@cosmora/contracts";
 import { useAdaptiveUI, withProfile } from "./provider";
@@ -85,8 +86,8 @@ export function DesktopWidgets({ compact = false }: { compact?: boolean }) {
             {editing ? "Готово" : "Редактировать"}
           </button>
           <label>
-            Добавить{" "}
-            <select
+            <span>Добавить</span>{" "}
+            <OrbitSelect
               value={kind}
               onChange={(event) => setKind(event.target.value as AdaptiveWidget["kind"])}
             >
@@ -95,7 +96,7 @@ export function DesktopWidgets({ compact = false }: { compact?: boolean }) {
                   {name}
                 </option>
               ))}
-            </select>
+            </OrbitSelect>
           </label>
           <button
             type="button"

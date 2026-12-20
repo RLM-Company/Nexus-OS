@@ -307,7 +307,8 @@ export class ScheduledDispatchStore {
           `UPDATE scheduled_dispatches SET due_at=?,status='scheduled',updated_at=?
       WHERE id=? AND owner_id=? AND due_at=? AND status IN ('ready','scheduled')
       AND NOT EXISTS(SELECT 1 FROM scheduled_task_occurrences o WHERE o.schedule_id=scheduled_dispatches.id AND o.due_at=scheduled_dispatches.due_at)
-      AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_dispatches.owner_id AND l.state<>'active')`
+      AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_dispatches.owner_id AND l.state<>'active')
+      AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=scheduled_dispatches.owner_id AND f.fenced=1)`
         )
         .run(next, now, item.id, item.owner_id, item.due_at).changes
     );
@@ -336,6 +337,7 @@ export class ScheduledDispatchStore {
           `UPDATE scheduled_task_occurrences SET mail_state='submitting',mail_updated_at=?
       WHERE id=? AND owner_id=? AND mail_state IS NULL
       AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_task_occurrences.owner_id AND l.state<>'active')
+      AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=scheduled_task_occurrences.owner_id AND f.fenced=1)
       AND EXISTS(SELECT 1 FROM scheduled_dispatches d WHERE d.id=scheduled_task_occurrences.schedule_id AND d.owner_id=scheduled_task_occurrences.owner_id AND json_extract(d.payload_json,'$.email_notify')=1)`
         )
         .run(now, id, owner).changes

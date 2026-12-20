@@ -34,6 +34,7 @@ export interface ModelRuntimeOptions {
   clock?: RuntimeClock;
   registryDocument?: ModelRegistryDocument;
   secretResolver?: SecretResolver;
+  additionalSecretResolver?: (name: string) => Promise<string | null>;
 }
 
 export const loadModelRegistryDocument = (path: string): ModelRegistryDocument => {
@@ -120,25 +121,70 @@ export const buildModelRuntime = async (
     }
   }
 
+  const pool = config.providerPool;
+  const fallbackProviders = pool?.fallbackProviders ?? [];
+  for (const route of pool?.routes ?? []) {
+    if (!route.enabled) continue;
+    const registered = registry.get(route.providerId, route.modelId);
+    if (!registered || registered.status !== "active" || registered.protocol !== route.protocol)
+      throw Error("Additional model route is not active in Model Registry");
+    const duplicate = adapters.some(
+      (adapter) => adapter.id === route.providerId && adapter.modelId === route.modelId
+    );
+    if (duplicate) throw Error("Duplicate configured model route");
+    const apiKey = options.additionalSecretResolver
+      ? await options.additionalSecretResolver(route.secretEnv)
+      : process.env[route.secretEnv];
+    if (
+      !apiKey ||
+      /\s/u.test(apiKey) ||
+      [...apiKey].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+    )
+      throw Error("Additional model provider credential unavailable");
+    const binding = {
+      id: route.providerId,
+      model: route.modelId,
+      baseUrl: route.baseUrl,
+      apiKey
+    };
+    adapters.push(
+      route.protocol === "openai-compatible"
+        ? new OpenAICompatibleAdapter(binding)
+        : new AnthropicCompatibleAdapter(binding)
+    );
+  }
+  // Existing local fixtures retain their explicit mock path. A hosted external
+  // runtime must not silently impersonate a live result using a mock adapter.
+  const allowMockFallback = config.modelFallbackToMock && config.nodeEnv !== "production";
+  const fallbackOrder = [
+    ...fallbackProviders,
+    ...(allowMockFallback && preferredProvider !== "mock" ? ["mock"] : [])
+  ];
+  const fallbackAllowed =
+    fallbackOrder.length > 0 || (preferredProvider === "mock" && allowMockFallback);
+
   return {
     clock,
     gateway: new ModelGateway(
       adapters,
       router,
-      config.modelFallbackToMock && preferredProvider !== "mock" ? ["mock"] : [],
+      fallbackOrder,
       {
         maxAttemptsPerRoute: config.modelMaxAttemptsPerRoute,
         retryBaseDelayMs: config.modelRetryBaseDelayMs,
         retryMaxDelayMs: config.modelRetryMaxDelayMs,
         circuitFailureThreshold: config.modelCircuitFailureThreshold,
-        circuitOpenMs: config.modelCircuitOpenMs
+        circuitOpenMs: config.modelCircuitOpenMs,
+        noReplayAfterDispatch: config.modelProvider !== "mock",
+        providerMaxConcurrent: pool?.maxConcurrent ?? 8,
+        providerRequestsPerMinute: pool?.requestsPerMinute ?? 60
       },
       clock
     ),
     chat: new ChatService({
       preferredProvider,
       preferredModelAlias: config.modelName,
-      fallbackAllowed: config.modelFallbackToMock,
+      fallbackAllowed,
       timeoutMs: config.managerTimeoutMs,
       maxOutputTokens: config.managerMaxOutputTokens,
       ...(configuredModel ? { contextWindowTokens: configuredModel.context_window_tokens } : {})
@@ -146,7 +192,7 @@ export const buildModelRuntime = async (
     manager: new ManagerService({
       preferredProvider,
       preferredModelAlias: config.modelName,
-      fallbackAllowed: config.modelFallbackToMock,
+      fallbackAllowed,
       timeoutMs: config.managerTimeoutMs,
       maxOutputTokens: config.managerMaxOutputTokens,
       ...(configuredModel ? { contextWindowTokens: configuredModel.context_window_tokens } : {})

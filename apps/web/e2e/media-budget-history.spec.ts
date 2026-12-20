@@ -107,9 +107,26 @@ test("a reference deep link cannot preload an image when editing is unavailable"
   });
   await page.goto(`/?surface=images&reference=${firstId}`);
   await expect(
-    page.getByText("Редактирование по референсам пока не объявлено сервером и отключено.")
+    page.getByText("Можно кадрировать и скачать файл. ИИ-редактирование пока недоступно.")
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: /Добавить референсы/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Добавить референсы/ })).toBeEnabled();
+  const localPng = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    return c.toDataURL().split(",")[1]!;
+  });
+  await page.getByLabel("Файлы референсов", { exact: true }).setInputFiles({
+    name: "offline.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(localPng, "base64")
+  });
+  const removeReference = page.getByRole("button", { name: /Убрать референс offline/ });
+  await expect(removeReference).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Изменить изображение", exact: true })
+  ).toBeDisabled();
+  await removeReference.click();
   await expect(page.getByRole("button", { name: /Убрать референс/ })).toHaveCount(0);
   expect(assetReads).toBe(0);
   expect(paidPosts).toBe(0);

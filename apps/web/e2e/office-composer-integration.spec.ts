@@ -44,6 +44,7 @@ test("a verified Office copy preserves the prepared message and attachment acros
   );
 
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
   await editor.locator('input[type="file"]').setInputFiles(sourcePath);
   await expect(editor).toContainText("sha256:" + digest(source));

@@ -111,6 +111,7 @@ test("ordinary chat answer transfers into project Canvas once and survives reloa
   ).json();
   const id = project.project.id;
   await page.goto(`/?chat=${accepted.chat.id}`);
+  await page.getByRole("button", { name: "Действия с ответом" }).first().click();
   await page.getByRole("button", { name: "В Canvas", exact: true }).first().click();
   await page.getByLabel("Проект для Canvas", { exact: true }).selectOption(id);
   await page.getByRole("button", { name: "Сохранить ответ в Canvas", exact: true }).click();
@@ -118,6 +119,7 @@ test("ordinary chat answer transfers into project Canvas once and survives reloa
   const list = await (await request.get(`/api/v1/projects/${id}/canvas`)).json();
   expect(list.items).toHaveLength(1);
   await page.reload();
+  await page.getByRole("button", { name: "Действия с ответом" }).first().click();
   await page.getByRole("button", { name: "В Canvas", exact: true }).first().click();
   await page.getByLabel("Проект для Canvas", { exact: true }).selectOption(id);
   await page.getByRole("button", { name: "Сохранить ответ в Canvas", exact: true }).click();

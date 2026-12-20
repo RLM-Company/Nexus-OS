@@ -1,3 +1,4 @@
+import type { CustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
 import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
@@ -17,6 +18,26 @@ import { ComputerControlService } from "./computer-control/service.js";
 import { registerComputerControlRoutes } from "./computer-control/routes.js";
 import { registerApexRoutes } from "./apex-routes.js";
 import { registerConnectorRoutes } from "./connector-routes.js";
+import type { CustomConnectorStore } from "./integrations/custom-connector-store.js";
+import type { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
+import type { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
+import { registerCustomConnectorExecutionRoutes } from "./integrations/custom-connector-execution-routes.js";
+import type { CustomConnectorOAuth } from "./integrations/custom-connector-oauth.js";
+import { registerCustomOAuthRoutes } from "./integrations/custom-connector-oauth-routes.js";
+import { assertCustomOwnerSession } from "./integrations/custom-connector-session.js";
+import { registerCustomConnectorReadiness } from "./integrations/custom-connector-readiness.js";
+import type { CustomMcpStore } from "./integrations/custom-connector-mcp-store.js";
+import type { CustomMcpExecution } from "./integrations/custom-connector-mcp-execution.js";
+import { registerCustomMcpRoutes } from "./integrations/custom-connector-mcp-routes.js";
+import type { CustomConnectorBuilder } from "./integrations/custom-connector-builder-service.js";
+import { registerCustomConnectorBuilderRoutes } from "./integrations/custom-connector-builder-routes.js";
+import type {
+  CustomConnectorModeStore,
+  CustomMode
+} from "./integrations/custom-connector-mode-store.js";
+import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
+import { CustomConnectorHandoff } from "./integrations/custom-connector-handoff.js";
+import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
 import { registerProjectKnowledgeRoutes } from "./project-knowledge-routes.js";
@@ -27,6 +48,12 @@ import type { ProjectAutomationStore } from "@cosmora/db";
 import type { PayStore } from "@cosmora/db";
 import type { PayGateway } from "./pay-gateway.js";
 import { registerPayRoutes } from "./pay-routes.js";
+import type { PayFulfillment } from "./pay-fulfillment.js";
+import { registerFinanceControlRoutes } from "./finance-control-routes.js";
+import { registerSecurityAndLegalRoutes, type LegalDocument } from "./security-legal-routes.js";
+import { registerSupportRoutes } from "./support-routes.js";
+import type { SupportRelayKeys } from "./support-channel-intake.js";
+import type { SupportDeliveryAdapters } from "./support-delivery-outbox.js";
 import { RuntimeClock } from "@cosmora/model-gateway";
 import { ContextTooLargeError } from "@cosmora/core";
 import { TypeBoxValidatorCompiler, type TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
@@ -280,6 +307,7 @@ import { registerResearchRoutes } from "./research/research-routes.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
+import { registerVoiceRoutes } from "./voice/voice-routes.js";
 import { registerImageStudioWorkBriefRoutes } from "./media/image-studio-work-brief-routes.js";
 import { registerImageStudioLibraryRoutes } from "./media/image-studio-library-routes.js";
 import { registerImageStudioAssistantRoutes } from "./media/image-studio-assistant-routes.js";
@@ -294,6 +322,16 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
+  customConnectorStore?: CustomConnectorStore;
+  customConnectorCatalog?: CustomConnectorCatalog;
+  customConnectorBuilder?: CustomConnectorBuilder;
+  customConnectorModeStore?: CustomConnectorModeStore;
+  customMcpRuntime?: { store: CustomMcpStore; execution: CustomMcpExecution };
+  customConnectorRuntime?: {
+    grants: CustomConnectorGrantStore;
+    execution: CustomConnectorExecution;
+    oauth?: CustomConnectorOAuth;
+  };
   serviceConnections?: readonly ServiceConnection[];
   mcpDiscovery?: McpDiscovery | undefined;
   indexedRecall?: IndexedMemoryRecall | undefined;
@@ -349,7 +387,16 @@ export interface AppDependencies {
   projectAutomationStore?: ProjectAutomationStore;
   payStore?: PayStore;
   payGateway?: PayGateway;
+  payRelayKey?: string;
   payPlans?: Record<string, number>;
+  payFulfillment?: PayFulfillment;
+  financeAdmins?: readonly string[];
+  securityAdmins?: readonly string[];
+  supportAdmins?: readonly string[];
+  supportRelayKeys?: SupportRelayKeys;
+  supportDeliveryAdapters?: SupportDeliveryAdapters;
+  supportEscalationMinutes?: number | null;
+  legalDocuments?: readonly LegalDocument[];
   managerWorkCoordinator?: ManagerWorkCoordinator;
   usageStore?: UsageStore;
   emergencyStopStore?: EmergencyStopStore;
@@ -783,7 +830,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
                 const port = request.raw?.socket?.remotePort;
                 return {
                   method: request.method,
-                  url: safeDriveLogUrl(request.url),
+                  url: safeDriveLogUrl(request.url).split("?", 1)[0] ?? "",
                   hostname: request.hostname,
                   remoteAddress: request.ip,
                   ...(port === undefined ? {} : { remotePort: port })
@@ -819,6 +866,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?", 1)[0] ?? "";
     if (path === "/api/v1/health") return;
+    if (
+      request.method === "POST" &&
+      dependencies.accountStore &&
+      (path === "/api/v1/support/relay/email" || path === "/api/v1/support/relay/telegram")
+    )
+      return;
+    if (request.method === "POST" && dependencies.payStore && path === "/api/v1/pay/relay") return;
     // Signed inbound webhook deliveries authenticate with HMAC inside the route.
     if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
       return;
@@ -837,6 +891,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/google" ||
         path === "/auth/google/link" ||
         path === "/auth/google/callback" ||
+        path === "/auth/microsoft" ||
+        path === "/auth/microsoft/link" ||
+        path === "/auth/microsoft/callback" ||
+        path === "/auth/telegram" ||
         path === "/auth/account" ||
         path === "/auth/account/email" ||
         path === "/auth/account/password" ||
@@ -846,6 +904,10 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         path === "/auth/account/email-change/request" ||
         path === "/auth/account/email-change/confirm" ||
         path === "/auth/account/activity" ||
+        path === "/auth/account/mfa" ||
+        path === "/auth/account/mfa/start" ||
+        path === "/auth/account/mfa/confirm" ||
+        path === "/auth/mfa" ||
         path === "/auth/logout" ||
         path === "/auth/verify")
     )
@@ -953,7 +1015,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     identityFor
   );
   registerRuntimeClockRoutes(app, dependencies.runtimeClock ?? new RuntimeClock());
-  const serviceTools = registerConnectorRoutes(
+  const nativeServiceTools = registerConnectorRoutes(
     app,
     dependencies.policyStore,
     "owner",
@@ -974,13 +1036,207 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     dependencies.serviceAccounts,
     dependencies.httpConnectorWriteTransport
   );
+  registerCustomConnectorReadiness(
+    app,
+    {
+      identityFor,
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
+    },
+    {
+      draft_library: Boolean(dependencies.customConnectorStore),
+      ai_builder: Boolean(dependencies.customConnectorBuilder),
+      proposal_modes: Boolean(dependencies.customConnectorModeStore),
+      http: Boolean(dependencies.customConnectorRuntime),
+      oauth: Boolean(dependencies.customConnectorRuntime?.oauth),
+      mcp: Boolean(dependencies.customMcpRuntime),
+      catalog: Boolean(dependencies.customConnectorStore && dependencies.customConnectorCatalog)
+    }
+  );
+  const modeTools = (ownerId: string, projectId: string, mode: "chat" | "project_chat") =>
+    dependencies.customConnectorModeStore?.tools(
+      { ownerId, projectId },
+      mode,
+      () =>
+        Boolean(dependencies.projectStore?.getProject(projectId, ownerId)) &&
+        Boolean(dependencies.emergencyStopStore) &&
+        !dependencies.emergencyStopStore?.getBlockingStop(projectId, ownerId) &&
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active"
+    ) ?? [];
+  const serviceTools: ServiceToolAccess = {
+    forChat: (ownerId, projectId) => [
+      ...nativeServiceTools.forChat(ownerId, projectId),
+      ...modeTools(ownerId, projectId, "chat")
+    ],
+    forProjectChat: (ownerId, projectId) => [
+      ...nativeServiceTools.forChat(ownerId, projectId),
+      ...modeTools(ownerId, projectId, "project_chat")
+    ]
+  };
   dependencies.serviceToolsCreated?.(serviceTools);
+  // Production external dispatch must not outlive the authenticated MFA session.
+  // Non-production fixtures use explicit static identities and no real providers.
+  const assertCustomSessionCurrent = (request: FastifyRequest) => {
+    if (dependencies.config.nodeEnv === "production")
+      assertCustomOwnerSession(identityFor(request), dependencies.identityStore);
+  };
+  if (dependencies.customConnectorModeStore)
+    registerCustomConnectorModeRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
+      },
+      dependencies.customConnectorModeStore,
+      dependencies.customConnectorRuntime
+        ? new CustomConnectorHandoff(
+            dependencies.customConnectorModeStore,
+            dependencies.customConnectorRuntime.execution
+          )
+        : undefined,
+      ({ ownerId, projectId }) => {
+        const subjects = new Map<
+          string,
+          { mode: CustomMode; subject_id: string; status: string; label?: string }
+        >();
+        const works = dependencies.managerWorkStore;
+        // A scheduled procedure must be grantable BEFORE its first execution.
+        // Never offer a floating permission for follow_latest: resolve one exact version.
+        for (const trigger of dependencies.automationStore?.listTriggers(ownerId, projectId) ??
+          []) {
+          if (trigger.status !== "enabled" || !works || subjects.size >= 100) continue;
+          const workflow = works.workflows.get(projectId, ownerId, trigger.workflow_id);
+          if (!workflow) continue;
+          const version =
+            trigger.version_policy === "follow_latest"
+              ? workflow.version
+              : trigger.definition_version;
+          const definition =
+            version === workflow.version
+              ? workflow
+              : works.workflows
+                  .versions(projectId, ownerId, workflow.id)
+                  .find((row) => row.version === version)?.definition;
+          if (!definition) continue;
+          for (const node of definition.nodes) {
+            if (subjects.size >= 100) break;
+            const subject = trigger.id + ":" + String(version) + ":" + node.id;
+            subjects.set("automation:" + subject, {
+              mode: "automation",
+              subject_id: subject,
+              status: trigger.status,
+              label: (definition.name + " / " + node.title).slice(0, 160)
+            });
+          }
+        }
+        for (const work of works?.list(projectId, ownerId) ?? []) {
+          if (["completed", "failed", "cancelled"].includes(work.status)) continue;
+          const target = dependencies.customConnectorModeStore?.workTarget(
+            work,
+            work.dag_binding ? (works?.dag.get(work.dag_binding.graph_id, ownerId) ?? null) : null
+          );
+          if (target)
+            subjects.set(target.mode + ":" + target.subject, {
+              mode: target.mode,
+              subject_id: target.subject,
+              status: work.status
+            });
+        }
+        for (const run of dependencies.codeAgentService?.deps.store.list(projectId, ownerId) ??
+          []) {
+          if (["failed", "cancelled", "published"].includes(run.status)) continue;
+          subjects.set("koscode:" + run.id, {
+            mode: "koscode",
+            subject_id: run.id,
+            status: run.status,
+            label: run.task.slice(0, 160)
+          });
+        }
+        return [...subjects.values()].slice(0, 100);
+      }
+    );
+  registerCustomConnectorBuilderRoutes(
+    app,
+    {
+      ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+      ownerActive: (ownerId) =>
+        (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+      origin: dependencies.config.webOrigin,
+      identityFor
+    },
+    dependencies.customConnectorBuilder
+  );
+  if (dependencies.customConnectorStore)
+    registerCustomConnectorLibraryRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor
+      },
+      dependencies.customConnectorStore,
+      dependencies.customConnectorCatalog
+    );
+  if (dependencies.customConnectorRuntime)
+    registerCustomConnectorExecutionRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
+      },
+      dependencies.customConnectorRuntime.grants,
+      dependencies.customConnectorRuntime.execution,
+      dependencies.customConnectorRuntime.oauth
+    );
+  if (dependencies.customConnectorRuntime?.oauth)
+    registerCustomOAuthRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
+      },
+      dependencies.customConnectorRuntime.oauth
+    );
+  if (dependencies.customMcpRuntime)
+    registerCustomMcpRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ...(dependencies.emergencyStopStore ? { stop: dependencies.emergencyStopStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
+      },
+      dependencies.customMcpRuntime.store,
+      dependencies.customMcpRuntime.execution
+    );
   if (dependencies.projectStore) registerApexRoutes(app, dependencies.projectStore, identityFor);
   if (dependencies.payStore)
     registerPayRoutes(app, {
       store: dependencies.payStore,
       plans: dependencies.payPlans ?? {},
+      ...(dependencies.payFulfillment ? { fulfillment: dependencies.payFulfillment } : {}),
       ...(dependencies.payGateway ? { gateway: dependencies.payGateway } : {}),
+      ...(dependencies.payRelayKey ? { relayKey: dependencies.payRelayKey } : {}),
       stopped: () =>
         dependencies.emergencyStopStore?.getProcessStop() !== null &&
         dependencies.emergencyStopStore?.getProcessStop() !== undefined,
@@ -1262,6 +1518,16 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       identityFor
     );
   if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
+  registerVoiceRoutes(app, {
+    media: dependencies.mediaService,
+    identityFor,
+    origin: dependencies.config.webOrigin,
+    epoch: (ownerId) => {
+      const overview = dependencies.ownerPrivacy?.overview(ownerId);
+      return overview && overview.lifecycle !== "active" ? null : (overview?.epoch ?? 0);
+    },
+    stopped: () => Boolean(dependencies.emergencyStopStore?.getProcessStop())
+  });
   if (dependencies.imageStudioStore)
     registerImageStudioLibraryRoutes(
       app,
@@ -1750,6 +2016,57 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     );
   }
 
+  app.get("/api/v1/model-runtime/providers", (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return {
+      routes: dependencies.modelGateway?.configuredRoutes() ?? [],
+      primary: {
+        provider_id: dependencies.config.modelProviderId,
+        model_id: dependencies.config.modelName
+      },
+      live_probe_performed: false
+    };
+  });
+
+  app.get("/api/v1/studio/provider-status", (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    const textRoute = (vision: boolean) => {
+      if (dependencies.config.modelProvider === "mock")
+        return { configured: false, reason: "FIXTURE_ONLY" };
+      if (!dependencies.modelGateway || !dependencies.chat)
+        return { configured: false, reason: "ROUTE_UNAVAILABLE" };
+      try {
+        const probe = dependencies.chat.buildRequest({
+          chatId: randomUUID(),
+          runId: randomUUID(),
+          messages: []
+        });
+        probe.routing.fallback_allowed = false;
+        if (vision) probe.routing.required_features.push("vision");
+        dependencies.modelGateway.assertRoute(probe);
+        return { configured: true, reason: null };
+      } catch {
+        return { configured: false, reason: "ROUTE_UNAVAILABLE" };
+      }
+    };
+    return {
+      text: textRoute(false),
+      vision: textRoute(true),
+      search: { configured: dependencies.webSearch?.configured ?? false },
+      image: dependencies.mediaService?.imageStudioCapability() ?? {
+        ready: false,
+        reason: "MEDIA_UNAVAILABLE"
+      },
+      live_probe_performed: false
+    };
+  });
+
   app.get(
     "/api/v1/model-runtime",
     { schema: { response: { 200: ModelRuntimeStatusSchema } } },
@@ -1784,7 +2101,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         credential_configured:
           dependencies.config.modelProvider !== "mock" && dependencies.config.modelApiKeyConfigured,
         ...(supportsVision ? { supports_vision: true } : {}),
-        fallback_to_mock: dependencies.config.modelFallbackToMock,
+        fallback_to_mock:
+          dependencies.config.modelFallbackToMock && dependencies.config.nodeEnv !== "production",
         max_attempts_per_route: dependencies.config.modelMaxAttemptsPerRoute,
         ...(dependencies.modelContextWindowTokens
           ? { context_window_tokens: dependencies.modelContextWindowTokens }
@@ -1948,6 +2266,33 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
 
   if (dependencies.accountStore && dependencies.accountModel)
     registerAccountRoutes(app, dependencies.accountStore, identityFor, dependencies.accountModel);
+  if (dependencies.accountStore)
+    registerFinanceControlRoutes(app, {
+      sqlite: dependencies.accountStore.sqlite,
+      admins: dependencies.financeAdmins ?? [],
+      ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
+      identityFor,
+      origin: dependencies.config.webOrigin
+    });
+  if (dependencies.accountStore)
+    registerSecurityAndLegalRoutes(app, {
+      sqlite: dependencies.accountStore.sqlite,
+      admins: dependencies.securityAdmins ?? [],
+      documents: dependencies.legalDocuments ?? [],
+      identityFor,
+      origin: dependencies.config.webOrigin
+    });
+  if (dependencies.accountStore)
+    registerSupportRoutes(app, {
+      sqlite: dependencies.accountStore.sqlite,
+      admins: dependencies.supportAdmins ?? [],
+      relayKeys: dependencies.supportRelayKeys ?? {},
+      deliveryAdapters: dependencies.supportDeliveryAdapters ?? {},
+      escalationMinutes: dependencies.supportEscalationMinutes ?? null,
+      ...(dependencies.identityStore ? { identityStore: dependencies.identityStore } : {}),
+      identityFor,
+      origin: dependencies.config.webOrigin
+    });
   if (dependencies.accountStore && dependencies.ownerPrivacy)
     registerPrivacyRoutes(app, dependencies.ownerPrivacy, dependencies.accountStore, identityFor);
 
@@ -4071,7 +4416,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
           for await (const event of streamWithServices(
             modelGateway,
             modelRequest,
-            serviceTools.forChat(ownerId, run.project_id),
+            serviceTools.forProjectChat!(ownerId, run.project_id),
             controller.signal
           )) {
             if (event.type === "route.selected") {

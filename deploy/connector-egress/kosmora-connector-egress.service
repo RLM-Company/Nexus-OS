@@ -1,0 +1,17 @@
+[Unit]
+Description=Kosmora HTTPS connector relay
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /opt/kosmora/connector-egress/run.sh
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+KillMode=mixed
+ExecStartPost=/usr/bin/python3 /opt/kosmora/connector-egress/check-ready.py
+
+[Install]
+WantedBy=multi-user.target

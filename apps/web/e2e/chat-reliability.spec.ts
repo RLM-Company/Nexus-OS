@@ -359,7 +359,16 @@ test("keeps attachment controls keyboard reachable with clear names and thumbnai
   await expect(clip).toBeEnabled();
   await clip.focus();
   await expect(clip).toBeFocused();
-  await expect(clip).toHaveAttribute("title", "Прикрепить файл или фото");
+  await expect(clip).toHaveAttribute("title", "Файлы и навыки");
+  await clip.press("Enter");
+  const picker = page.getByRole("group", { name: "Файлы и навыки", exact: true });
+  await expect(picker.getByRole("button", { name: "Прикрепить фото" })).toBeVisible();
+  await expect(picker.getByRole("group", { name: "Навыки", exact: true })).toBeVisible();
+  await page.keyboard.press("Tab");
+  const attach = picker.getByRole("button", { name: "Прикрепить файл" });
+  await expect(attach).toBeFocused();
+  await attach.press("Escape");
+  await expect(clip).toBeFocused();
   await page.getByLabel("Текстовые файлы и код").setInputFiles({
     name: "accessible.txt",
     mimeType: "text/plain",

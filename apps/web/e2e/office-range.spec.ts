@@ -7,6 +7,7 @@ const sourcePath = "../../docs/handoff/fixtures/koswork-office/offer.xlsx";
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 async function openRange(page: Page) {
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
   await editor.locator('input[type="file"]').setInputFiles(sourcePath);
   await expect(editor).toContainText("sha256:");

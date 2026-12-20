@@ -46,7 +46,7 @@ function siteProject() {
         { id: "features", title: "Р’РѕР·РјРѕР¶РЅРѕСЃС‚Рё", html: "<p>Р¤СѓРЅРєС†РёРё</p>" }
       ],
       resources: [{ name: "logo.png", media_type: "image/png", data_base64: "aGVsbG8=" }],
-      html: "<!doctype html><html><body>ok</body></html>"
+      html: "<!doctype html><html><body><h1>РџСЂРёРІРµС‚</h1><p>Р¤СѓРЅРєС†РёРё</p></body></html>"
     },
     null,
     2
@@ -240,6 +240,8 @@ describe("structured Games/Sites edits on live projects", () => {
     const project = parseSiteProject(store.get("p", "local-owner", siteId)!.revision.content);
     expect(project.blocks[1]!.html).toBe("<p>РћР±РЅРѕРІР»РµРЅРѕ</p>");
     expect(project.blocks[0]!.html).toBe("<h1>РџСЂРёРІРµС‚</h1>");
+    expect(project.html).toContain(project.blocks[1]!.html);
+    expect(project.html).not.toContain("<p>Р¤СѓРЅРєС†РёРё</p>");
     expect(project.resources).toEqual([
       { name: "logo.png", media_type: "image/png", data_base64: "aGVsbG8=" }
     ]);

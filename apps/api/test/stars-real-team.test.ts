@@ -51,7 +51,7 @@ const orgNodes = (projA: string) => [
     id: "owner",
     role: "owner" as const,
     manager_id: null,
-    responsibility_zones: [],
+    responsibility_zones: ["research", "delivery"],
     project_ids: [],
     effective_from: "2026-11-28T00:00:00.000Z"
   },
@@ -59,7 +59,7 @@ const orgNodes = (projA: string) => [
     id: "chief",
     role: "chief" as const,
     manager_id: "owner",
-    responsibility_zones: ["plan", "review"],
+    responsibility_zones: ["plan", "review", "research", "delivery"],
     project_ids: [],
     effective_from: "2026-11-28T00:00:00.000Z"
   },
@@ -255,7 +255,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       "4abb0de560b3db1da6f1c0cb1d7dc3b3a4b37acd83b5099287933257b330e42d"
     );
 
-    // Permanent org: chief over two submanagers, one per project, plus a senior.
+    // Owner and chief authorize both delegated zones through the full manager chain.
     const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", { nodes: orgNodes(projA) });
     expect(orgResponse.statusCode, orgResponse.body).toBe(201);
     // Mission brief on project A with a responsible chief and acceptance rules.
@@ -591,6 +591,11 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       const brief = await post(app, base + "/events", {
         type: "brief",
         goal: "Проверить смету " + label,
+        author: owner,
+        responsible: "manager",
+        input_versions: ["estimate-v1"],
+        criteria: ["Проверить стоимость отдельно от доставки"],
+        acceptance_rules: ["Подтвердить итог документом"],
         expected_version: start.json().version
       });
       const prepared = await post(app, base + "/events", {
@@ -667,6 +672,9 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const missionCalls = JSON.stringify(calls.slice(newCalls));
     expect(missionCalls).not.toContain(privateMarker);
     expect(missionCalls).toContain("Проверить цену");
+    expect(missionCalls).toContain("estimate-v1");
+    expect(missionCalls).toContain("Проверить стоимость отдельно от доставки");
+    expect(missionCalls).toContain("Подтвердить итог документом");
     expect(missionCalls).toContain("Dependency artifacts");
     expect(missionCalls).toContain(csvName);
     const final = coordinator.dag.get(actualGraphId, owner)!;

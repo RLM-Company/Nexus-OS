@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useLayoutEffect, useId } from "react";
 import {
   CHAT_ATTACHMENT_LIMITS,
   CHAT_TEXT_EXTENSIONS,
@@ -10,6 +10,7 @@ import {
 import { decodeChatAttachment } from "./decode-chat-attachment";
 import { prepareChatImage } from "./prepare-chat-image";
 import { WorkspaceIcon } from "./workspace-icons";
+import { COMPOSER_SKILLS, type ComposerSkill } from "./composer-skills";
 import { droppedComposerFiles } from "./chat-drop-policy";
 
 export function useChatAttachments(scope: string) {
@@ -92,6 +93,7 @@ export function ChatAttachmentPicker({
   onAdd,
   onRemove,
   textOnly = false,
+  projectDrop = false,
   onOpenTool,
   onDeepSearch
 }: {
@@ -102,12 +104,38 @@ export function ChatAttachmentPicker({
   onAdd: (files: File[]) => void;
   onRemove: (index: number) => void;
   textOnly?: boolean;
-  onOpenTool?: (tool: "research" | "images" | "video") => void;
+  projectDrop?: boolean;
+  onOpenTool?: (tool: ComposerSkill) => void;
   onDeepSearch?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuId = useId();
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    if (!trigger || !menu) return;
+    const reposition = () => {
+      const box = trigger.getBoundingClientRect();
+      const view = window.visualViewport;
+      const top = view?.offsetTop ?? 0;
+      const above = box.top - top - 18;
+      const below = top + (view?.height ?? window.innerHeight) - box.bottom - 18;
+      menu.dataset.side = above >= below ? "above" : "below";
+      menu.style.maxHeight = Math.max(0, above, below) + "px";
+      menu.style.left = Math.min(0, window.innerWidth - box.left - menu.offsetWidth - 14) + "px";
+    };
+    reposition();
+    window.addEventListener("resize", reposition);
+    window.visualViewport?.addEventListener("resize", reposition);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.visualViewport?.removeEventListener("resize", reposition);
+    };
+  }, [open]);
   const documents = [...CHAT_TEXT_EXTENSIONS, "pdf", "docx"].map((ext) => "." + ext).join(",");
   const canAttach = !disabled && !reading && files.length < CHAT_ATTACHMENT_LIMITS.files;
 
@@ -158,21 +186,52 @@ export function ChatAttachmentPicker({
       <button
         type="button"
         ref={triggerRef}
-        className="attachment-clip"
-        aria-label="Добавить в чат"
-        aria-expanded={open}
-        title={textOnly ? "Прикрепить файл" : "Прикрепить файл или фото"}
+        className={projectDrop ? "ps-upload" : "attachment-clip"}
+        aria-label={projectDrop ? "Добавить файл в проект" : "Добавить в чат"}
+        aria-expanded={projectDrop ? undefined : open}
+        aria-controls={open ? menuId : undefined}
+        title={
+          onOpenTool ? "Файлы и навыки" : textOnly ? "Прикрепить файл" : "Прикрепить файл или фото"
+        }
         aria-busy={reading}
-        disabled={disabled || reading}
-        onClick={() => setOpen(!open)}
+        disabled={disabled || reading || (projectDrop && !canAttach)}
+        onClick={() => (projectDrop ? pick(documents) : setOpen(!open))}
       >
         <WorkspaceIcon name="plus" />
+        {projectDrop && <span>{reading ? "Читаем файл…" : "Добавить или перетащить файл"}</span>}
       </button>
       {open && (
-        <div className="attachment-actions">
-          <button type="button" disabled={!canAttach} onClick={() => pick(documents)}>
-            Прикрепить файл
-          </button>
+        <div
+          className="attachment-actions"
+          ref={menuRef}
+          id={menuId}
+          role="group"
+          aria-label="Файлы и навыки"
+        >
+          <div className="attachment-sources">
+            <button
+              aria-label="Прикрепить файл"
+              type="button"
+              disabled={!canAttach}
+              onClick={() => pick(documents)}
+            >
+              <WorkspaceIcon name="paperclip" />
+              <span className="source-full">Прикрепить файл</span>
+              <span className="source-short">Файл</span>
+            </button>
+            {!textOnly && (
+              <button
+                aria-label="Прикрепить фото"
+                type="button"
+                disabled={!canAttach}
+                onClick={() => pick(".png,.jpg,.jpeg")}
+              >
+                <WorkspaceIcon name="images" />
+                <span className="source-full">Прикрепить фото</span>
+                <span className="source-short">Фото</span>
+              </button>
+            )}
+          </div>
           {onDeepSearch && (
             <button
               type="button"
@@ -181,33 +240,28 @@ export function ChatAttachmentPicker({
                 onDeepSearch();
               }}
             >
+              <WorkspaceIcon name="search" />
               Deep Search
             </button>
           )}
-          {!textOnly && (
-            <button type="button" disabled={!canAttach} onClick={() => pick(".png,.jpg,.jpeg")}>
-              Прикрепить фото
-            </button>
+          {onOpenTool && (
+            <div role="group" aria-label="Навыки" className="composer-skills">
+              <span aria-hidden="true">Навыки</span>
+              {COMPOSER_SKILLS.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenTool(id);
+                  }}
+                >
+                  <WorkspaceIcon name={id} />
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
-          {onOpenTool &&
-            (
-              [
-                ["research", "Deep Research"],
-                ["images", "Создать изображение"],
-                ["video", "Создать видео"]
-              ] as const
-            ).map(([tool, label]) => (
-              <button
-                key={tool}
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenTool(tool);
-                }}
-              >
-                {label}
-              </button>
-            ))}
         </div>
       )}
       {reading && (

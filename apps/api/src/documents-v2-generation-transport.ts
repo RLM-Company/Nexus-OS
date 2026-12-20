@@ -22,7 +22,7 @@ export function createDocumentGenerationTransport(
   gateway: Pick<ModelGateway, "stream" | "assertRoute">,
   chat: Pick<ChatService, "buildRequest">,
   budget: Pick<SharedOwnerBudget, "reserve" | "reconcile" | "uncertain" | "releaseBeforeDispatch">,
-  namespace: "documents-v2" | "tables-v2" = "documents-v2"
+  namespace: "documents-v2" | "tables-v2" | "custom-connectors-v2" = "documents-v2"
 ): DocumentGenerationTransport {
   return async ({ scope, jobId, prompt, signal, assertAllowed }) => {
     assertAllowed();
@@ -61,6 +61,7 @@ export function createDocumentGenerationTransport(
           if (route) throw Error("GENERATION_RETRY_REQUIRES_APPROVAL");
           const selected = event.route;
           const accepted = budget.reserve({
+            generation: namespace,
             ownerId: scope.owner_id,
             runId: jobId,
             attempt: selected.attempt,

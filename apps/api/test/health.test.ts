@@ -57,3 +57,22 @@ describe("GET /api/v1/health", () => {
     await app.close();
   });
 });
+
+it("reports Studio provider configuration without claiming that a model or image ran", async () => {
+  const app = buildApp({ config, database: { ping: () => undefined } });
+  try {
+    const response = await app.inject("/api/v1/studio/provider-status");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(response.json()).toMatchObject({
+      text: { configured: false, reason: "FIXTURE_ONLY" },
+      vision: { configured: false, reason: "FIXTURE_ONLY" },
+      search: { configured: false },
+      image: { ready: false, reason: "MEDIA_UNAVAILABLE" },
+      live_probe_performed: false
+    });
+    expect(response.body).not.toContain("API_KEY");
+  } finally {
+    await app.close();
+  }
+});

@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { editSiteResource, parseSiteProject } from "./site-project";
+import { useMemo, useRef, useState } from "react";
+import { editSiteResource, parseSiteProject, sitePageForPreview } from "./site-project";
 import {
   addSiteBlock,
   editSiteSection,
@@ -9,6 +9,8 @@ import {
   removeSiteBlock
 } from "./site-project-compose";
 import { createSiteProjectArchive, readSiteProjectArchive } from "./site-project-archive";
+import { SiteMediaPicker } from "./site-media-picker";
+import { siteResourceFromBytes } from "./site-resource-upload";
 import { SitePreview } from "./site-preview";
 import styles from "./sites.module.css";
 
@@ -63,6 +65,9 @@ export function SiteProjectPanel({
   const [resourceData, setResourceData] = useState("");
   const [error, setError] = useState("");
   const [restoring, setRestoring] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const latest = useRef(content);
+  latest.current = content;
   if (!editable.ok) return null;
   const { blocks, resources, project } = editable;
   const pages = project.pages ?? [];
@@ -131,8 +136,9 @@ export function SiteProjectPanel({
     <section className={styles.task} aria-label="Адресные разделы сайта">
       <h3>Разделы сайта</h3>
       <p className={styles.caption}>
-        Правка затрагивает только выбранный раздел; остальные блоки, ресурсы и документ сохраняются.
-        Экспорт собирает текущее состояние публикации; предпросмотр — отдельное состояние.
+        Правка затрагивает только выбранный раздел; остальные блоки и ресурсы сохраняются, HTML
+        обновляется синхронно. Экспорт собирает текущее состояние публикации; предпросмотр —
+        отдельное состояние.
       </p>
       <label>
         Раздел
@@ -277,15 +283,71 @@ export function SiteProjectPanel({
             >
               Применить HTML страницы
             </button>
-            <SitePreview content={activePage.html} />
+            <SitePreview
+              content={sitePageForPreview(project, activePage.slug + ".html") ?? activePage.html}
+            />
           </section>
         )}
       </details>
       <h4>Связанные ресурсы ({resources.length})</h4>
+      <label>
+        Загрузить файл ресурса (PNG, JPEG, WebP, TXT)
+        <input
+          type="file"
+          accept=".png,.jpg,.jpeg,.webp,.txt,.md"
+          disabled={disabled || uploading}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (!file) return;
+            const startedWith = content;
+            if (file.size > 64 * 1024) {
+              setError("Ресурс превышает 64 КиБ.");
+              return;
+            }
+            setUploading(true);
+            void file
+              .arrayBuffer()
+              .then((buffer) => {
+                if (latest.current !== startedWith)
+                  throw Error("Проект изменился во время загрузки. Повторите.");
+                const resource = siteResourceFromBytes(file.name, new Uint8Array(buffer));
+                if (
+                  resources.some(
+                    (item) => item.name.toLowerCase() === resource.name.toLowerCase()
+                  ) &&
+                  !window.confirm("Заменить существующий ресурс?")
+                )
+                  return;
+                apply(editSiteResource(startedWith, resource));
+              })
+              .catch((cause) =>
+                setError(cause instanceof Error ? cause.message : "Загрузка не удалась.")
+              )
+              .finally(() => setUploading(false));
+          }}
+        />
+      </label>
+      <SiteMediaPicker
+        content={content}
+        disabled={disabled || uploading}
+        onImport={(resource) => {
+          if (
+            resources.some((item) => item.name.toLowerCase() === resource.name.toLowerCase()) &&
+            !window.confirm("Заменить существующий ресурс?")
+          )
+            return;
+          apply(editSiteResource(content, resource));
+        }}
+      />
+      <p className={styles.caption}>
+        Добавьте путь resources/имя в HTML. Галерея импортирует уже сохранённые изображения без
+        новой генерации.
+      </p>
       {resources.map((resource) => (
         <div key={resource.name} className={styles.assetRow}>
           <span>
-            {resource.name} — {resource.media_type}
+            resources/{resource.name} — {resource.media_type}
           </span>
           <button type="button" disabled={disabled} onClick={() => removeResource(resource.name)}>
             Удалить

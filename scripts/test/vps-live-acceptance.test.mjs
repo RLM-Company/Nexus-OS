@@ -22,3 +22,20 @@ test("VPS live acceptance wrapper fails closed without the owner password", () =
   assert.match(output, /KOSMORA_OWNER_PASSWORD is not set/);
   assert.doesNotMatch(output, /Owner access PASS/);
 });
+
+test("VPS live acceptance never sends a password to an implicit or cleartext target", () => {
+  for (const origin of ["", "http://127.0.0.1:3100"]) {
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      env: {
+        ...process.env,
+        KOSMORA_OWNER_PASSWORD: "synthetic-password-for-target-validation",
+        COSMORA_ACCESS_ORIGIN: origin
+      },
+      encoding: "utf8",
+      timeout: 10_000
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /intended HTTPS origin/);
+  }
+});

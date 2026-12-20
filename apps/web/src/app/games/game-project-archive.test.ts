@@ -28,6 +28,12 @@ it("restores the exact source package from a matching exported archive", () => {
   expect(readGameProjectArchive(archive())).toBe(source);
 });
 
+it("restores inert source without executing the offline HTML", () => {
+  expect(
+    readGameProjectArchive(archive({ "index.html": "<script>throw Error(123)</script>" }))
+  ).toBe(source);
+});
+
 it("rejects mismatch between project.json and individual source files", () => {
   const mismatch = archive({ "game.js": "game.onUpdate = () => { alert(1); }" });
   expect(() => readGameProjectArchive(mismatch)).toThrow("INVALID_GAME_ARCHIVE");

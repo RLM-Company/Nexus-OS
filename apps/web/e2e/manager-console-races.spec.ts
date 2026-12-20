@@ -206,7 +206,9 @@ test("opens a project tab directly from a durable console URL", async ({ page })
   await fixture(page);
   await page.goto("/?project=beta&view=project");
 
-  await expect(page.getByRole("heading", { name: "Project Beta", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Project Beta", exact: true, level: 1 })
+  ).toBeVisible();
   await expect(page.getByRole("tab", { name: "Проект" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("region", { name: "Информация о проекте" })).toContainText("A0");
 });

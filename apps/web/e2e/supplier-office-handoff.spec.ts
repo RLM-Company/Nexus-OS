@@ -136,6 +136,7 @@ for (const mode of ["office", "pdf", "document-run"]) {
     );
     await page.getByRole("button", { name: "Отправить", exact: true }).click();
     const chat = (await (await acceptedChat).json()) as GeneralChatMessageAcceptedResponse;
+    await page.getByRole("button", { name: "Действия с ответом" }).last().click();
     await expect(
       page.getByRole("button", { name: "Начать новый чат с этого ответа" })
     ).toBeEnabled();

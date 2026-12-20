@@ -214,7 +214,7 @@
   position: relative;
   overflow: hidden;
   min-height: 24rem;
-  background: radial-gradient(ellipse at 45% 45%, #20273f, #090d17 70%);
+  background: radial-gradient(ellipse at 45% 45%, #442084, #140c31 70%);
   border: 1px solid #39425a;
   color: #f0f3ff;
   border-radius: 0.75rem;
@@ -226,10 +226,6 @@
   min-height: 24rem;
   touch-action: none;
   cursor: grab;
-}
-/* The surrounding Studio workspace also sizes icon SVGs. This is a canvas. */
-.page .starMap > svg {
-  width: 100%;
 }
 .starTools,
 .starFooter {
@@ -252,7 +248,7 @@
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  background: #111827;
+  background: #271944;
   padding: 0.25rem 0.45rem;
   border-radius: 0.25rem;
 }

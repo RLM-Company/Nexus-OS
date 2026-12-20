@@ -1,5 +1,6 @@
 "use client";
 
+import { OrbitSelect } from "./ui/orbit-select";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { ServiceWriteJournal } from "./service-write-journal";
 import { McpToolRunner } from "./mcp-tool-runner";
@@ -96,13 +97,13 @@ export function ServiceIntegrations({
         <>
           <label>
             Сервис
-            <select value={service.id} onChange={(event) => setSelected(event.target.value)}>
+            <OrbitSelect value={service.id} onChange={(event) => setSelected(event.target.value)}>
               {configured.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.app}
                 </option>
               ))}
-            </select>
+            </OrbitSelect>
           </label>
           <p>
             Доступ настроен. Успешность соединения подтверждается результатом операции. Показ одной

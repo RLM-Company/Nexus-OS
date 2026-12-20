@@ -65,8 +65,11 @@ test("starts a new chat at an earlier answer and recovers a lost acknowledgement
     expect(response.status()).toBe(201);
     await route.abort();
   });
+  const actionMenus = page.getByRole("button", { name: "Действия с ответом" });
+  await expect(actionMenus).toHaveCount(2);
+  await actionMenus.first().click();
   const buttons = page.getByRole("button", { name: "Начать новый чат с этого ответа" });
-  await expect(buttons).toHaveCount(2);
+  await expect(buttons).toHaveCount(1);
   await buttons.first().click();
   await expect(page).toHaveURL(
     (url) => Boolean(url.searchParams.get("chat")) && url.searchParams.get("chat") !== original.id
@@ -106,6 +109,7 @@ test("a different browser account cannot open a direct link to an answer or its 
 }) => {
   const original = await source(page, request, false);
   const answerId = original.snapshot.messages[1]!.id;
+  await page.getByRole("button", { name: "Действия с ответом" }).first().click();
   await page.getByRole("button", { name: "Начать новый чат с этого ответа" }).click();
   await expect(page.getByRole("link", { name: "Исходный ответ" })).toBeVisible();
   const forkId = new URL(page.url()).searchParams.get("chat")!;
@@ -192,7 +196,9 @@ for (const confidential of [false, true]) {
       await route.abort("connectionreset");
     });
     await page.goto(`/?chat=${first.chat.id}&message=${answer.id}&mode=kosmora`);
-    const action = page.locator("#chat-message-" + answer.id).getByRole("button", {
+    const message = page.locator("#chat-message-" + answer.id);
+    await message.getByRole("button", { name: "Действия с ответом" }).click();
+    const action = message.getByRole("button", {
       name: "Начать новый чат с этого ответа"
     });
     await expect(action).toBeEnabled();
@@ -287,6 +293,7 @@ test("regenerates an answer with its preceding context and replays the saved res
   request
 }) => {
   const original = await source(page, request);
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   await page.getByRole("button", { name: "Повторить ответ", exact: true }).last().click();
   const dialog = page.getByRole("dialog", { name: "Повторить ответ", exact: true });
   await expect(dialog).toContainText("Исходная переписка сохранится");
@@ -326,6 +333,7 @@ test("recovers a lost creation response by known branch ID and never posts a sec
     await route.fetch();
     await route.abort("failed");
   });
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   await page.getByRole("button", { name: "Повторить ответ", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Повторить ответ", exact: true })
@@ -425,6 +433,7 @@ test("hands two copied files to Koswork, retries after reload and returns to the
   for (const name of ["requirements.json", "offers.json", "excluded.json"])
     await expect(attached).toContainText(name);
   await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   const fork = page.getByRole("button", { name: "Начать новый чат с этого ответа" });
   await expect(fork).toBeEnabled();
   const originalChat = new URL(page.url()).searchParams.get("chat");
@@ -686,6 +695,7 @@ test("preserves a dated Research snapshot alongside chat files through Work acce
   expect((await post).postDataJSON()).toMatchObject({
     attachments: [{ name: "requirements.json" }, { name: "offers.json" }]
   });
+  await page.getByRole("button", { name: "Действия с ответом" }).last().click();
   const fork = page.getByRole("button", { name: "Начать новый чат с этого ответа" });
   await expect(fork).toBeEnabled();
   const originalChat = new URL(page.url()).searchParams.get("chat");

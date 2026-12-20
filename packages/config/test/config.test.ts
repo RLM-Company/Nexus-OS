@@ -220,3 +220,40 @@ describe("loadServerConfig", () => {
     expect(loadServerConfig({ MODEL_API_KEY: "   " }).modelApiKeyConfigured).toBe(false);
   });
 });
+
+it("validates optional pool metadata without reading or serializing credentials", () => {
+  const primary = {
+    MODEL_PROVIDER: "openai-compatible",
+    MODEL_BASE_URL: "https://primary.example/v1",
+    MODEL_API_KEY: "fixture-primary",
+    MODEL_NAME: "primary"
+  };
+  const route = {
+    providerId: "reserve",
+    modelId: "model",
+    protocol: "openai-compatible",
+    baseUrl: "https://reserve.example/v1",
+    secretEnv: "MODEL_PROVIDER_KEY_RESERVE",
+    enabled: true
+  };
+  const config = loadServerConfig({
+    ...primary,
+    MODEL_ADDITIONAL_ROUTES: JSON.stringify([route]),
+    MODEL_FALLBACK_PROVIDERS: "reserve",
+    MODEL_PROVIDER_KEY_RESERVE: "fixture-private"
+  });
+  expect(config.providerPool?.routes).toEqual([route]);
+  expect(JSON.stringify(config)).not.toContain("fixture-private");
+  for (const invalid of [
+    { ...route, apiKey: "fixture-inline" },
+    { ...route, baseUrl: "http://reserve.example/v1" },
+    { ...route, baseUrl: "https://reserve.example/v1?secret=bad" },
+    { ...route, secretEnv: "MODEL_API_KEY" }
+  ])
+    expect(() =>
+      loadServerConfig({ ...primary, MODEL_ADDITIONAL_ROUTES: JSON.stringify([invalid]) })
+    ).toThrow("/MODEL_ADDITIONAL_ROUTES");
+  expect(() => loadServerConfig({ ...primary, MODEL_FALLBACK_PROVIDERS: "unknown" })).toThrow(
+    "/MODEL_FALLBACK_PROVIDERS"
+  );
+});

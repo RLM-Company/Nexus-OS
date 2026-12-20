@@ -33,6 +33,7 @@ async function open(page: Page, format: string) {
       posts.push(r.url());
   });
   await page.goto("/?surface=files");
+  await page.locator("details.office-fold > summary").click();
   const editor = page.getByRole("region", { name: "Рабочие документы Koswork", exact: true });
   await editor
     .locator('input[type="file"]')

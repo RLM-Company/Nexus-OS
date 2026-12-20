@@ -110,6 +110,7 @@ const installShellFixture = async (
 test("shows server-confirmed owner session readiness in Settings", async ({ page }) => {
   await installShellFixture(page);
   await page.goto("/?surface=settings");
+  await page.getByRole("button", { name: "Сеансы", exact: true }).click();
 
   const status = page.getByTestId("owner-session-status");
   await expect(status).toContainText("Сессия активна");
@@ -123,11 +124,13 @@ test("shows server-confirmed owner session readiness in Settings", async ({ page
 test("fails closed when owner session status is unavailable", async ({ page }) => {
   await installShellFixture(page, { ownerSessionStatus: 503 });
   await page.goto("/?surface=settings");
+  await page.getByRole("button", { name: "Сеансы", exact: true }).click();
 
   const status = page.getByTestId("owner-session-status");
   await expect(status).toContainText("Недоступно");
   await expect(status).toContainText("Текущая сессия не подтверждена");
   await expect(page.getByText(/Сервер не подтвердил состояние текущей сессии/)).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: "Компактная навигация" })).toBeEnabled();
+  await page.getByRole("button", { name: "Общее", exact: true }).click();
+  await expect(page.getByRole("switch", { name: "Компактная навигация" })).toBeEnabled();
   await expect(page.locator("body")).not.toContainText("raw-owner-session-error-marker");
 });

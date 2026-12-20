@@ -115,3 +115,18 @@ describe("Drive connector lifecycle through the guarded runtime", () => {
     expect(sources).not.toHaveBeenCalled();
   });
 });
+
+it("does not list local source metadata as connected Drive data after disconnection", async () => {
+  const sources = vi.fn();
+  const drive = {
+    bundleStore: { sources },
+    store: { status: () => ({ connection_id: null, folder_state: "disconnected" }) }
+  } as unknown as GoogleDriveRuntime;
+  const transport = driveConnectorTransports(drive).list_sources;
+  expect(await transport.execute({}, { actorId: "owner" } as never)).toEqual({
+    state: "disconnected",
+    items: [],
+    files: []
+  });
+  expect(sources).not.toHaveBeenCalled();
+});

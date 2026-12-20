@@ -107,32 +107,37 @@ export async function verifyAccess({
       if (/\.(?:js|css)$/u.test(asset.pathname)) assets.add(asset.pathname + asset.search);
     }
     requireState(
-      assets.size <= 32 &&
-        [...assets].some((path) => path.split("?")[0].endsWith(".js")) &&
+      [...assets].some((path) => path.split("?")[0].endsWith(".js")) &&
         [...assets].some((path) => path.split("?")[0].endsWith(".css")),
       "Interface script or stylesheet references are missing"
     );
+    requireState(assets.size <= 128, "Interface asset count exceeds the probe safety limit");
     // Browsers fetch these concurrently. Sequential health checks missed a proxy
     // race that sent forward_auth checks to the API instead of the login service.
-    const assetChecks = await Promise.allSettled([
-      ...[...assets].map(async (path) => {
-        const response = await request(path, true, 200);
-        const type = response.headers.get("content-type")?.split(";")[0].trim();
-        await response.body?.cancel();
-        requireState(
-          path.split("?")[0].endsWith(".css")
-            ? type === "text/css"
-            : ["application/javascript", "text/javascript"].includes(type),
-          "Interface asset content type is invalid"
-        );
-      }),
-      request("/", false, authMode === "form" ? 303 : 401).then((response) =>
-        response.body?.cancel()
-      ),
-      request("/api/v1/health", false, 401).then((response) => response.body?.cancel())
-    ]);
-    const failedAssetCheck = assetChecks.find((check) => check.status === "rejected");
-    if (failedAssetCheck) throw failedAssetCheck.reason;
+    const checkAsset = async (path) => {
+      const response = await request(path, true, 200);
+      const type = response.headers.get("content-type")?.split(";")[0].trim();
+      await response.body?.cancel();
+      requireState(
+        path.split("?")[0].endsWith(".css")
+          ? type === "text/css"
+          : ["application/javascript", "text/javascript"].includes(type),
+        "Interface asset content type is invalid"
+      );
+    };
+    // Keep the original concurrency bound while checking every split chunk.
+    const paths = [...assets];
+    for (let start = 0; start < paths.length; start += 32) {
+      const assetChecks = await Promise.allSettled([
+        ...paths.slice(start, start + 32).map(checkAsset),
+        request("/", false, authMode === "form" ? 303 : 401).then((response) =>
+          response.body?.cancel()
+        ),
+        request("/api/v1/health", false, 401).then((response) => response.body?.cancel())
+      ]);
+      const failedAssetCheck = assetChecks.find((check) => check.status === "rejected");
+      if (failedAssetCheck) throw failedAssetCheck.reason;
+    }
     const health = await json("/api/v1/health");
     requireState(health?.status === "ok" && health.database === "ok", "SQLite is not healthy");
     const sessions = await json("/api/v1/identity/sessions");
@@ -196,7 +201,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const origin = process.env.COSMORA_ACCESS_ORIGIN;
     requireState(origin?.startsWith("https://"), "COSMORA_ACCESS_ORIGIN must use HTTPS");
     const password = readFileSync("/run/cosmora/owner-password", "utf8").replace(/\r?\n$/u, "");
-    const result = await verifyAccess({ origin, password, authMode: "form" });
+    const result = await verifyAccess({
+      origin,
+      password,
+      authMode: "form",
+      closeFormSession: true
+    });
     process.stdout.write(
       `Owner access PASS; SQLite healthy; session expires ${result.session_expires_at}; ` +
         `model requests ${result.model_requests_paused ? "paused" : "not globally paused"}. ` +

@@ -5,6 +5,13 @@ import { MODEL_PROFILES, type ExecutionPreferences } from "./execution-profile.j
 import { AccountFinanceSummarySchema, type IdentityContext } from "@cosmora/contracts";
 import { accountFinanceSummary } from "./finance-summary.js";
 import {
+  CommunicationConflict,
+  communicationPreferences,
+  updateCommunication,
+  type CommunicationUpdate
+} from "./communication-preferences.js";
+import { CommunicationUpdateSchema } from "./communication-preferences-schema.js";
+import {
   PreferenceConflictError,
   type AccountStore,
   type PreferenceUpdate
@@ -49,6 +56,40 @@ export function registerAccountRoutes(
   model: { provider: string; model: string; capabilities: Record<string, boolean> }
 ): void {
   const supportedEfforts = /^(gpt-[56]|o[1-9])/i.test(model.model) ? ["low", "medium", "high"] : [];
+  const communicationPath = "/api/v1/personal-settings/communication";
+  app.get(communicationPath, (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return { communication: communicationPreferences(store.sqlite, identity.owner_id) };
+  });
+  app.put(
+    communicationPath,
+    {
+      schema: { body: CommunicationUpdateSchema },
+      validatorCompiler: TypeBoxValidatorCompiler
+    },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const identity = identityFor(request);
+      if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+        return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+      try {
+        return {
+          communication: updateCommunication(
+            store.sqlite,
+            identity.owner_id,
+            request.body as CommunicationUpdate
+          )
+        };
+      } catch (error) {
+        if (error instanceof CommunicationConflict)
+          return reply.code(409).send({ error: { code: error.message } });
+        throw error;
+      }
+    }
+  );
   app.put(
     "/api/v1/personal-settings/execution",
     {
@@ -200,6 +241,27 @@ export function registerAccountRoutes(
   app.get("/api/v1/personal-settings/usage", (request) =>
     Promise.resolve(store.usage(identityFor(request).owner_id))
   );
+  app.get("/api/v1/personal-settings/plans/lifecycle", (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return store.planLifecycle(identity.owner_id);
+  });
+  app.get("/api/v1/personal-settings/plans", (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return store.planCatalog();
+  });
+  app.get("/api/v1/personal-settings/usage/quota", (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const identity = identityFor(request);
+    if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+      return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
+    return store.quotaStatus(identity.owner_id);
+  });
   app.get(
     "/api/v1/personal-settings/usage/finance",
     {

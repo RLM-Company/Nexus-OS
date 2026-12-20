@@ -1,0 +1,202 @@
+html[data-design="orbit"] .product-shell > .sidebar-resizer {
+  position: fixed;
+  inset: var(--orbit-inset) auto var(--orbit-inset)
+    calc(var(--orbit-inset) + var(--sidebar-width) - 6px);
+  width: 16px;
+  user-select: none;
+  touch-action: none;
+  cursor: col-resize;
+  &::after {
+    left: 8px;
+    top: 14px;
+    bottom: 14px;
+    border-radius: 4px;
+  }
+  &:is(:hover, :focus-visible, [data-resizing])::after {
+    background: color-mix(in srgb, var(--violet) 50%, transparent);
+  }
+}
+html[data-design="orbit"][data-adaptive-sidebar="right"] .product-shell > .sidebar-resizer {
+  left: auto;
+  right: calc(var(--orbit-inset) + var(--sidebar-width) - 6px);
+}
+html[data-design="orbit"] .product-shell:has([data-stars-world]) > .sidebar-resizer {
+  display: none;
+}
+@media (max-width: 860px) {
+  .product-shell > .sidebar-resizer {
+    display: none;
+  }
+}
+body:has(.sidebar-resizer[data-resizing]) * {
+  user-select: none !important;
+  cursor: col-resize !important;
+  transition: none !important;
+}
+html[data-design="orbit"] .product-shell .sidebar {
+  & .rail-head .brand .brand-name {
+    font-size: 1.25rem;
+    letter-spacing: -0.8px;
+  }
+  & .rail-head .brand .brand-mark,
+  & .rail-head .brand .brand-mark svg {
+    width: 26px;
+    height: 26px;
+  }
+  &
+    :is(
+      .k-stars,
+      .new-project,
+      .new-chat-label,
+      .sidebar-tool,
+      .sidebar-section-toggle,
+      .sidebar-create-project,
+      .project-item strong,
+      .rail-options button,
+      .workspace-modes strong,
+      .account-menu button,
+      .account-menu a,
+      .profile strong,
+      .navigation-search input
+    ) {
+    font-size: 0.8125rem;
+    line-height: 1.42;
+  }
+  & :is(.project-item small, .profile small, .empty-projects, .workspace-modes small) {
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+  &
+    :is(.new-project, .sidebar-tool, .sidebar-section-toggle, .sidebar-create-project)
+    svg:first-child {
+    width: 17px;
+    height: 17px;
+    flex: 0 0 17px;
+  }
+  & .account-trigger {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  & .account-trigger small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: block;
+  }
+}
+@container (max-width:188px) {
+  html[data-design="orbit"] .product-shell .rail-head .brand .brand-name {
+    font-size: 1.0625rem;
+  }
+  html[data-design="orbit"] .product-shell .sidebar .account-trigger small {
+    display: none;
+  }
+}
+html[data-design="orbit"] .product-shell .composer .composer-send-control button[data-send-mode] {
+  & svg {
+    grid-area: 1/1;
+  }
+  &[data-send-mode="voice"] svg:last-child,
+  &[data-send-mode="text"] svg:first-child {
+    opacity: 0;
+    transform: scale(0.62) translateY(3px);
+  }
+  &[data-send-mode="voice"] {
+    background:
+      radial-gradient(ellipse at 70% 0%, var(--cloud-2), transparent 72%),
+      linear-gradient(145deg, var(--pigment), var(--cloud-0));
+    box-shadow:
+      inset 0 1px 3px #ffffff80,
+      0 0 0 3px var(--halo),
+      0 3px 15px color-mix(in srgb, var(--pigment) 36%, transparent);
+  }
+}
+html[data-design="orbit"] .product-shell button.glow-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 0;
+  background: none;
+  color: var(--text);
+  border: 0;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+  & i {
+    display: flex;
+    flex: none;
+    width: 36px;
+    height: 21px;
+    padding: 3px;
+    border-radius: 20px;
+    background: #888894;
+  }
+  & i:before {
+    content: "";
+    width: 15px;
+    height: 15px;
+    background: white;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px #0002;
+  }
+  &[aria-checked="true"] i {
+    background: var(--violet);
+  }
+  &[aria-checked="true"] i:before {
+    transform: translateX(15px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-still="true"], [data-adaptive-motion="reduced"]) {
+    & .glow-switch i:before,
+    & [data-send-mode] svg {
+      transition:
+        transform 0.23s var(--motion-ease),
+        opacity 0.16s;
+    }
+    & .glow-switch i {
+      transition: background 0.18s;
+    }
+    & [data-send-mode="voice"]:not(:disabled) {
+      animation: voice-ready 3s ease-in-out infinite alternate;
+    }
+  }
+}
+@keyframes voice-ready {
+  to {
+    filter: drop-shadow(0 0 5px var(--halo)) brightness(1.09);
+  }
+}
+html[data-design="orbit"] .workspace[data-view="settings"] button.glow-switch {
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--ui-line);
+  border-radius: 0;
+  font-weight: 500;
+}
+
+@media (min-width: 861px) {
+  html[data-design="orbit"] .product-shell[data-sidebar-collapsed] > .sidebar-resizer {
+    left: 0;
+    right: auto;
+    width: 12px;
+  }
+  html[data-design="orbit"][data-adaptive-sidebar="right"]
+    .product-shell[data-sidebar-collapsed]
+    > .sidebar-resizer {
+    right: 0;
+    left: auto;
+  }
+  html[data-design="orbit"]
+    .product-shell:has(.sidebar-resizer[data-resizing]):not([data-sidebar-collapsed])
+    .sidebar {
+    min-width: 190px;
+    transform: translateX(min(0px, calc(var(--sidebar-width) - 190px)));
+  }
+  html[data-design="orbit"][data-adaptive-sidebar="right"]
+    .product-shell:has(.sidebar-resizer[data-resizing]):not([data-sidebar-collapsed])
+    .sidebar {
+    transform: translateX(max(0px, calc(190px - var(--sidebar-width))));
+  }
+}

@@ -34,6 +34,7 @@ export function useSidebarCollapse() {
   return { collapsed, toggle };
 }
 export function useSidebarWidth() {
+  const [preview, setPreview] = useState<number | null>(null);
   const [width, setWidth] = useState(DEFAULT);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -58,78 +59,110 @@ export function useSidebarWidth() {
         /* Resizing still works for this visit. */
       }
   }, [width, ready]);
-  return { width, setWidth: (value: number) => setWidth(bound(value)) };
+  return { width, preview, setPreview, setWidth: (value: number) => setWidth(bound(value)) };
 }
 export function SidebarResize({
   width,
-  onChange
+  onChange,
+  collapsed = false,
+  onToggle,
+  onPreview
 }: {
   width: number;
   onChange: (width: number) => void;
+  collapsed?: boolean;
+  onToggle?: () => void;
+  onPreview?: (width: number | null) => void;
 }) {
-  const start = useRef<{ x: number; width: number } | null>(null);
+  const start = useRef<{
+    id: number;
+    x: number;
+    initial: number;
+    direction: number;
+    next: number | null;
+  } | null>(null);
+  function cancel(el: HTMLDivElement) {
+    start.current = null;
+    el.removeAttribute("data-resizing");
+    onPreview?.(null);
+  }
   return (
     <div
       className="sidebar-resizer"
       role="separator"
       aria-label="Ширина боковой панели"
       aria-orientation="vertical"
-      aria-valuemin={MIN}
+      aria-valuemin={onToggle ? 0 : MIN}
       aria-valuemax={MAX}
-      aria-valuenow={width}
-      aria-valuetext={`${width} пикселей`}
+      aria-valuenow={collapsed ? 0 : width}
+      aria-valuetext={collapsed ? "Панель свёрнута" : `${width} пикселей`}
       tabIndex={0}
-      title="Перетащите для изменения ширины. Двойное нажатие — стандартный размер."
-      onDoubleClick={() => onChange(DEFAULT)}
+      title={
+        collapsed
+          ? "Потяните от края, чтобы открыть панель"
+          : "Потяните к краю, чтобы свернуть. Двойной щелчок — стандартная ширина."
+      }
+      onDoubleClick={() => (collapsed ? onToggle?.() : onChange(DEFAULT))}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        start.current = { x: e.clientX, width };
+        if (e.button !== 0 || !e.isPrimary || start.current) return;
+        start.current = {
+          id: e.pointerId,
+          x: e.clientX,
+          initial: collapsed ? 0 : width,
+          direction: direction(),
+          next: null
+        };
         e.currentTarget.setPointerCapture(e.pointerId);
         e.currentTarget.setAttribute("data-resizing", "true");
         e.preventDefault();
       }}
       onPointerMove={(e) => {
-        if (start.current)
-          onChange(
-            start.current.width +
-              (e.clientX - start.current.x) *
-                (document.documentElement.dataset.adaptiveSidebar === "right" &&
-                window.innerWidth > 860
-                  ? -1
-                  : 1)
-          );
+        const drag = start.current;
+        if (!drag || drag.id !== e.pointerId) return;
+        const delta = (e.clientX - drag.x) * drag.direction;
+        if (drag.next === null && Math.abs(delta) < 3) return;
+        const raw = drag.initial + delta;
+        drag.next = onToggle && raw < MIN ? Math.max(0, Math.round(raw)) : bound(raw);
+        if (onPreview) onPreview(drag.next);
+        else onChange(bound(raw));
       }}
       onPointerUp={(e) => {
-        start.current = null;
-        e.currentTarget.removeAttribute("data-resizing");
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          e.currentTarget.releasePointerCapture(e.pointerId);
+        const drag = start.current;
+        if (!drag || drag.id !== e.pointerId) return;
+        const next = drag.next;
+        cancel(e.currentTarget);
+        if (next === null) return;
+        // Preserve the last open width when dragging through the minimum into the edge.
+        const hide = !!onToggle && next < (collapsed ? 48 : MIN / 2);
+        if (!hide && (!collapsed || next >= MIN)) onChange(bound(next));
+        if (hide !== collapsed) onToggle?.();
       }}
       onLostPointerCapture={(e) => {
-        start.current = null;
-        e.currentTarget.removeAttribute("data-resizing");
+        if (start.current?.id === e.pointerId) cancel(e.currentTarget);
       }}
       onPointerCancel={(e) => {
-        start.current = null;
-        e.currentTarget.removeAttribute("data-resizing");
+        if (start.current?.id === e.pointerId) cancel(e.currentTarget);
       }}
       onKeyDown={(e) => {
+        if (e.key === "Enter" && onToggle) {
+          e.preventDefault();
+          onToggle();
+          return;
+        }
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
         e.preventDefault();
-        onChange(
-          e.key === "Home"
-            ? MIN
-            : e.key === "End"
-              ? MAX
-              : width +
-                (e.key === "ArrowRight" ? 1 : -1) *
-                  (document.documentElement.dataset.adaptiveSidebar === "right" &&
-                  window.innerWidth > 860
-                    ? -1
-                    : 1) *
-                  (e.shiftKey ? 32 : 8)
-        );
+        const delta = (e.key === "ArrowRight" ? 1 : -1) * direction() * (e.shiftKey ? 32 : 8);
+        if (collapsed) {
+          if (e.key === "End" || (e.key !== "Home" && delta > 0)) onToggle?.();
+          return;
+        }
+        onChange(e.key === "Home" ? MIN : e.key === "End" ? MAX : width + delta);
       }}
     />
   );
+}
+function direction() {
+  return document.documentElement.dataset.adaptiveSidebar === "right" && window.innerWidth > 860
+    ? -1
+    : 1;
 }

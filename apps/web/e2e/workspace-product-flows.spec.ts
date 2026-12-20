@@ -27,6 +27,7 @@ test("search opens collapsed desktop history and can be cleared", async ({ page 
   await expect(sidebar.getByRole("button", { name: /Особый девятый чат/ })).toBeVisible();
   await sidebar.getByRole("button", { name: /Чаты 9/ }).click();
   await expect(sidebar.getByRole("button", { name: /Особый девятый чат/ })).toBeHidden();
+  await sidebar.getByRole("button", { name: "Найти чат или проект" }).click();
   const search = sidebar.getByRole("textbox", { name: "Поиск чатов и проектов" });
   await search.fill("  ОСОБЫЙ  ");
   await expect(sidebar.getByRole("button", { name: /Особый девятый чат/ })).toBeVisible();
@@ -43,7 +44,7 @@ test("mobile search reaches chats beyond the recent six", async ({ page }) => {
   await page.getByRole("button", { name: "Все разделы" }).click();
   const drawer = page.getByRole("dialog", { name: "Ваше пространство" });
   await expect(drawer.getByRole("button", { name: "Особый девятый чат" })).toHaveCount(0);
-  const search = drawer.getByRole("textbox", { name: "Поиск чатов и проектов" });
+  const search = drawer.getByRole("searchbox", { name: "Поиск чатов и проектов" });
   await search.fill("особый");
   await expect(drawer.getByRole("button", { name: "Особый девятый чат" })).toBeVisible();
   await search.press("Escape");
@@ -61,7 +62,7 @@ test("an old Studio overview link opens a real tool instead of the removed catal
   // The Studio overview page was removed in stage three; legacy links land on
   // the first working tool rather than a card catalog.
   await expect(page).toHaveURL(/surface=files/);
-  await expect(page.locator(".studio-section")).not.toContainText("Обзор Studio");
+  await expect(page.locator(".studio-section")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Kosmora Studio", level: 2 })).toHaveCount(0);
 });
 
@@ -72,28 +73,27 @@ test("shows a searchable plan with real entry points and honest future requireme
   await expect(
     page.locator(".capability-workspace").getByRole("heading", { name: "Возможности", exact: true })
   ).toBeVisible();
-  await expect(page.getByText(/^\d+ в планах$/)).toBeVisible();
-  await page.getByRole("button", { name: "Команда", exact: true }).click();
-  await expect(page.getByText("Коллективный Work")).toBeVisible();
-  await expect(page.getByText("Глубинное исследование")).toBeHidden();
-  await page.getByText("Коллективный Work").click();
-  await expect(page.getByText(/Главный владелец управляет ролями/)).toBeVisible();
-  await page.getByRole("button", { name: "Все", exact: true }).click();
-  await page.getByRole("textbox", { name: "Поиск возможностей" }).fill("автономность");
-  await expect(page.getByText("Custom автономность")).toBeVisible();
-  await page.getByRole("textbox", { name: "Поиск возможностей" }).fill("");
-  await page.getByRole("button", { name: /Studio.*Файлы и медиа-инструменты/ }).click();
+  const catalog = page.locator(".fc");
+  await catalog.getByRole("button", { name: "Скоро", exact: true }).click();
+  await expect(catalog.getByText(/^\d+ в планах$/)).toBeVisible();
+  await catalog.getByText("Коллективный Work").click();
+  await expect(catalog.getByText(/Главный владелец управляет ролями/)).toBeVisible();
+  await catalog.getByRole("textbox", { name: "Поиск возможностей" }).fill("автономность");
+  await expect(catalog.getByText("Custom автономность")).toBeVisible();
+  await catalog.getByRole("button", { name: "Все", exact: true }).click();
+  await catalog.getByRole("textbox", { name: "Поиск возможностей" }).fill("PDF");
+  await catalog.getByRole("button", { name: "Открыть · Документы" }).click();
   await expect(page).toHaveURL(/surface=files/);
   await expect(page.getByRole("heading", { name: "Kosmora Studio", level: 2 })).toHaveCount(0);
 });
 
-test("opens Games from the Studio sidebar and keeps a shareable surface URL", async ({ page }) => {
+test("opens Games from composer skills and keeps a shareable surface URL", async ({ page }) => {
   await page.goto("/?surface=work");
+  await page.getByRole("button", { name: "Добавить в чат" }).click();
   await page
-    .locator(".sidebar-tools")
-    .getByRole("button", { name: /Kosmora Studio/ })
+    .locator(".composer-skills")
+    .getByRole("button", { name: "Games", exact: true })
     .click();
-  await page.locator(".studio-section").getByRole("button", { name: "Games", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Games", level: 1 })).toBeVisible();
   await expect(page).toHaveURL(/surface=games/);
   await page.reload();
@@ -155,7 +155,7 @@ test("Koscode keeps a development brief as an unsent draft across mode changes",
     "Добавить поиск по названиям проектов\nКритерии готовности: поиск не зависит от регистра"
   );
   await modeTrigger.click();
-  await modeMenu.getByRole("button", { name: "Koswork", exact: true }).click();
+  await modeMenu.getByRole("button", { name: "Kosmora", exact: true }).click();
   await modeTrigger.click();
   await modeMenu.getByRole("button", { name: "Koscode", exact: true }).click();
   await expect(page.locator('.sidebar[data-space="coscode"]')).toBeVisible();
@@ -168,24 +168,26 @@ test("opens and dismisses the owner menu and persists UI preferences", async ({ 
   await page.goto("/");
   const trigger = page.getByLabel("Аккаунт владельца", { exact: true });
   await trigger.click();
-  await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Настройки", exact: true })).toBeVisible();
   // Escape must restore the trigger even when focus is inside the animated panel.
-  await page.getByRole("button", { name: "Аккаунт и настройки" }).focus();
+  await page.getByRole("button", { name: "Настройки", exact: true }).focus();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Настройки", exact: true })).toBeHidden();
   await expect(trigger).toBeFocused();
   await trigger.click();
   await page.locator(".topbar h1").click();
-  await expect(page.getByRole("button", { name: "Аккаунт и настройки" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Настройки", exact: true })).toBeHidden();
   await trigger.click();
-  await page.getByRole("button", { name: "Аккаунт и настройки" }).click();
-  await page.getByRole("checkbox", { name: /Компактная навигация/ }).check();
-  await page.getByRole("checkbox", { name: /Увеличенный текст/ }).check();
+  await page.getByRole("button", { name: "Настройки", exact: true }).click();
+  await page.getByRole("switch", { name: /Компактная навигация/ }).click();
+  await expect(page.getByRole("switch", { name: /Компактная навигация/ })).toBeChecked();
+  await page.getByRole("switch", { name: /Увеличенный текст/ }).click();
+  await expect(page.getByRole("switch", { name: /Увеличенный текст/ })).toBeChecked();
   await expect(page.locator(".app-shell")).toHaveClass(/compact-navigation/);
   await expect(page.locator(".app-shell")).toHaveClass(/large-text/);
   await page.reload();
-  await expect(page.getByRole("checkbox", { name: /Компактная навигация/ })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: /Увеличенный текст/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Компактная навигация/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Увеличенный текст/ })).toBeChecked();
 });
 
 test("recovers from invalid Studio drafts and UI preferences", async ({ page }) => {
