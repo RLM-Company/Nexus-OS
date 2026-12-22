@@ -963,13 +963,11 @@ export function WorkspaceSections(props: Props) {
   // Hydration changes the owner/chat key. Do not mount any keyed editor before
   // it settles, or a remount can clear a file selection, typed text or consent.
   // Sound and music still have direct URLs outside the composer skill menu.
-  if (
+  const openingEditor =
     (props.studioOwnerPending || props.loading) &&
     (props.surface === "sound" ||
       props.surface === "music" ||
-      COMPOSER_SKILLS.some((skill) => skill.id === props.surface))
-  )
-    return <p role="status">Открываю рабочую область…</p>;
+      COMPOSER_SKILLS.some((skill) => skill.id === props.surface));
   const roomKey = JSON.stringify([
     props.dataRecoveryOwner ?? null,
     props.activeProjectId ?? null,
@@ -1018,9 +1016,7 @@ export function WorkspaceSections(props: Props) {
     case "documents":
     case "canvas":
     case "forma":
-      content = props.loading ? (
-        <p role="status">Открываю рабочую область…</p>
-      ) : (
+      content = (
         <CreativeProjectTool
           key={roomKey}
           tool={props.surface}
@@ -1033,9 +1029,7 @@ export function WorkspaceSections(props: Props) {
       );
       break;
     case "tables":
-      content = props.loading ? (
-        <p role="status">Открываю таблицы…</p>
-      ) : (
+      content = (
         <DataWorkbench
           {...sources}
           key={roomKey}
@@ -1049,9 +1043,7 @@ export function WorkspaceSections(props: Props) {
     case "files":
       // Resolve the URL's project before accepting local input. Otherwise a late
       // project response remounts this scope and discards the selected file/tab.
-      content = props.loading ? (
-        <p role="status">Открываю рабочую область…</p>
-      ) : (
+      content = (
         <StudioDataSurface
           {...sources}
           initialData={!!props.tablesFirst}
@@ -1134,10 +1126,12 @@ export function WorkspaceSections(props: Props) {
     >
       {props.onReturnToComposer && <BackToComposer onReturn={props.onReturnToComposer} />}
       <StudioRibbon active={props.surface} go={props.onNavigate} />
-      {props.surface === "sites" ||
-      props.surface === "games" ||
-      props.surface === "presentations" ||
-      props.surface === "research" ? (
+      {openingEditor ? (
+        <p role="status">Открываю рабочую область…</p>
+      ) : props.surface === "sites" ||
+        props.surface === "games" ||
+        props.surface === "presentations" ||
+        props.surface === "research" ? (
         <AgentRoom
           key={roomKey}
           mode={props.surface}
