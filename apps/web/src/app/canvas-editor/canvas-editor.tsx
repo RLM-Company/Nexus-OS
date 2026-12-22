@@ -1,4 +1,5 @@
 "use client";
+import { ComposerSourcePicker, type ComposerSources } from "../composer-handoff";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -129,6 +130,7 @@ export function CanvasEditor({
   projectId,
   initialArtifactId,
   initialDraft,
+  composerSources,
   sitePreview = false,
   gamePreview = false,
   gameSource = false,
@@ -138,6 +140,7 @@ export function CanvasEditor({
   projectId: string;
   initialArtifactId?: string;
   initialDraft?: CanvasSeed;
+  composerSources?: ComposerSources;
   sitePreview?: boolean;
   gamePreview?: boolean;
   gameSource?: boolean;
@@ -191,6 +194,7 @@ export function CanvasEditor({
       ownerScope={scope.ownerScope}
       {...(initialArtifactId ? { initialArtifactId } : {})}
       {...(initialDraft ? { initialDraft } : {})}
+      {...(composerSources ? { composerSources } : {})}
       sitePreview={sitePreview}
       gamePreview={gamePreview}
       gameSource={gameSource}
@@ -205,6 +209,7 @@ function ScopedCanvasEditor({
   ownerScope,
   initialArtifactId,
   initialDraft,
+  composerSources,
   sitePreview = false,
   gamePreview = false,
   gameSource = false,
@@ -215,6 +220,7 @@ function ScopedCanvasEditor({
   ownerScope: string;
   initialArtifactId?: string;
   initialDraft?: CanvasSeed;
+  composerSources?: ComposerSources;
   sitePreview?: boolean;
   gamePreview?: boolean;
   gameSource?: boolean;
@@ -983,6 +989,18 @@ function ScopedCanvasEditor({
           + Новый
         </button>
       </header>
+      {composerSources && (
+        <ComposerSourcePicker
+          sources={composerSources}
+          disabled={loading || working}
+          target="canvas"
+          onPick={(item) => {
+            if (!("content" in item)) return;
+            const name = /\.(md|txt)$/i.test(item.name) ? item.name : item.name + ".txt";
+            void openFile(new File([item.content], name, { type: "text/plain" }));
+          }}
+        />
+      )}
       {gameSource && (
         <div className={styles.siteToolbar} role="group" aria-label="Разделы Games">
           <div>

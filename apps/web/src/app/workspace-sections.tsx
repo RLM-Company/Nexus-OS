@@ -2,6 +2,8 @@
 import { OrbitSelect } from "./ui/orbit-select";
 import { SettingsCenter } from "./personal-settings/settings-center";
 import { AgentRoom } from "./studio-agent";
+import { BackToComposer, type ComposerSources } from "./composer-handoff";
+import { studioDraftRoom } from "./studio-agent-drafts";
 import { COMPOSER_SKILLS } from "./composer-skills";
 import { StudioRibbon } from "./studio-ribbon";
 
@@ -91,6 +93,10 @@ type Props = {
   onOpenProject: (id: string, view?: "chat" | "plan" | "project" | "context") => void;
   onLibraryProjectCreated: (id: string) => void;
   studioDrafts?: Map<string, string>;
+  draftChatId?: string | null;
+  confidential?: boolean;
+  onReturnToComposer?: () => void;
+  composerSources?: ComposerSources;
   studioOwnerPending?: boolean;
   onHome?: () => void;
   dataRecoveryOwner?: string | null;
@@ -960,7 +966,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
 export function WorkspaceSections(props: Props) {
   // Do not mount an editable room under a temporary anonymous key during hydration.
   if (
-    props.studioOwnerPending &&
+    (props.studioOwnerPending || props.loading) &&
     [
       "sites",
       "games",
@@ -976,6 +982,8 @@ export function WorkspaceSections(props: Props) {
   const roomKey = JSON.stringify([
     props.dataRecoveryOwner ?? null,
     props.activeProjectId ?? null,
+    props.draftChatId ?? null,
+    props.confidential ?? false,
     props.surface
   ]);
   let content: ReactNode;
@@ -1007,6 +1015,7 @@ export function WorkspaceSections(props: Props) {
         <CreativeProjectTool
           key={roomKey}
           tool={props.surface}
+          {...(props.composerSources ? { composerSources: props.composerSources } : {})}
           projects={props.projects}
           activeProjectId={props.activeProjectId}
           onCompose={props.onCompose}
@@ -1045,7 +1054,9 @@ export function WorkspaceSections(props: Props) {
       );
       break;
     case "research":
-      content = <ResearchWorkspaceContent embedded />;
+      content = (
+        <ResearchWorkspaceContent key={roomKey} embedded initialProjectId={props.activeProjectId} />
+      );
       break;
     case "presentations":
       content = <PresentationsPageContent embedded />;
@@ -1103,6 +1114,7 @@ export function WorkspaceSections(props: Props) {
         COMPOSER_SKILLS.find((item) => item.id === props.surface)?.label
       }
     >
+      {props.onReturnToComposer && <BackToComposer onReturn={props.onReturnToComposer} />}
       <StudioRibbon active={props.surface} go={props.onNavigate} />
       {props.surface === "sites" ||
       props.surface === "games" ||
@@ -1111,8 +1123,19 @@ export function WorkspaceSections(props: Props) {
         <AgentRoom
           key={roomKey}
           mode={props.surface}
-          {...(props.studioDrafts ? { drafts: props.studioDrafts } : {})}
-          roomKey={roomKey}
+          {...(props.composerSources ? { composerSources: props.composerSources } : {})}
+          {...(!props.confidential
+            ? {
+                ...(props.studioDrafts ? { drafts: props.studioDrafts } : {}),
+                roomKey:
+                  studioDraftRoom(
+                    props.dataRecoveryOwner,
+                    props.activeProjectId,
+                    props.draftChatId,
+                    props.surface
+                  ) ?? roomKey
+              }
+            : {})}
         >
           {content}
         </AgentRoom>

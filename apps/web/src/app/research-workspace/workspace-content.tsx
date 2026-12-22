@@ -195,7 +195,10 @@ function readRefinementReuse(id: string) {
   }
 }
 
-export function ResearchWorkspaceContent({ embedded = false }: { embedded?: boolean } = {}) {
+export function ResearchWorkspaceContent({
+  embedded = false,
+  initialProjectId = null
+}: { embedded?: boolean; initialProjectId?: string | null } = {}) {
   const Root = embedded ? "section" : "main";
   const [availability, setAvailability] = useState<ResearchStatus | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -333,9 +336,15 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
         if (signal.aborted) return;
         setAvailability(status);
         setProjects(projectList.items);
-        setProjectId((old) => old || projectList.items[0]?.id || "");
+        // A linked chat must not silently send work to another project when its project disappears.
+        const preferred = initialProjectId ?? projectList.items[0]?.id;
+        setProjectId(projectList.items.find((project) => project.id === preferred)?.id ?? "");
         setRuns(history.items);
-        selectedRun.current = requested ?? history.items[0]?.id ?? null;
+        selectedRun.current =
+          requested ??
+          history.items.find((item) => !initialProjectId || item.project_id === initialProjectId)
+            ?.id ??
+          null;
         setSelected(selectedRun.current);
         const parent = history.items.find(
           (run) => run.id === requested && run.status === "completed"
@@ -371,7 +380,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
           setNotice("Не удалось загрузить исследования. Проверьте вход и доступность сервера.");
       });
     return () => controller.abort();
-  }, []);
+  }, [initialProjectId]);
   useEffect(() => {
     if (!current || !["queued", "searching", "reading", "synthesizing"].includes(current.status))
       return;
@@ -592,6 +601,7 @@ export function ResearchWorkspaceContent({ embedded = false }: { embedded?: bool
                 onChange={(event) => setProjectId(event.target.value)}
                 required
               >
+                {!projectId && !refinement && <option value="">Выберите проект</option>}
                 {projects.map((project) => (
                   <option value={project.id} key={project.id}>
                     {project.title}

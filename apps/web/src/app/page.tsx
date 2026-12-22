@@ -695,6 +695,13 @@ export default function Home() {
   const [localChatsHydrated, setLocalChatsHydrated] = useState(false);
   const [chatsExpanded, setChatsExpanded] = useState(true);
   const [projectsExpanded, setProjectsExpanded] = useState(true);
+  // Keep only the origin in memory. The composer remains the sole owner of its text and file bytes.
+  const [skillOrigin, setSkillOrigin] = useState<{
+    scope: string;
+    path: string;
+    mode: ChatMode;
+    codeSpace: boolean;
+  } | null>(null);
   const [studioDrafts] = useState(() => new Map<string, string>());
   const [navigationQuery, setNavigationQuery] = useState("");
   const [preferences, setPreferences] = useState<UiPreferences>({
@@ -818,6 +825,13 @@ export default function Home() {
   const attachmentOwner = draftOwnerScope === undefined ? "pending" : (draftOwnerScope ?? "memory");
   const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
   const chatAttachments = useChatAttachments(attachmentScope);
+  const origin =
+    skillOrigin?.scope === attachmentScope && COMPOSER_SKILLS.some((item) => item.id === surface)
+      ? skillOrigin
+      : null;
+  useEffect(() => {
+    if (skillOrigin && !origin) setSkillOrigin(null);
+  }, [origin, skillOrigin]);
   const pendingComposeRef = useRef<{
     prompt: string;
     files: ChatAttachment[];
@@ -2662,6 +2676,7 @@ export default function Home() {
       setSurface("manager");
       const route = new URL(window.location.href);
       route.searchParams.delete("surface");
+      route.searchParams.delete("deck");
       route.searchParams.set("mode", nextMode);
       route.searchParams.set("space", nextMode === "coscode" ? "coscode" : "kosmora");
       window.history.replaceState(window.history.state, "", route.pathname + route.search);
@@ -4237,7 +4252,16 @@ export default function Home() {
                     !initialRouteReady ||
                     draftStorageReadyKey !== attachmentScope
                   }
-                  onOpenTool={selectSurface}
+                  onOpenTool={(tool) => {
+                    setSkillOrigin({
+                      scope: attachmentScope,
+                      path:
+                        window.location.pathname + window.location.search + window.location.hash,
+                      mode: chatMode,
+                      codeSpace
+                    });
+                    selectSurface(tool);
+                  }}
                   onDeepSearch={() => {
                     updateDraftActions(composerDraftKey, {
                       ...composerActions,
@@ -4480,7 +4504,11 @@ export default function Home() {
             projects={projects}
             agentStudioHref={agentStudioHref}
             controlCenterHref={controlCenterHref}
-            activeProjectId={activeProject?.id ?? null}
+            activeProjectId={
+              COMPOSER_SKILLS.some((item) => item.id === surface)
+                ? (activeLocalChat?.project_id ?? activeProject?.id ?? pendingProjectId ?? null)
+                : (activeProject?.id ?? null)
+            }
             loading={loading || !initialRouteReady}
             error={error}
             onRetry={() => void reloadShellData()}
@@ -4490,6 +4518,28 @@ export default function Home() {
               void openProject(id, "chat", "files");
             }}
             studioDrafts={studioDrafts}
+            draftChatId={activeLocalChatId ?? chatId}
+            confidential={privateChatDraft || Boolean(activeLocalChatId && !activeLocalChat)}
+            {...(origin
+              ? {
+                  onReturnToComposer: () => {
+                    pendingComposerFocusRef.current = true;
+                    setSurface("manager");
+                    setChatMode(origin.mode);
+                    setCodeSpace(origin.codeSpace);
+                    setSkillOrigin(null);
+                    window.history.replaceState(window.history.state, "", origin.path);
+                  }
+                }
+              : {})}
+            {...(origin &&
+            draftOwnerScope &&
+            !privateChatDraft &&
+            (!activeLocalChatId || activeLocalChat) &&
+            !chatAttachments.reading &&
+            draftStorageReadyKey === attachmentScope
+              ? { composerSources: { text: draft, files: chatAttachments.files } }
+              : {})}
             onHome={() => selectSurface("manager")}
             studioOwnerPending={
               draftOwnerScope === undefined &&

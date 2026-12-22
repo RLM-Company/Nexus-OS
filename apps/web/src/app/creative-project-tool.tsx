@@ -1,5 +1,6 @@
 "use client";
 import { useState, type ComponentProps } from "react";
+import type { ComposerSources } from "./composer-handoff";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
 import { DocumentsV2TemplatePanel } from "./documents-v2-template-panel";
 import { OfficeDocumentWorkspace } from "./office-document-workspace";
@@ -12,6 +13,7 @@ type Props = {
   tool: "canvas" | "documents" | "forma";
   projects: WorkspaceProject[];
   activeProjectId: string | null;
+  composerSources?: ComposerSources;
   onCompose: ComponentProps<typeof StudioDocumentLibrary>["onCompose"];
   onProjectsChanged: () => void;
 };
@@ -20,6 +22,7 @@ export function CreativeProjectTool({
   tool,
   projects,
   activeProjectId,
+  composerSources,
   onCompose,
   onProjectsChanged
 }: Props) {
@@ -66,7 +69,14 @@ export function CreativeProjectTool({
         />
       )}
       {projectId && tool === "canvas" && (
-        <CanvasEditor key={projectId} projectId={projectId} onDirtyChange={setDirty} />
+        <CanvasEditor
+          key={projectId}
+          projectId={projectId}
+          onDirtyChange={setDirty}
+          {...(composerSources && (!activeProjectId || activeProjectId === projectId)
+            ? { composerSources }
+            : {})}
+        />
       )}
       {projectId && tool === "forma" && (
         <FormaWorkbench key={projectId} scope={"games:" + projectId} />
