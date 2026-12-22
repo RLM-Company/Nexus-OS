@@ -29,6 +29,7 @@ import { VoiceAssistant } from "./voice/voice-assistant";
 import { writeMeetingStarsDraft } from "./voice/meeting-stars-handoff";
 import { LoadingDots } from "./ui/feedback";
 import { ModelPicker, SystemMessage } from "./ui/kosmora-controls";
+import { COMPOSER_SKILLS } from "./composer-skills";
 import { CanvasEditor } from "./canvas-editor/canvas-editor";
 import canvasChat from "./canvas-editor/canvas-chat.module.css";
 import { ChatHistoryActions } from "./chat-history-actions";
@@ -53,6 +54,7 @@ import {
   clearComposerDraftIfUnchanged,
   readComposerDraft
 } from "./composer-draft-storage";
+import { clearStudioChatDrafts } from "./studio-agent-drafts";
 import { restoredRunState, type TerminalRunObservation } from "./restored-run-state";
 import { recoverableRunDraft } from "./recoverable-run-draft";
 import { createChatStreamReplay } from "./chat-stream-replay";
@@ -228,6 +230,11 @@ const SURFACE_TITLE: Record<WorkspaceSurface, string> = {
   manager: "Kosmora",
   research: "Deep Research",
   presentations: "Презентации",
+  gallery: "Галерея",
+  documents: "Документы",
+  tables: "Таблицы",
+  canvas: "Canvas",
+  forma: "3D-модели",
   sites: "Сайты",
   games: "Games",
   studio: "Kosmora Studio",
@@ -493,6 +500,7 @@ const isToolSurface = (value: string | null): value is ToolSurface =>
   value === "sound" ||
   value === "music" ||
   value === "video" ||
+  COMPOSER_SKILLS.some((item) => item.id === value) ||
   TOOL_ITEMS.some((item) => item.id === value);
 /** Legacy `?surface=studio` links: the overview page was removed, so they open
  * the first real Studio tool. Keeps shared links working without the catalog. */
@@ -688,6 +696,13 @@ export default function Home() {
   const [localChatsHydrated, setLocalChatsHydrated] = useState(false);
   const [chatsExpanded, setChatsExpanded] = useState(true);
   const [projectsExpanded, setProjectsExpanded] = useState(true);
+  // Keep only the origin in memory. The composer remains the sole owner of its text and file bytes.
+  const [skillOrigin, setSkillOrigin] = useState<{
+    scope: string;
+    path: string;
+    mode: ChatMode;
+    codeSpace: boolean;
+  } | null>(null);
   const [studioDrafts] = useState(() => new Map<string, string>());
   const [navigationQuery, setNavigationQuery] = useState("");
   const [preferences, setPreferences] = useState<UiPreferences>({
@@ -784,6 +799,10 @@ export default function Home() {
     : composerDraftStorageKey(activeProject?.id ?? selectedProjectRef.current, activeLocalChatId);
   const accountDraftKey = browserComposerDraftKey(composerDraftKey, draftOwnerScope ?? null);
   const privateChatDraft = activeLocalChat?.confidential === true;
+  useEffect(() => {
+    if (privateChatDraft && draftOwnerScope && activeLocalChatId)
+      clearStudioChatDrafts(draftOwnerScope, activeLocalChatId, studioDrafts);
+  }, [privateChatDraft, draftOwnerScope, activeLocalChatId, studioDrafts]);
   const browserDraftKey =
     privateChatDraft || (activeLocalChatId && !activeLocalChat) ? null : accountDraftKey;
   const taskPlan = useChatTaskPlan(
@@ -811,6 +830,13 @@ export default function Home() {
   const attachmentOwner = draftOwnerScope === undefined ? "pending" : (draftOwnerScope ?? "memory");
   const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
   const chatAttachments = useChatAttachments(attachmentScope);
+  const origin =
+    skillOrigin?.scope === attachmentScope && COMPOSER_SKILLS.some((item) => item.id === surface)
+      ? skillOrigin
+      : null;
+  useEffect(() => {
+    if (skillOrigin && !origin) setSkillOrigin(null);
+  }, [origin, skillOrigin]);
   const pendingComposeRef = useRef<{
     prompt: string;
     files: ChatAttachment[];
@@ -1179,9 +1205,13 @@ export default function Home() {
           .catch(() => undefined)
       ]);
     } catch {
-      setError("API Kosmora пока недоступен. Проверьте локальное подключение и повторите попытку.");
+      if (scopeRequest === draftScopeRequestRef.current)
+        setError(
+          "API Kosmora пока недоступен. Проверьте локальное подключение и повторите попытку."
+        );
     } finally {
-      setLoading(false);
+      // A stale request must not unlock an editor while the next owner is still loading.
+      if (scopeRequest === draftScopeRequestRef.current) setLoading(false);
     }
   }, [loadGeneralChats, loadProjects]);
 
@@ -1253,6 +1283,13 @@ export default function Home() {
           window.history.replaceState(window.history.state, "", url.toString());
         }
         setSurface(resolvedSurface);
+        setWorkspaceSurfaceHydrated(true);
+        return;
+      }
+      // A direct chat link wins over the last editor in this browser. An explicit
+      // tool deep link (including a chat-scoped editor) was handled above.
+      if (params.get("chat")) {
+        setSurface("manager");
         setWorkspaceSurfaceHydrated(true);
         return;
       }
@@ -2655,6 +2692,7 @@ export default function Home() {
       setSurface("manager");
       const route = new URL(window.location.href);
       route.searchParams.delete("surface");
+      route.searchParams.delete("deck");
       route.searchParams.set("mode", nextMode);
       route.searchParams.set("space", nextMode === "coscode" ? "coscode" : "kosmora");
       window.history.replaceState(window.history.state, "", route.pathname + route.search);
@@ -2673,6 +2711,7 @@ export default function Home() {
     const route = new URL(window.location.href);
     route.searchParams.delete("mode");
     route.searchParams.delete("space");
+    if (nextSurface !== "presentations") route.searchParams.delete("deck");
     route.searchParams.set("surface", nextSurface);
     window.history.replaceState(
       window.history.state,
@@ -4229,7 +4268,16 @@ export default function Home() {
                     !initialRouteReady ||
                     draftStorageReadyKey !== attachmentScope
                   }
-                  onOpenTool={selectSurface}
+                  onOpenTool={(tool) => {
+                    setSkillOrigin({
+                      scope: attachmentScope,
+                      path:
+                        window.location.pathname + window.location.search + window.location.hash,
+                      mode: chatMode,
+                      codeSpace
+                    });
+                    selectSurface(tool);
+                  }}
                   onDeepSearch={() => {
                     updateDraftActions(composerDraftKey, {
                       ...composerActions,
@@ -4472,7 +4520,11 @@ export default function Home() {
             projects={projects}
             agentStudioHref={agentStudioHref}
             controlCenterHref={controlCenterHref}
-            activeProjectId={activeProject?.id ?? null}
+            activeProjectId={
+              COMPOSER_SKILLS.some((item) => item.id === surface)
+                ? (activeLocalChat?.project_id ?? activeProject?.id ?? pendingProjectId ?? null)
+                : (activeProject?.id ?? null)
+            }
             loading={loading || !initialRouteReady}
             error={error}
             onRetry={() => void reloadShellData()}
@@ -4482,6 +4534,28 @@ export default function Home() {
               void openProject(id, "chat", "files");
             }}
             studioDrafts={studioDrafts}
+            draftChatId={activeLocalChatId ?? chatId}
+            confidential={privateChatDraft || Boolean(activeLocalChatId && !activeLocalChat)}
+            {...(origin
+              ? {
+                  onReturnToComposer: () => {
+                    pendingComposerFocusRef.current = true;
+                    setSurface("manager");
+                    setChatMode(origin.mode);
+                    setCodeSpace(origin.codeSpace);
+                    setSkillOrigin(null);
+                    window.history.replaceState(window.history.state, "", origin.path);
+                  }
+                }
+              : {})}
+            {...(origin &&
+            draftOwnerScope &&
+            !privateChatDraft &&
+            (!activeLocalChatId || activeLocalChat) &&
+            !chatAttachments.reading &&
+            draftStorageReadyKey === attachmentScope
+              ? { composerSources: { text: draft, files: chatAttachments.files } }
+              : {})}
             onHome={() => selectSurface("manager")}
             studioOwnerPending={
               draftOwnerScope === undefined &&

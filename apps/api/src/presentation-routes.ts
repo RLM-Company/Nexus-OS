@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { IdentityContext } from "@cosmora/contracts";
-import { PresentationError, type PresentationStore } from "@cosmora/db";
+import { canvasSlides } from "./presentation-canvas.js";
+import { PresentationError, type PresentationStore, type CanvasArtifactStore } from "@cosmora/db";
 import { Type } from "typebox";
 import {
   PRESENTATION_IMAGE_BYTES,
@@ -10,7 +11,8 @@ import {
 export function registerPresentationRoutes(
   app: FastifyInstance,
   store: PresentationStore,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  canvas?: CanvasArtifactStore
 ): void {
   const base = "/api/v1/presentations";
   const params = Type.Object({ id: Type.String({ format: "uuid" }) });
@@ -80,6 +82,49 @@ export function registerPresentationRoutes(
                 : 400;
     return reply.code(status).send({ error: { code: cause.code } });
   };
+  if (canvas) {
+    app.post<{
+      Body: { project_id: string; artifact_id: string; version: number; sha256: string };
+    }>(
+      base + "/from-canvas",
+      {
+        bodyLimit: 2048,
+        schema: {
+          body: Type.Object(
+            {
+              project_id: Type.String({ minLength: 1, maxLength: 160 }),
+              artifact_id: Type.String({ format: "uuid" }),
+              version: Type.Integer({ minimum: 1 }),
+              sha256: Type.String({ pattern: "^[a-f0-9]{64}$" })
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (request, reply) => {
+        const owner = identityFor(request).owner_id;
+        const { project_id, artifact_id, version, sha256 } = request.body;
+        const snapshot = canvas.get(project_id, owner, artifact_id);
+        if (!snapshot) return reply.code(404).send({ error: { code: "NOT_FOUND" } });
+        const { revision } = snapshot;
+        if (version !== revision.version || revision.sha256 !== sha256)
+          return reply.code(409).send({ error: { code: "CONFLICT" } });
+        try {
+          const deck = store.importCanvas(owner, canvasSlides(revision), {
+            kind: "canvas",
+            project_id,
+            artifact_id,
+            version,
+            sha256,
+            title: revision.title
+          });
+          return { id: deck.id, version: deck.version, slide_count: deck.slide_count };
+        } catch (cause) {
+          return error(reply, cause);
+        }
+      }
+    );
+  }
   const content = {
     title,
     theme: Type.Union([Type.Literal("paper"), Type.Literal("night"), Type.Literal("ocean")]),

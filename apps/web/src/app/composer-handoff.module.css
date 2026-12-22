@@ -1,0 +1,57 @@
+.back,
+.picker summary,
+.picker button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  max-width: 100%;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 6px 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.back {
+  margin: 0 0 16px;
+}
+.picker {
+  min-width: 0;
+  margin: 4px 0 12px;
+}
+.picker summary {
+  display: list-item;
+  width: fit-content;
+  list-style-position: inside;
+}
+.picker p {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px 0;
+}
+.picker div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.back:hover,
+.picker summary:hover,
+.picker button:enabled:hover {
+  background: var(--surface-hover, var(--panel));
+}
+.picker summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+@media (max-width: 640px) {
+  .back,
+  .picker summary,
+  .picker button {
+    min-height: 44px;
+  }
+}

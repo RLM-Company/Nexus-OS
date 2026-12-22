@@ -1,4 +1,5 @@
 import type {
+  PresentationCanvasSource,
   PresentationSlide,
   PresentationWorkSource
 } from "@cosmora/contracts/presentation-package";
@@ -14,6 +15,7 @@ export type Deck = {
   version: number;
   created_at: string;
   updated_at: string;
+  canvas_source?: PresentationCanvasSource;
   work_source?: PresentationWorkSource | null;
 };
 export type DeckSummary = Omit<Deck, "slides">;

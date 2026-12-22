@@ -77,6 +77,12 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
   const history = useRef(emptyHistory());
   const savedContent = useRef("");
   const acceptDeck = (value: Deck | null) => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("deck") && url.searchParams.get("deck") !== value?.id) {
+      if (value) url.searchParams.set("deck", value.id);
+      else url.searchParams.delete("deck");
+      window.history.replaceState(window.history.state, "", url);
+    }
     history.current = emptyHistory();
     savedContent.current = value ? contentKey(value) : "";
     editRevision.current++;
@@ -99,10 +105,34 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
     }
   };
   useEffect(() => {
-    refresh()
-      .catch((cause) => setError(String(cause)))
-      .finally(() => setLoading(false));
-  }, [refresh]);
+    const controller = new AbortController();
+    const requested = new URLSearchParams(window.location.search).get("deck");
+    if (requested) setBusy(true);
+    const loadDeck = async () => {
+      if (!requested) return;
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requested))
+        throw new Error("Некорректная ссылка на презентацию.");
+      const value = await api<Deck>(endpoint + "/" + requested, { signal: controller.signal });
+      if (!controller.signal.aborted) acceptDeck(value);
+    };
+    const load = async () => {
+      try {
+        const result = await api<{ items: DeckSummary[] }>(endpoint, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setItems(result.items);
+        await loadDeck();
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(String(cause));
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          if (requested) setBusy(false);
+        }
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -519,6 +549,13 @@ export function PresentationsPageContent({ embedded = false }: { embedded?: bool
               undoRedo(key === "y" || event.shiftKey ? "redo" : "undo");
             }}
           >
+            {deck.canvas_source && (
+              <p className={styles.sourceNote}>
+                Canvas · {deck.canvas_source.title} · версия {deck.canvas_source.version} · SHA-256{" "}
+                <code>{deck.canvas_source.sha256}</code>. Правки слайдов не меняют исходный
+                документ.
+              </p>
+            )}
             {deck.work_source && (
               <p className={styles.sourceNote}>
                 Источник: Work · {deck.work_source.name}, v{deck.work_source.version} · SHA-256:{" "}

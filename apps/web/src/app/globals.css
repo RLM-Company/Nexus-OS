@@ -4609,17 +4609,32 @@ body:has(.workspace-drawer[open]) {
   bottom: auto;
   top: calc(100% + 8px);
 }
+.attachment-actions:has(.composer-skills) .attachment-sources {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.attachment-actions:has(.composer-skills) {
+  width: min(430px, calc(100vw - 48px));
+}
 .composer-skills {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
   border-top: 1px solid var(--line);
   margin-top: 4px;
 }
 .composer-skills > span {
+  grid-column: 1 / -1;
   font-size: 13px;
   font-weight: 600;
   padding: 10px 10px 4px;
   color: var(--muted);
+}
+@media (max-width: 420px) {
+  .attachment-actions .composer-skills button {
+    padding-inline: 6px;
+    gap: 6px;
+    overflow-wrap: anywhere;
+  }
 }
 .attachment-actions button:focus-visible {
   outline: 2px solid currentColor;

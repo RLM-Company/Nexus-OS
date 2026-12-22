@@ -287,6 +287,7 @@ test("research copy keeps citations, saves real Canvas revisions and reopens edi
   expect(await page.evaluate(() => Reflect.get(window, "researchUnsafe"))).toBeUndefined();
   const edited = report + "\nРедакция владельца.";
   await content.fill(edited);
+  await expect(modal.getByRole("button", { name: "Создать презентацию" })).toBeDisabled();
   await modal.getByRole("button", { name: "Сохранить версию", exact: true }).click();
   await expect(modal.getByRole("status")).toContainText("Артефакт создан");
   const list = await (await request.get(`/api/v1/projects/${id}/canvas`)).json();
@@ -704,12 +705,13 @@ test("keeps the selected report when a previous synthesis arrives late", async (
       gaps: []
     }
   };
-  let lists = 0;
+  // React can cancel an initial request during remount. Delay only a poll
+  // that started after the first report was actually rendered.
+  let rendered = false;
   const waiting = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await page.route("**/api/v1/research", async (route) => {
-    lists++;
-    if (lists === 1) {
+    if (!rendered) {
       await route.fulfill({ json: { items: [{ ...old, status: "synthesizing" }, selected] } });
       return;
     }
@@ -718,14 +720,21 @@ test("keeps the selected report when a previous synthesis arrives late", async (
     await route.fulfill({ json: { items: [completed, selected] } });
   });
   await page.goto("/research-workspace?run_id=" + old.id);
+  let delivered: Promise<unknown>;
   try {
     await expect(page.getByRole("heading", { name: old.question, exact: true })).toBeVisible();
+    rendered = true;
     await waiting.promise;
+    delivered = page
+      .waitForResponse((r) => r.url().endsWith("/api/v1/research"))
+      .then((r) => r.finished());
     await page.getByRole("button", { name: new RegExp(selected.question) }).click();
     await expect(page.getByRole("heading", { name: selected.question, exact: true })).toBeVisible();
   } finally {
     release.resolve();
   }
+  await delivered;
+  await expect(page.getByRole("heading", { name: selected.question, exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp("[?&]run_id=" + selected.id));
   await expect(page.getByText("Запоздалый вывод", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Обновить", exact: true }).click();
@@ -733,7 +742,7 @@ test("keeps the selected report when a previous synthesis arrives late", async (
   await expect(page.getByText("Запоздалый вывод", { exact: false })).toBeVisible();
 });
 
-test("K-chain: saved Research copy survives DOCX export and manual transfer to PPTX", async ({
+test("K-chain: saved Research copy survives DOCX export and direct transfer to PPTX", async ({
   page,
   request
 }) => {
@@ -763,25 +772,49 @@ test("K-chain: saved Research copy survives DOCX export and manual transfer to P
   await expect(content).toHaveValue(edited);
   const doc = page.waitForEvent("download");
   await modal.getByRole("button", { name: "Скачать DOCX", exact: true }).click();
-  const bytes = await readDownload(await (await doc).path());
+  const download = await doc;
+  await download.saveAs(test.info().outputPath("canvas.docx"));
+  const bytes = await readDownload(await download.path());
   const documentXml = strFromU8(unzipSync(bytes)["word/document.xml"]!);
   expect(documentXml).toContain(source);
   expect(documentXml).toContain("Правка &amp; проверка");
-  const transfer = await content.inputValue();
-  expect(transfer).toBe(edited);
-  await page.goto("/presentations");
-  await page.getByRole("textbox", { name: "Название", exact: true }).fill("Доклад " + marker);
-  await page.getByRole("button", { name: "+ Создать", exact: true }).click();
+  const transfer = page.waitForResponse((r) => r.url().endsWith("/presentations/from-canvas"));
+  await modal.getByRole("button", { name: "Создать презентацию", exact: true }).click();
+  const response = await transfer;
+  expect(response.status(), await response.text()).toBe(200);
+  const deckId = (await response.json()).id;
+  const link = modal.getByRole("link", { name: "Открыть презентацию" });
+  await expect(link).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("canvas-transfer.png") });
+  await link.click();
+  await expect(page).toHaveURL(new RegExp("deck=" + deckId));
   const editor = page.getByRole("region", { name: "Редактор презентации", exact: true });
-  await editor.getByLabel("Основной текст", { exact: true }).fill(transfer);
+  const body = editor.getByLabel("Основной текст", { exact: true });
+  await expect(body).toHaveValue(edited);
+  await expect(editor).toContainText(createHash("sha256").update(edited).digest("hex"));
+  await body.fill(edited + "\nПравка слайда");
   const save = page.getByRole("button", { name: "Сохранить", exact: true });
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith("/presentations/" + deckId) && r.request().method() === "PUT"
+  );
   await save.click();
+  expect((await saved).ok()).toBe(true);
   await expect(save).toBeDisabled();
+  await page.reload();
+  await expect(body).toHaveValue(edited + "\nПравка слайда");
   const slides = page.waitForEvent("download");
   await page.getByRole("button", { name: "Скачать PPTX", exact: true }).click();
-  const pptx = await readDownload(await (await slides).path());
+  const presentation = await slides;
+  await presentation.saveAs(test.info().outputPath("slides.pptx"));
+  const pptx = await readDownload(await presentation.path());
   const xml = strFromU8(unzipSync(pptx)["ppt/slides/slide1.xml"]!);
   expect(xml).toContain(source);
   expect(xml).toContain("Правка &amp; проверка");
+  expect(xml).toContain("Правка слайда");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await body.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath("deck-" + width + ".png") });
+  }
   expect(calls).toEqual([]);
 });

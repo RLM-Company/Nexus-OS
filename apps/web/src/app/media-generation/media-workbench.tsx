@@ -1,4 +1,6 @@
 "use client";
+import { ComposerSourcePicker, composerFile, type ComposerSources } from "../composer-handoff";
+import { STUDIO_MEDIA_PREFIX } from "../studio-agent-drafts";
 import { ImageBoard } from "./image-board";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CHAT_ATTACHMENT_LIMITS, type ChatImageAttachment } from "@cosmora/contracts";
@@ -28,9 +30,19 @@ import styles from "./media-workbench.module.css";
 
 type Reference = ChatImageAttachment & { id: string; url: string };
 import { StudioCover } from "../studio-cover";
-export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
+export function MediaWorkbench({
+  surface,
+  draftScope,
+  composerSources,
+  initialGallery = false
+}: {
+  initialGallery?: boolean;
+  draftScope: string | null;
+  composerSources?: ComposerSources;
+  surface: "images" | "video" | "sound" | "music";
+}) {
   const video = surface === "video";
-  const [gallery, setGallery] = useState(false);
+  const [gallery, setGallery] = useState(initialGallery && surface === "images");
   const [section, setSection] = useState<"create" | "edit" | "profiles">("create");
   const navigation = useRef(false);
   const editSection = useRef<HTMLDivElement>(null);
@@ -95,10 +107,10 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  const draftKey = `kosmora:studio-settings:${surface}`;
+  const draftKey = draftScope ? STUDIO_MEDIA_PREFIX + draftScope : null;
   useLayoutEffect(() => {
     try {
-      const raw = sessionStorage.getItem(draftKey);
+      const raw = draftKey && sessionStorage.getItem(draftKey);
       const saved: unknown = raw && raw.length < 12000 ? JSON.parse(raw) : null;
       if (saved && typeof saved === "object") {
         const value = saved as Record<string, unknown>;
@@ -137,7 +149,7 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
     setHydrated(true);
   }, [draftKey]);
   useLayoutEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !draftKey) return;
     try {
       sessionStorage.setItem(
         draftKey,
@@ -409,6 +421,30 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
       ) : (
         <div className={styles.layout} data-image-layout>
           <section className={styles.controls} aria-label="Параметры генерации">
+            {composerSources && (
+              <ComposerSourcePicker
+                sources={composerSources}
+                target={video ? "video" : "images"}
+                disabled={!hydrated || reading}
+                onPick={(item) => {
+                  if ("content" in item) {
+                    const next = prompt ? prompt + "\n\n" + item.content : item.content;
+                    if (next.length > 1800) {
+                      setError(
+                        "Описание вместе с текстом из чата превышает 1 800 символов. Сократите текст в чате."
+                      );
+                      return;
+                    }
+                    setError("");
+                    rememberPrompt(null);
+                    setPrompt(next);
+                  } else if (!video) {
+                    void read([composerFile(item)]);
+                  }
+                }}
+              />
+            )}
+            {error && <p role="alert">{error}</p>}
             <label className={styles.field}>
               {video ? "Описание сцены" : "Описание изображения"}
               <textarea
@@ -623,7 +659,6 @@ export function MediaWorkbench({ surface }: { surface: "images" | "video" | "sou
                     ? "Референсы передаются только после явного запуска редактирования; исходные файлы остаются у вас."
                     : "Можно кадрировать и скачать файл. ИИ-редактирование пока недоступно."}
                 </p>
-                {error && <p role="alert">{error}</p>}
               </div>
             )}
             {!video && imageOptions && imageConstraints && (

@@ -9,6 +9,7 @@ import { Pet } from "./pet";
 import { WorkspaceIcon as Icon } from "./workspace-icons";
 import { prepareChatImage } from "./prepare-chat-image";
 import { readStudioAgentDraft, writeStudioAgentDraft } from "./studio-agent-drafts";
+import { ComposerSourcePicker, type ComposerSources } from "./composer-handoff";
 import "./studio-agent.css";
 const modes = {
   sites: {
@@ -108,11 +109,13 @@ export function AgentRoom({
   mode,
   children,
   drafts,
+  composerSources,
   roomKey
 }: {
   mode: Mode;
   children: ReactNode;
   drafts?: Map<string, string>;
+  composerSources?: ComposerSources;
   roomKey?: string;
 }) {
   const [preview, inspect] = useState<ChatImageAttachment>();
@@ -167,9 +170,14 @@ export function AgentRoom({
       /* Storage may be disabled. */
     }
     const params = new URLSearchParams(location.search);
-    if (params.has("work_id") || params.has("project")) setTools(true);
+    if (
+      params.has("work_id") ||
+      params.has("project") ||
+      (mode === "presentations" && params.has("deck"))
+    )
+      setTools(true);
     return () => abort.current?.abort();
-  }, []);
+  }, [mode]);
   useEffect(() => {
     if (turns.length && !tools) last.current?.scrollIntoView({ block: "nearest" });
   }, [turns, tools]);
@@ -430,6 +438,38 @@ export function AgentRoom({
           </div>
         )}
         {busy && <p role="status">Обработка…</p>}
+        {composerSources && (
+          <ComposerSourcePicker
+            sources={composerSources}
+            target="agent"
+            disabled={busy}
+            onPick={(item) => {
+              if ("content" in item) {
+                const next = draft ? draft + "\n\n" + item.content : item.content;
+                if (next.length > 7000) {
+                  setError(
+                    "Вместе с этим текстом получится больше 7 000 символов. Сократите текст или откройте его в Canvas."
+                  );
+                  return;
+                }
+                setDraft(next);
+              } else {
+                if (images.some((img) => img.data_base64 === item.data_base64)) {
+                  setError("Изображение уже добавлено.");
+                  return;
+                }
+                if (images.length >= 2) {
+                  setError("Можно приложить до двух изображений.");
+                  return;
+                }
+                setImages([...images, item]);
+              }
+              setError("");
+              area.current?.focus();
+            }}
+          />
+        )}
+
         <div
           className="room-box"
           onDragOver={(e) => e.preventDefault()}

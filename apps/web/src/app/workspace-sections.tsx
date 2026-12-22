@@ -2,6 +2,8 @@
 import { OrbitSelect } from "./ui/orbit-select";
 import { SettingsCenter } from "./personal-settings/settings-center";
 import { AgentRoom } from "./studio-agent";
+import { BackToComposer, type ComposerSources } from "./composer-handoff";
+import { studioDraftRoom } from "./studio-agent-drafts";
 import { COMPOSER_SKILLS } from "./composer-skills";
 import { StudioRibbon } from "./studio-ribbon";
 
@@ -13,7 +15,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceIcon as Icon, type IconName } from "./workspace-icons";
 import { FeatureLibrary } from "./feature-library";
 import styles from "./workspace-sections.module.css";
-import { StudioDataSurface } from "./studio-data-workbench";
+import { CreativeProjectTool } from "./creative-project-tool";
+import { DataWorkbench, StudioDataSurface } from "./studio-data-workbench";
 import { MediaWorkbench } from "./media-generation/media-workbench";
 import { SitesWorkbench } from "./sites/sites-workbench";
 import { GamesWorkbench } from "./games/games-workbench";
@@ -26,6 +29,11 @@ import type { GoogleDriveConnectionView } from "@cosmora/contracts";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 
 export type ToolSurface =
+  | "gallery"
+  | "documents"
+  | "tables"
+  | "canvas"
+  | "forma"
   | "research"
   | "presentations"
   | "sites"
@@ -85,6 +93,10 @@ type Props = {
   onOpenProject: (id: string, view?: "chat" | "plan" | "project" | "context") => void;
   onLibraryProjectCreated: (id: string) => void;
   studioDrafts?: Map<string, string>;
+  draftChatId?: string | null;
+  confidential?: boolean;
+  onReturnToComposer?: () => void;
+  composerSources?: ComposerSources;
   studioOwnerPending?: boolean;
   onHome?: () => void;
   dataRecoveryOwner?: string | null;
@@ -563,10 +575,6 @@ function Code({ onCompose }: Props) {
   );
 }
 
-function Media({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
-  return <MediaWorkbench key={surface} surface={surface} />;
-}
-
 /** The Studio overview page was removed per the stage-three instruction.
  * Old `?surface=studio` links now open the first real tool instead of a card
  * catalog; no overview grid is rendered. */
@@ -952,17 +960,31 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
 }
 
 export function WorkspaceSections(props: Props) {
-  // Do not mount an editable room under a temporary anonymous key during hydration.
-  if (
-    props.studioOwnerPending &&
-    ["sites", "games", "presentations", "research"].includes(props.surface)
-  )
-    return <p role="status">Открываю рабочую область…</p>;
+  // Hydration changes the owner/chat key. Do not mount any keyed editor before
+  // it settles, or a remount can clear a file selection, typed text or consent.
+  // Sound and music still have direct URLs outside the composer skill menu.
+  const openingEditor =
+    (props.studioOwnerPending || props.loading) &&
+    (props.surface === "sound" ||
+      props.surface === "music" ||
+      COMPOSER_SKILLS.some((skill) => skill.id === props.surface));
   const roomKey = JSON.stringify([
     props.dataRecoveryOwner ?? null,
     props.activeProjectId ?? null,
+    props.draftChatId ?? null,
+    props.confidential ?? false,
     props.surface
   ]);
+  const persistedRoom = props.confidential
+    ? null
+    : studioDraftRoom(
+        props.dataRecoveryOwner,
+        props.activeProjectId,
+        props.draftChatId,
+        props.surface === "gallery" ? "images" : props.surface
+      );
+  const sources =
+    props.composerSources && !props.confidential ? { composerSources: props.composerSources } : {};
   let content: ReactNode;
   switch (props.surface) {
     case "work":
@@ -980,15 +1002,52 @@ export function WorkspaceSections(props: Props) {
     case "studio":
       content = <StudioRedirect {...props} />;
       break;
+    case "gallery":
+      content = (
+        <MediaWorkbench
+          key={roomKey}
+          surface="images"
+          initialGallery
+          draftScope={persistedRoom}
+          {...sources}
+        />
+      );
+      break;
+    case "documents":
+    case "canvas":
+    case "forma":
+      content = (
+        <CreativeProjectTool
+          key={roomKey}
+          tool={props.surface}
+          {...sources}
+          projects={props.projects}
+          activeProjectId={props.activeProjectId}
+          onCompose={props.onCompose}
+          onProjectsChanged={props.onDataProjectAvailable}
+        />
+      );
+      break;
+    case "tables":
+      content = (
+        <DataWorkbench
+          {...sources}
+          key={roomKey}
+          projectId={props.activeProjectId}
+          recoveryOwner={props.dataRecoveryOwner ?? null}
+          onCompose={props.onCompose}
+          onProjectAvailable={props.onDataProjectAvailable}
+        />
+      );
+      break;
     case "files":
       // Resolve the URL's project before accepting local input. Otherwise a late
       // project response remounts this scope and discards the selected file/tab.
-      content = props.loading ? (
-        <p role="status">Открываю рабочую область…</p>
-      ) : (
+      content = (
         <StudioDataSurface
+          {...sources}
           initialData={!!props.tablesFirst}
-          key={JSON.stringify([props.dataRecoveryOwner ?? null, props.activeProjectId ?? null])}
+          key={roomKey}
           projectId={props.activeProjectId}
           recoveryOwner={props.dataRecoveryOwner ?? null}
           onCompose={props.onCompose}
@@ -998,7 +1057,9 @@ export function WorkspaceSections(props: Props) {
       );
       break;
     case "research":
-      content = <ResearchWorkspaceContent embedded />;
+      content = (
+        <ResearchWorkspaceContent key={roomKey} embedded initialProjectId={props.activeProjectId} />
+      );
       break;
     case "presentations":
       content = <PresentationsPageContent embedded />;
@@ -1045,24 +1106,51 @@ export function WorkspaceSections(props: Props) {
       content = <SettingsCenter {...props} apps={<Apps {...props} />} />;
       break;
     default:
-      content = <Media surface={props.surface} key={props.surface} />;
+      content = (
+        <MediaWorkbench
+          key={roomKey}
+          surface={props.surface}
+          draftScope={persistedRoom}
+          {...sources}
+        />
+      );
   }
   return (
     <section
       data-studio={STUDIO_ITEMS.some((i) => i.id === props.surface) ? props.surface : undefined}
       className={`capability-workspace ${styles.root}`}
-      aria-label={TOOL_ITEMS.find((item) => item.id === props.surface)?.label}
+      aria-label={
+        TOOL_ITEMS.find((item) => item.id === props.surface)?.label ??
+        COMPOSER_SKILLS.find((item) => item.id === props.surface)?.label
+      }
     >
+      {props.onReturnToComposer && <BackToComposer onReturn={props.onReturnToComposer} />}
+      {props.onReturnToComposer &&
+        !openingEditor &&
+        !props.confidential &&
+        !props.dataRecoveryOwner && (
+          <p role="status">
+            Перенос из чата недоступен без подтверждённого профиля. Вернитесь в чат, чтобы сохранить
+            черновик перед обновлением страницы.
+          </p>
+        )}
       <StudioRibbon active={props.surface} go={props.onNavigate} />
-      {props.surface === "sites" ||
-      props.surface === "games" ||
-      props.surface === "presentations" ||
-      props.surface === "research" ? (
+      {openingEditor ? (
+        <p role="status">Открываю рабочую область…</p>
+      ) : props.surface === "sites" ||
+        props.surface === "games" ||
+        props.surface === "presentations" ||
+        props.surface === "research" ? (
         <AgentRoom
           key={roomKey}
           mode={props.surface}
-          {...(props.studioDrafts ? { drafts: props.studioDrafts } : {})}
-          roomKey={roomKey}
+          {...sources}
+          {...(!props.confidential
+            ? {
+                ...(props.studioDrafts ? { drafts: props.studioDrafts } : {}),
+                roomKey: persistedRoom ?? roomKey
+              }
+            : {})}
         >
           {content}
         </AgentRoom>
