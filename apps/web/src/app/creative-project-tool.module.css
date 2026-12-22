@@ -23,3 +23,23 @@
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+
+.create {
+  justify-self: start;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-height: 44px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.create:hover {
+  background: var(--surface-hover, var(--panel));
+}
+.create:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}

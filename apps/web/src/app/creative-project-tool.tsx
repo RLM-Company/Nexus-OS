@@ -31,7 +31,14 @@ export function CreativeProjectTool({
   );
   const [selected, setSelected] = useState(activeProjectId ?? "");
   const [dirty, setDirty] = useState(false);
+  const [documentProject, setDocumentProject] = useState<string>();
   const projectId = available.find((project) => project.id === selected)?.id;
+  const source =
+    projectId && (!activeProjectId || activeProjectId === projectId) ? composerSources : undefined;
+  const canStartDocument =
+    tool === "documents" &&
+    source &&
+    (source.text.trim() || source.files.some((f) => "content" in f));
   return (
     <div className={styles.room}>
       <label className={styles.project}>
@@ -47,6 +54,7 @@ export function CreativeProjectTool({
             )
               return;
             setDirty(false);
+            setDocumentProject(undefined);
             setSelected(event.target.value);
           }}
         >
@@ -68,16 +76,24 @@ export function CreativeProjectTool({
           }}
         />
       )}
-      {projectId && tool === "canvas" && (
-        <CanvasEditor
-          key={projectId}
-          projectId={projectId}
-          onDirtyChange={setDirty}
-          {...(composerSources && (!activeProjectId || activeProjectId === projectId)
-            ? { composerSources }
-            : {})}
-        />
+      {projectId && canStartDocument && documentProject !== projectId && (
+        <button
+          type="button"
+          className={styles.create}
+          onClick={() => setDocumentProject(projectId)}
+        >
+          Создать документ из чата
+        </button>
       )}
+      {projectId &&
+        (tool === "canvas" || (tool === "documents" && documentProject === projectId)) && (
+          <CanvasEditor
+            key={projectId}
+            projectId={projectId}
+            onDirtyChange={setDirty}
+            {...(source ? { composerSources: source } : {})}
+          />
+        )}
       {projectId && tool === "forma" && (
         <FormaWorkbench key={projectId} scope={"games:" + projectId} />
       )}

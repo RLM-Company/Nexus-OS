@@ -1,3 +1,4 @@
+import { strFromU8, unzipSync } from "fflate";
 import { readFile } from "node:fs/promises";
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
@@ -286,4 +287,46 @@ test("making a chat confidential purges prior agent and media drafts in this tab
   await openSkill(page, "Презентации");
   await expect(page.getByLabel("Сообщение агенту", { exact: true })).toHaveValue("");
   await expect.poll(snapshots).not.toContain("Старый текст");
+});
+
+test("Documents exports an edited chat copy without publishing it or changing the original", async ({
+  page,
+  request
+}, info) => {
+  const id = await makeProject(request, "Записка");
+  const path = await chat(request, id);
+  const events = watchWrites(page);
+  await page.goto(path);
+  await page.locator("#task").fill(draft);
+  await openSkill(page, "Документы");
+  const editor = page.getByRole("region", { name: "Редактор Canvas", exact: true });
+  await expect(editor).toHaveCount(0);
+  const create = page.getByRole("button", { name: "Создать документ из чата", exact: true });
+  await expect(create).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await create.scrollIntoViewIfNeeded();
+    await create.click({ trial: true });
+    await page.screenshot({ path: info.outputPath("document-" + width + ".png") });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    );
+  }
+  await create.click();
+  await editor.getByText("Взять из чата", { exact: true }).click();
+  await editor.getByRole("button", { name: "Текст сообщения", exact: true }).click();
+  const body = editor.getByLabel("Содержимое", { exact: true });
+  await expect(body).toHaveValue(draft);
+  await body.fill(draft + "\nАвторская правка <17> & документ");
+  const done = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "Скачать DOCX", exact: true }).click();
+  const download = await done;
+  await download.saveAs(info.outputPath("chat.docx"));
+  const xml = strFromU8(unzipSync(await readFile(await download.path()))["word/document.xml"]!);
+  expect(xml).toContain(draft);
+  expect(xml).toContain("Авторская правка &lt;17&gt; &amp; документ");
+  await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
+  await expect(page.locator("#task")).toHaveValue(draft);
+  expect(events).toEqual([]);
 });
