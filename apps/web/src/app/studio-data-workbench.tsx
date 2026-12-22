@@ -1,4 +1,5 @@
 "use client";
+import { ComposerSourcePicker, type ComposerSources } from "./composer-handoff";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -114,6 +115,7 @@ function download(blob: Blob, name: string) {
 }
 
 export function StudioDataSurface({
+  composerSources,
   initialData = false,
   onCompose,
   projectId,
@@ -122,6 +124,7 @@ export function StudioDataSurface({
   recoveryOwner = null
 }: {
   initialData?: boolean;
+  composerSources?: ComposerSources;
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId: string | null;
   recoveryOwner?: string | null;
@@ -149,6 +152,7 @@ export function StudioDataSurface({
       </nav>
       <div hidden={tab !== "data"}>
         <DataWorkbench
+          {...(composerSources ? { composerSources } : {})}
           onCompose={onCompose}
           projectId={projectId}
           recoveryOwner={recoveryOwner}
@@ -157,6 +161,7 @@ export function StudioDataSurface({
       </div>
       <div hidden={tab !== "documents"}>
         <StudioFiles
+          {...(composerSources ? { composerSources } : {})}
           onCompose={onCompose}
           projectId={projectId}
           {...(onProjectCreated ? { onProjectCreated } : {})}
@@ -167,6 +172,7 @@ export function StudioDataSurface({
 }
 
 export function DataWorkbench({
+  composerSources,
   onCompose,
   projectId = null,
   onProjectAvailable,
@@ -174,6 +180,7 @@ export function DataWorkbench({
 }: {
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId?: string | null;
+  composerSources?: ComposerSources;
   recoveryOwner?: string | null;
   onProjectAvailable?: () => void;
 }) {
@@ -827,6 +834,23 @@ export function DataWorkbench({
         <div className="grid-launch">
           <div>
             <h2>Открыть данные</h2>
+            {composerSources && (
+              <ComposerSourcePicker
+                target="tables"
+                sources={composerSources}
+                disabled={busy || serverBusy || exporting}
+                onPick={(item) => {
+                  if (!("content" in item)) return;
+                  const name = /\.(csv|tsv)$/i.test(item.name)
+                    ? item.name
+                    : item.content.includes("\t")
+                      ? "Чат.tsv"
+                      : "Чат.csv";
+                  void loadFile(new File([item.content], name, { type: "text/plain" }));
+                }}
+              />
+            )}
+
             <p>CSV, TSV, Excel или сохранённый проект</p>
             <button
               type="button"

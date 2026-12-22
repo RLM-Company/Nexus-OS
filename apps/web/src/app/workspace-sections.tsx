@@ -575,10 +575,6 @@ function Code({ onCompose }: Props) {
   );
 }
 
-function Media({ surface }: { surface: "images" | "video" | "sound" | "music" }) {
-  return <MediaWorkbench key={surface} surface={surface} />;
-}
-
 /** The Studio overview page was removed per the stage-three instruction.
  * Old `?surface=studio` links now open the first real tool instead of a card
  * catalog; no overview grid is rendered. */
@@ -972,6 +968,9 @@ export function WorkspaceSections(props: Props) {
       "games",
       "presentations",
       "research",
+      "images",
+      "video",
+      "gallery",
       "documents",
       "tables",
       "canvas",
@@ -986,6 +985,16 @@ export function WorkspaceSections(props: Props) {
     props.confidential ?? false,
     props.surface
   ]);
+  const persistedRoom = props.confidential
+    ? null
+    : studioDraftRoom(
+        props.dataRecoveryOwner,
+        props.activeProjectId,
+        props.draftChatId,
+        props.surface === "gallery" ? "images" : props.surface
+      );
+  const sources =
+    props.composerSources && !props.confidential ? { composerSources: props.composerSources } : {};
   let content: ReactNode;
   switch (props.surface) {
     case "work":
@@ -1004,7 +1013,15 @@ export function WorkspaceSections(props: Props) {
       content = <StudioRedirect {...props} />;
       break;
     case "gallery":
-      content = <MediaWorkbench surface="images" initialGallery />;
+      content = (
+        <MediaWorkbench
+          key={roomKey}
+          surface="images"
+          initialGallery
+          draftScope={persistedRoom}
+          {...sources}
+        />
+      );
       break;
     case "documents":
     case "canvas":
@@ -1015,7 +1032,7 @@ export function WorkspaceSections(props: Props) {
         <CreativeProjectTool
           key={roomKey}
           tool={props.surface}
-          {...(props.composerSources ? { composerSources: props.composerSources } : {})}
+          {...sources}
           projects={props.projects}
           activeProjectId={props.activeProjectId}
           onCompose={props.onCompose}
@@ -1028,6 +1045,7 @@ export function WorkspaceSections(props: Props) {
         <p role="status">Открываю таблицы…</p>
       ) : (
         <DataWorkbench
+          {...sources}
           key={roomKey}
           projectId={props.activeProjectId}
           recoveryOwner={props.dataRecoveryOwner ?? null}
@@ -1043,8 +1061,9 @@ export function WorkspaceSections(props: Props) {
         <p role="status">Открываю рабочую область…</p>
       ) : (
         <StudioDataSurface
+          {...sources}
           initialData={!!props.tablesFirst}
-          key={JSON.stringify([props.dataRecoveryOwner ?? null, props.activeProjectId ?? null])}
+          key={roomKey}
           projectId={props.activeProjectId}
           recoveryOwner={props.dataRecoveryOwner ?? null}
           onCompose={props.onCompose}
@@ -1103,7 +1122,14 @@ export function WorkspaceSections(props: Props) {
       content = <SettingsCenter {...props} apps={<Apps {...props} />} />;
       break;
     default:
-      content = <Media surface={props.surface} key={props.surface} />;
+      content = (
+        <MediaWorkbench
+          key={roomKey}
+          surface={props.surface}
+          draftScope={persistedRoom}
+          {...sources}
+        />
+      );
   }
   return (
     <section
@@ -1123,17 +1149,11 @@ export function WorkspaceSections(props: Props) {
         <AgentRoom
           key={roomKey}
           mode={props.surface}
-          {...(props.composerSources ? { composerSources: props.composerSources } : {})}
+          {...sources}
           {...(!props.confidential
             ? {
                 ...(props.studioDrafts ? { drafts: props.studioDrafts } : {}),
-                roomKey:
-                  studioDraftRoom(
-                    props.dataRecoveryOwner,
-                    props.activeProjectId,
-                    props.draftChatId,
-                    props.surface
-                  ) ?? roomKey
+                roomKey: persistedRoom ?? roomKey
               }
             : {})}
         >

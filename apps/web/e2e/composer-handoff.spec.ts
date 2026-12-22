@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
@@ -47,7 +48,7 @@ function watchWrites(page: Page) {
     const path = new URL(r.url()).pathname;
     if (
       r.method() === "POST" &&
-      /\/api\/v1\/(?:chats|research|presentations|projects\/[^/]+\/(?:canvas|messages|runs))/.test(
+      /\/api\/v1\/(?:chats|research|presentations|media|projects\/[^/]+\/(?:canvas|messages|runs))/.test(
         path
       )
     )
@@ -165,3 +166,92 @@ test("a confidential chat offers return without exporting a draft or persisting 
     await page.evaluate(() => localStorage.getItem("kosmora:studio-agent-drafts:v1"))
   ).toBeNull();
 });
+
+test("uses a single named CSV in the data worker and verifies the safe exported rows", async ({
+  page
+}, info) => {
+  const writes = watchWrites(page);
+  await page.goto("/?mode=kosmora");
+  const table = {
+    name: "orbits.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("name,notes\nMercury,=1+2\nSaturn,Кольца\n")
+  };
+  await page.getByLabel("Текстовые файлы и код").setInputFiles([file, table]);
+  await expect(page.getByRole("button", { name: "Удалить orbits.csv" })).toBeVisible();
+  await openSkill(page, "Таблицы");
+  await page.getByText("Взять из чата", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "facts.md", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "orbits.csv", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "Mercury", exact: true })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Выгрузить CSV", exact: true }).click();
+  const csv = await download;
+  await csv.saveAs(info.outputPath("orbits.csv"));
+  const text = await readFile(await csv.path(), "utf8");
+  expect(text).toContain("'=1+2");
+  expect(text).toContain("Кольца");
+  expect(text).not.toContain("Ровно 42");
+  expect(writes).toEqual([]);
+});
+
+test("reads a named Markdown attachment in File Analysis without sending the message", async ({
+  page
+}) => {
+  const writes = watchWrites(page);
+  await page.goto("/?mode=kosmora");
+  await page.locator("#task").fill(draft);
+  await page.getByLabel("Текстовые файлы и код").setInputFiles(file);
+  await expect(page.getByRole("button", { name: "Удалить facts.md" })).toBeVisible();
+  await openSkill(page, "Анализ файлов");
+  await page.getByText("Взять из чата", { exact: true }).click();
+  await page.getByRole("button", { name: "facts.md", exact: true }).click();
+  await expect(page.locator("#studio-document-preview")).toHaveText(file.buffer.toString());
+  await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
+  await expect(page.locator("#task")).toHaveValue(draft);
+  expect(writes).toEqual([]);
+});
+
+for (const [skill, label] of [
+  ["Создать изображение", "Описание изображения"],
+  ["Создать видео", "Описание сцены"]
+] as const) {
+  test(
+    "stages " + skill + " without submitting a job or losing existing text",
+    async ({ page }, info) => {
+      const writes = watchWrites(page);
+      await page.goto("/?mode=kosmora");
+      await page.locator("#task").fill(draft);
+      const png = await page.evaluate(
+        () => document.createElement("canvas").toDataURL().split(",")[1]!
+      );
+      await page
+        .getByLabel("Текстовые файлы и код")
+        .setInputFiles({
+          name: "planet.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(png, "base64")
+        });
+      await expect(page.getByRole("button", { name: /Удалить planet/ })).toBeVisible();
+      await openSkill(page, skill);
+      const prompt = page.getByLabel(label, { exact: true });
+      await prompt.fill("От руки");
+      const picker = page.getByText("Взять из чата", { exact: true });
+      await picker.click();
+      await page.getByRole("button", { name: "Текст сообщения", exact: true }).click();
+      await expect(prompt).toHaveValue("От руки\n\n" + draft);
+      await picker.click();
+      const ref = page.getByRole("button", { name: /^planet\./ });
+      if (skill === "Создать изображение") {
+        await ref.click();
+        await expect(page.getByRole("button", { name: /Убрать референс planet/ })).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: info.outputPath("reference.png") });
+      } else await expect(ref).toHaveCount(0);
+      await page.reload();
+      await expect(prompt).toHaveValue("От руки\n\n" + draft);
+      await expect(page.getByRole("button", { name: /Убрать референс planet/ })).toHaveCount(0);
+      expect(writes).toEqual([]);
+    }
+  );
+}

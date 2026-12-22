@@ -1,5 +1,5 @@
 "use client";
-import { ComposerSourcePicker, type ComposerSources } from "../composer-handoff";
+import { ComposerSourcePicker, composerFile, type ComposerSources } from "../composer-handoff";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -996,8 +996,7 @@ function ScopedCanvasEditor({
           target="canvas"
           onPick={(item) => {
             if (!("content" in item)) return;
-            const name = /\.(md|txt)$/i.test(item.name) ? item.name : item.name + ".txt";
-            void openFile(new File([item.content], name, { type: "text/plain" }));
+            void openFile(composerFile(item));
           }}
         />
       )}

@@ -1,4 +1,5 @@
 "use client";
+import { ComposerSourcePicker, composerFile, type ComposerSources } from "./composer-handoff";
 import {
   Fragment,
   useDeferredValue,
@@ -155,6 +156,7 @@ function HighlightedPart({
 }
 
 export function StudioFiles({
+  composerSources,
   onCompose,
   projectId,
   onProjectCreated
@@ -162,6 +164,7 @@ export function StudioFiles({
   onCompose: (prompt: string, files?: ChatAttachment[]) => void;
   projectId: string | null;
   onProjectCreated?: (id: string) => void;
+  composerSources?: ComposerSources;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const operation = useRef<AbortController | null>(null);
@@ -372,6 +375,14 @@ export function StudioFiles({
 
   return (
     <div className={styles.root}>
+      {composerSources && !document && !image && !writing && (
+        <ComposerSourcePicker
+          target="files"
+          sources={composerSources}
+          disabled={reading}
+          onPick={(item) => void load(composerFile(item))}
+        />
+      )}
       <section
         className={styles.upload}
         aria-label="Загрузка документа"
