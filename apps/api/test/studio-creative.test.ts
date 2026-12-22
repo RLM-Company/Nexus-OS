@@ -822,6 +822,18 @@ it.skipIf(!existsSync(ffmpeg))(
   20_000
 );
 
+it("requires the platform probe beside the configured binary without searching PATH", async () => {
+  const dir = temp();
+  const windows = process.platform === "win32";
+  const binary = join(dir, windows ? "ffmpeg.exe" : "ffmpeg");
+  const placeholder = (path: string) => writeFileSync(path, "", { mode: 0o700 });
+  placeholder(binary);
+  placeholder(join(dir, windows ? "ffprobe" : "ffprobe.exe"));
+  expect(await videoAssembler(binary)).toBeUndefined();
+  placeholder(join(dir, windows ? "ffprobe.exe" : "ffprobe"));
+  expect(await videoAssembler(binary)).toBeTypeOf("function");
+});
+
 it("reports local assembly unavailable without an operator-configured binary", async () => {
   expect(await videoAssembler(undefined)).toBeUndefined();
   expect(await videoAssembler("ffmpeg")).toBeUndefined();

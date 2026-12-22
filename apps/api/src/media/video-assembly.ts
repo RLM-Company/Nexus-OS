@@ -29,7 +29,10 @@ type Stream = {
 
 const run = promisify(execFile);
 const protocol = ["-protocol_whitelist", "file,pipe"];
-const tools = (ffmpeg: string) => ({ ffmpeg, probe: join(dirname(ffmpeg), "ffprobe") });
+const tools = (ffmpeg: string) => ({
+  ffmpeg,
+  probe: join(dirname(ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe")
+});
 
 export async function videoAssembler(
   ffmpeg: string | undefined

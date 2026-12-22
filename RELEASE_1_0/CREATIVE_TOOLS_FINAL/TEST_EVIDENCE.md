@@ -65,3 +65,18 @@ pnpm.cmd --filter @cosmora/web exec playwright test --workers=1 --retries=0 --re
 ```powershell
 pnpm.cmd --filter @cosmora/web exec playwright test e2e/composer-handoff.spec.ts --workers=1 --retries=0 --reporter=list -g 'uses a single named CSV|keeps the original CSV' --repeat-each=3
 ```
+
+На `a67572576` оба варианта прошли три раза (6/6). [Основной CI](https://github.com/RLM-Company/Nexus-OS/actions/runs/51098590879) и [проверка границ API](https://github.com/RLM-Company/Nexus-OS/actions/runs/51098591024) прошли на этой ревизии. Для нового коммита с поддержкой Windows проверять CI отдельно.
+
+### Сборка клипов на Windows
+
+Проверка с установленным FFmpeg 9.0.2. На `a67572576` два из восьми тестов падали, потому что проверка пути искала ffprobe без расширения. После исправления 9/9, включая регрессионный тест с пустыми файлами в отдельном каталоге. Без установленного FFmpeg этот тест всё равно проверяет обнаружение утилиты рядом с бинарным файлом и отказ при неверном расширении.
+
+```powershell
+$env:KOSMORA_TEST_FFMPEG = (Get-Command ffmpeg.exe).Source
+$env:KOSMORA_STUDIO_PROOF_DIR = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+pnpm.cmd --filter @cosmora/api exec vitest run --maxWorkers=1 test/studio-creative.test.ts
+ffprobe -v error -show_entries stream=codec_type,codec_name,duration,width,height,sample_rate:format=duration,size -of json (Join-Path $env:KOSMORA_STUDIO_PROOF_DIR 'assembly.mp4')
+```
+
+Три синтетических клипа с цветом и тоном собраны в MP4. Проверены порядок, звуковая дорожка, повторное открытие, возобновление после прерывания и отказ для несовместимых дорожек. В полученном файле H.264 160×90 и AAC 48 кГц, длительность контейнера 9,5 с. Внешняя генерация не запускалась.
