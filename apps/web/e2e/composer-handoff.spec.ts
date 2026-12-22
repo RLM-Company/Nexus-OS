@@ -284,6 +284,8 @@ test("making a chat confidential purges prior agent and media drafts in this tab
   ).toBe(200);
   await page.goto(path);
   await expect(page.locator("#task")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Добавить в чат", exact: true })).toBeVisible();
+  await expect.poll(snapshots).not.toContain("Старый текст");
   await openSkill(page, "Презентации");
   await expect(page.getByLabel("Сообщение агенту", { exact: true })).toHaveValue("");
   await expect.poll(snapshots).not.toContain("Старый текст");

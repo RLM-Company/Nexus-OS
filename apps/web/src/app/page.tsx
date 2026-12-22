@@ -1282,6 +1282,13 @@ export default function Home() {
         setWorkspaceSurfaceHydrated(true);
         return;
       }
+      // A direct chat link wins over the last editor in this browser. An explicit
+      // tool deep link (including a chat-scoped editor) was handled above.
+      if (params.get("chat")) {
+        setSurface("manager");
+        setWorkspaceSurfaceHydrated(true);
+        return;
+      }
       const savedSurface = window.localStorage.getItem(WORKSPACE_SURFACE_STORAGE_KEY);
       const resolvedSaved = resolveToolSurface(savedSurface);
       if (resolvedSaved) {
