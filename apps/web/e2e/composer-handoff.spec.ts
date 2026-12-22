@@ -225,13 +225,11 @@ for (const [skill, label] of [
       const png = await page.evaluate(
         () => document.createElement("canvas").toDataURL().split(",")[1]!
       );
-      await page
-        .getByLabel("Текстовые файлы и код")
-        .setInputFiles({
-          name: "planet.png",
-          mimeType: "image/png",
-          buffer: Buffer.from(png, "base64")
-        });
+      await page.getByLabel("Текстовые файлы и код").setInputFiles({
+        name: "planet.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(png, "base64")
+      });
       await expect(page.getByRole("button", { name: /Удалить planet/ })).toBeVisible();
       await openSkill(page, skill);
       const prompt = page.getByLabel(label, { exact: true });
@@ -255,3 +253,37 @@ for (const [skill, label] of [
     }
   );
 }
+
+test("making a chat confidential purges prior agent and media drafts in this tab", async ({
+  page,
+  request
+}) => {
+  const path = await chat(request, await makeProject(request, "Смена режима"));
+  const id = new URLSearchParams(path.slice(2)).get("chat")!;
+  await page.goto(path);
+  await expect(page.locator("#task")).toBeEnabled();
+  await openSkill(page, "Презентации");
+  await page.getByLabel("Сообщение агенту", { exact: true }).fill("Старый текст агента");
+  await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
+  await openSkill(page, "Создать изображение");
+  await page.getByLabel("Описание изображения", { exact: true }).fill("Старый текст сцены");
+  const snapshots = () =>
+    page.evaluate(() =>
+      [
+        localStorage.getItem("kosmora:studio-agent-drafts:v1"),
+        ...Object.keys(sessionStorage)
+          .filter((key) => key.startsWith("kosmora:studio-settings:"))
+          .map((key) => sessionStorage.getItem(key))
+      ].join(" ")
+    );
+  await expect.poll(snapshots).toContain("Старый текст агента");
+  await expect.poll(snapshots).toContain("Старый текст сцены");
+  expect(
+    (await request.patch("/api/v1/chats/" + id, { data: { confidential: true } })).status()
+  ).toBe(200);
+  await page.goto(path);
+  await expect(page.locator("#task")).toBeEnabled();
+  await openSkill(page, "Презентации");
+  await expect(page.getByLabel("Сообщение агенту", { exact: true })).toHaveValue("");
+  await expect.poll(snapshots).not.toContain("Старый текст");
+});

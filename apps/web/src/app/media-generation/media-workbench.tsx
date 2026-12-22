@@ -1,5 +1,6 @@
 "use client";
 import { ComposerSourcePicker, composerFile, type ComposerSources } from "../composer-handoff";
+import { STUDIO_MEDIA_PREFIX } from "../studio-agent-drafts";
 import { ImageBoard } from "./image-board";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CHAT_ATTACHMENT_LIMITS, type ChatImageAttachment } from "@cosmora/contracts";
@@ -106,7 +107,7 @@ export function MediaWorkbench({
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  const draftKey = draftScope ? `kosmora:studio-settings:${draftScope}` : null;
+  const draftKey = draftScope ? STUDIO_MEDIA_PREFIX + draftScope : null;
   useLayoutEffect(() => {
     try {
       const raw = draftKey && sessionStorage.getItem(draftKey);

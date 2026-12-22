@@ -54,6 +54,7 @@ import {
   clearComposerDraftIfUnchanged,
   readComposerDraft
 } from "./composer-draft-storage";
+import { clearStudioChatDrafts } from "./studio-agent-drafts";
 import { restoredRunState, type TerminalRunObservation } from "./restored-run-state";
 import { recoverableRunDraft } from "./recoverable-run-draft";
 import { createChatStreamReplay } from "./chat-stream-replay";
@@ -798,6 +799,10 @@ export default function Home() {
     : composerDraftStorageKey(activeProject?.id ?? selectedProjectRef.current, activeLocalChatId);
   const accountDraftKey = browserComposerDraftKey(composerDraftKey, draftOwnerScope ?? null);
   const privateChatDraft = activeLocalChat?.confidential === true;
+  useEffect(() => {
+    if (privateChatDraft && draftOwnerScope && activeLocalChatId)
+      clearStudioChatDrafts(draftOwnerScope, activeLocalChatId, studioDrafts);
+  }, [privateChatDraft, draftOwnerScope, activeLocalChatId, studioDrafts]);
   const browserDraftKey =
     privateChatDraft || (activeLocalChatId && !activeLocalChat) ? null : accountDraftKey;
   const taskPlan = useChatTaskPlan(

@@ -63,3 +63,40 @@ export function writeStudioAgentDraft(roomKey: string | undefined, text: string)
     // Quota or privacy-mode failures must never break the composer.
   }
 }
+
+export const STUDIO_MEDIA_PREFIX = "kosmora:studio-settings:";
+
+/** A chat can move between projects before it becomes confidential. Remove only
+ * that owner's copies, including those under a previous project key. */
+export function clearStudioChatDrafts(
+  owner: string,
+  chat: string,
+  memory: Map<string, string>
+): void {
+  if (!chat || !studioDraftRoom(owner, null, chat, "research")) return;
+  const matches = (key: string) => {
+    const parts = key.split(":");
+    return parts.length === 4 && parts[0] === owner && parts[2] === chat;
+  };
+  for (const key of memory.keys()) if (matches(key)) memory.delete(key);
+  try {
+    const stored = read();
+    const keys = Object.keys(stored).filter(matches);
+    if (keys.length) {
+      for (const key of keys) delete stored[key];
+      if (Object.keys(stored).length) localStorage.setItem(KEY, JSON.stringify(stored));
+      else localStorage.removeItem(KEY);
+    }
+  } catch {
+    // Session drafts still need clearing if persistent storage is blocked.
+  }
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(STUDIO_MEDIA_PREFIX) && matches(key.slice(STUDIO_MEDIA_PREFIX.length)))
+        sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Confidential rooms do not restore drafts, even if the browser blocks storage.
+  }
+}
