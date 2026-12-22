@@ -1205,9 +1205,13 @@ export default function Home() {
           .catch(() => undefined)
       ]);
     } catch {
-      setError("API Kosmora пока недоступен. Проверьте локальное подключение и повторите попытку.");
+      if (scopeRequest === draftScopeRequestRef.current)
+        setError(
+          "API Kosmora пока недоступен. Проверьте локальное подключение и повторите попытку."
+        );
     } finally {
-      setLoading(false);
+      // A stale request must not unlock an editor while the next owner is still loading.
+      if (scopeRequest === draftScopeRequestRef.current) setLoading(false);
     }
   }, [loadGeneralChats, loadProjects]);
 

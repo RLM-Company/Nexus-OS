@@ -960,22 +960,14 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
 }
 
 export function WorkspaceSections(props: Props) {
-  // Do not mount an editable room under a temporary anonymous key during hydration.
+  // Hydration changes the owner/chat key. Do not mount any keyed editor before
+  // it settles, or a remount can clear a file selection, typed text or consent.
+  // Sound and music still have direct URLs outside the composer skill menu.
   if (
     (props.studioOwnerPending || props.loading) &&
-    [
-      "sites",
-      "games",
-      "presentations",
-      "research",
-      "images",
-      "video",
-      "gallery",
-      "documents",
-      "tables",
-      "canvas",
-      "forma"
-    ].includes(props.surface)
+    (props.surface === "sound" ||
+      props.surface === "music" ||
+      COMPOSER_SKILLS.some((skill) => skill.id === props.surface))
   )
     return <p role="status">Открываю рабочую область…</p>;
   const roomKey = JSON.stringify([

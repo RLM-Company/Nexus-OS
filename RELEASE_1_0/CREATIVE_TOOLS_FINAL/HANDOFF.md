@@ -1,6 +1,6 @@
 # Передача Creative Tools 1.0
 
-Ветка `final/creative-tools-continuation-1.0`. Целевая ветка `integration/kosmora-1.0-acceptance` ([#1017](https://github.com/RLM-Company/Nexus-OS/pull/1017)). База `6d93501af1a25a9f643299d70516864d6706c9bb`. Последний коммит кода перед этой документацией — [96a5d8d14](https://github.com/RLM-Company/Nexus-OS/commit/96a5d8d14eb42a5b3d11e931889a77eae815dbeb). Ранее принятые изменения #1093 входят в базу. Ручная вставка в сценарии K заменена передачей конкретной версии отчёта. Полного покрытия всех связок пока нет.
+Ветка `final/creative-tools-continuation-1.0`. Целевая ветка `integration/kosmora-1.0-acceptance` ([#1017](https://github.com/RLM-Company/Nexus-OS/pull/1017)). База `6d93501af1a25a9f643299d70516864d6706c9bb`. Первая серия проверок кода относится к коммиту — [96a5d8d14](https://github.com/RLM-Company/Nexus-OS/commit/96a5d8d14eb42a5b3d11e931889a77eae815dbeb). Коррекция загрузки редакторов внесена позже в [Draft PR #1094](https://github.com/RLM-Company/Nexus-OS/pull/1094). Ранее принятые изменения #1093 входят в базу. Ручная вставка в сценарии K заменена передачей конкретной версии отчёта. Полного покрытия всех связок пока нет.
 
 ## Интегратору
 
