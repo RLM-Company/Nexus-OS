@@ -1350,7 +1350,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (dependencies.chatHistorySearchStore)
     registerChatHistorySearchRoutes(app, dependencies.chatHistorySearchStore, identityFor);
   if (dependencies.presentationStore)
-    registerPresentationRoutes(app, dependencies.presentationStore, identityFor);
+    registerPresentationRoutes(
+      app,
+      dependencies.presentationStore,
+      identityFor,
+      dependencies.canvasStore
+    );
   if (dependencies.presentationStore && dependencies.presentationManifestStore)
     registerPresentationSourceRoutes(
       app,

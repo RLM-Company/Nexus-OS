@@ -496,3 +496,10 @@
   max-width: 100%;
   box-sizing: border-box;
 }
+
+.presentationLink {
+  align-self: center;
+  padding: 8px 10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

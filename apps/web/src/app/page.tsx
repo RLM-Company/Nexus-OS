@@ -2680,6 +2680,7 @@ export default function Home() {
     const route = new URL(window.location.href);
     route.searchParams.delete("mode");
     route.searchParams.delete("space");
+    if (nextSurface !== "presentations") route.searchParams.delete("deck");
     route.searchParams.set("surface", nextSurface);
     window.history.replaceState(
       window.history.state,

@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   parsePresentationVisual,
+  type PresentationCanvasSource,
   type PresentationSlide,
   type PresentationWorkReference,
   type PresentationWorkSource
 } from "@cosmora/contracts/presentation-package";
+import { CanvasArtifactStore } from "./canvas-artifact-store.js";
 import type { DatabaseSync } from "node:sqlite";
 
 export type SlideLayout = "title" | "content" | "two-column" | "quote";
@@ -22,6 +24,7 @@ export type PresentationSummary = {
 export type Presentation = PresentationSummary & {
   slides: PresentationSlide[];
   work_source: PresentationWorkSource | null;
+  canvas_source?: PresentationCanvasSource;
 };
 export type PresentationContent = Pick<Presentation, "title" | "theme" | "slides">;
 export type PresentationRevisionSummary = {
@@ -136,6 +139,7 @@ export class PresentationStore {
 
   private view(row: Row): Presentation {
     const slides = JSON.parse(row.slides_json) as PresentationSlide[];
+    const source = this.importSource(row.id);
     return {
       id: row.id,
       title: row.title,
@@ -143,7 +147,9 @@ export class PresentationStore {
       version: row.version,
       slide_count: slides.length,
       slides,
-      work_source: this.workSource(row.id),
+      ...(source && "kind" in source
+        ? { canvas_source: source, work_source: null }
+        : { work_source: source }),
       created_at: row.created_at,
       updated_at: row.updated_at
     };
@@ -206,11 +212,13 @@ export class PresentationStore {
     );
   }
 
-  private workSource(id: string): PresentationWorkSource | null {
+  private importSource(id: string): PresentationWorkSource | PresentationCanvasSource | null {
     const row = this.sql
       .prepare("SELECT source_json FROM presentation_work_imports WHERE presentation_id=?")
       .get(id) as { source_json: string } | undefined;
-    return row ? (JSON.parse(row.source_json) as PresentationWorkSource) : null;
+    return row
+      ? (JSON.parse(row.source_json) as PresentationWorkSource | PresentationCanvasSource)
+      : null;
   }
 
   importedWork(owner: string, source: PresentationWorkReference): Presentation | null {
@@ -253,6 +261,24 @@ export class PresentationStore {
     );
   }
 
+  importCanvas(
+    owner: string,
+    input: PresentationContent,
+    source: PresentationCanvasSource
+  ): Presentation {
+    validatePresentation(input);
+    // Distinct namespace from the historical five-element Work receipt keys.
+    const key = JSON.stringify([
+      "canvas",
+      source.project_id,
+      source.artifact_id,
+      source.version,
+      source.sha256,
+      1
+    ]);
+    return this.createContent(owner, input, "import", { key, source });
+  }
+
   private checkpoint(
     owner: string,
     id: string,
@@ -288,17 +314,33 @@ export class PresentationStore {
     owner: string,
     input: PresentationContent,
     source: "create" | "import",
-    workImport?: { key: string; source: PresentationWorkSource }
+    sourceImport?: { key: string; source: PresentationWorkSource | PresentationCanvasSource }
   ): Presentation {
     this.sql.exec("BEGIN IMMEDIATE");
     try {
       this.writable(owner);
-      if (workImport) {
+      if (sourceImport) {
+        const ref = sourceImport.source;
+        if ("kind" in ref) {
+          // Check again under the same write lock that protects the new deck.
+          const current = new CanvasArtifactStore(this.sql).get(
+            ref.project_id,
+            owner,
+            ref.artifact_id
+          );
+          if (!current) throw new PresentationError("NOT_FOUND");
+          if (
+            current.artifact.version !== ref.version ||
+            current.revision.sha256 !== ref.sha256 ||
+            createHash("sha256").update(current.revision.content).digest("hex") !== ref.sha256
+          )
+            throw new PresentationError("CONFLICT");
+        }
         const prior = this.sql
           .prepare(
             "SELECT presentation_id FROM presentation_work_imports WHERE owner_id=? AND source_key=?"
           )
-          .get(owner, workImport.key) as { presentation_id: string | null } | undefined;
+          .get(owner, sourceImport.key) as { presentation_id: string | null } | undefined;
         if (prior) {
           if (!prior.presentation_id) throw new PresentationError("IMPORT_DELETED");
           const existing = this.get(owner, prior.presentation_id);
@@ -322,12 +364,12 @@ export class PresentationStore {
         )
         .run(id, owner, input.title.trim(), input.theme, JSON.stringify(input.slides), at, at);
       this.checkpoint(owner, id, 1, input, source, null, at);
-      if (workImport)
+      if (sourceImport)
         this.sql
           .prepare(
             "INSERT INTO presentation_work_imports(owner_id,source_key,presentation_id,source_json,created_at) VALUES(?,?,?,?,?)"
           )
-          .run(owner, workImport.key, id, JSON.stringify(workImport.source), at);
+          .run(owner, sourceImport.key, id, JSON.stringify(sourceImport.source), at);
       this.sql.exec("COMMIT");
       return this.get(owner, id);
     } catch (error) {

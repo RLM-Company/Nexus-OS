@@ -22,6 +22,14 @@ export type PresentationSlide = {
   notes: string;
   visual?: PresentationVisual | undefined;
 };
+export type PresentationCanvasSource = {
+  kind: "canvas";
+  project_id: string;
+  artifact_id: string;
+  version: number;
+  sha256: string;
+  title: string;
+};
 export type PresentationWorkReference = {
   project_id: string;
   work_id: string;

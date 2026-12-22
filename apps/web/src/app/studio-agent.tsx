@@ -167,9 +167,14 @@ export function AgentRoom({
       /* Storage may be disabled. */
     }
     const params = new URLSearchParams(location.search);
-    if (params.has("work_id") || params.has("project")) setTools(true);
+    if (
+      params.has("work_id") ||
+      params.has("project") ||
+      (mode === "presentations" && params.has("deck"))
+    )
+      setTools(true);
     return () => abort.current?.abort();
-  }, []);
+  }, [mode]);
   useEffect(() => {
     if (turns.length && !tools) last.current?.scrollIntoView({ block: "nearest" });
   }, [turns, tools]);

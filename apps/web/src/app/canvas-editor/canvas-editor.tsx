@@ -273,6 +273,53 @@ function ScopedCanvasEditor({
   const [working, setWorking] = useState(false);
   const [loading, setLoading] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [presentation, setPresentation] = useState<{
+    artifact: string;
+    version: number;
+    id: string;
+  } | null>(null);
+  const converting = useRef(false);
+  const createPresentation = async () => {
+    if (!loaded || converting.current || dirty || conflict !== null || working || loading) return;
+    converting.current = true;
+    setWorking(true);
+    setError("");
+    setNotice("");
+    const { artifact, revision } = loaded;
+    try {
+      const deck = await scopedRequest<{ id: string }>("/api/v1/presentations/from-canvas", {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: projectId,
+          artifact_id: artifact.id,
+          version: revision.version,
+          sha256: revision.sha256
+        })
+      });
+      setPresentation({ artifact: artifact.id, version: revision.version, id: deck.id });
+      setNotice(
+        "Презентация доступна в списке. Откройте её, чтобы проверить слайды и скачать PPTX."
+      );
+    } catch (cause) {
+      if (lifecycle.current?.signal.aborted) return;
+      const messages: Record<string, string> = {
+        NOT_FOUND: "Документ больше недоступен. Откройте список версий.",
+        CONFLICT: "Версия документа изменилась. Откройте актуальную версию и повторите перенос.",
+        LIMIT_EXCEEDED:
+          "Не удалось перенести документ целиком. Проверьте лимит презентаций или разделите текст на части до 50 слайдов.",
+        INVALID_DECK: "Для презентации нужен непустой текст или Markdown.",
+        IMPORT_DELETED: "Презентацию для этой версии удалили. Сохраните новую версию документа.",
+        OWNER_DATA_FENCED: "Изменения временно недоступны для этого аккаунта."
+      };
+      setError(
+        (cause instanceof Error && messages[cause.message]) ||
+          "Проверьте список презентаций. Повторный перенос этой версии не создаст дубликат."
+      );
+    } finally {
+      converting.current = false;
+      if (!lifecycle.current?.signal.aborted) setWorking(false);
+    }
+  };
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [siteMode, setSiteMode] = useState<"overview" | "preview" | "code" | "diff">(
@@ -1332,6 +1379,38 @@ function ScopedCanvasEditor({
                 >
                   Скачать DOCX
                 </button>
+                {(draft.format === "text" || draft.format === "markdown") &&
+                  (loaded &&
+                  !dirty &&
+                  presentation?.artifact === loaded.artifact.id &&
+                  presentation.version === loaded.artifact.version ? (
+                    <a
+                      className={styles.presentationLink}
+                      href={`/?surface=presentations&deck=${encodeURIComponent(presentation.id)}`}
+                    >
+                      Открыть презентацию
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      title={
+                        dirty || !loaded
+                          ? "Сначала сохраните версию документа"
+                          : "Собрать слайды из текста без обращения к модели"
+                      }
+                      disabled={
+                        working ||
+                        loading ||
+                        dirty ||
+                        !loaded ||
+                        !draft.content.trim() ||
+                        conflict !== null
+                      }
+                      onClick={() => void createPresentation()}
+                    >
+                      Создать презентацию
+                    </button>
+                  ))}
                 <button
                   type="button"
                   disabled={working || loading || exportingPdf}
