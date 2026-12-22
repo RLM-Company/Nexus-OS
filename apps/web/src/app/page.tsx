@@ -19,6 +19,7 @@ import {
 } from "react";
 import { assessTaskComplexity, chooseGreeting, type TaskComplexity } from "./chat-mode";
 import { SidebarResize, useSidebarWidth, useSidebarCollapse } from "./sidebar-resize";
+import { ChatTabs } from "./chat-tabs";
 import { InstallApp } from "./install-app";
 import { AnswerTools, ChatResponse } from "./chat-response";
 import chatCodeStyles from "./chat-code.module.css";
@@ -3260,6 +3261,44 @@ export default function Home() {
               >
                 <PinIcon />
               </button>
+            )}
+            {surface === "manager" && (
+              <ChatTabs
+                key={JSON.stringify([
+                  attachmentOwner,
+                  draftEpoch,
+                  privateChatDraft,
+                  activeProject?.id
+                ])}
+                messages={activeProject ? messages : localChatMessages}
+                files={chatAttachments.files}
+                project={activeProject?.id ?? activeLocalChat?.project_id ?? null}
+                chat={activeLocalChatId ?? chatId}
+                busy={
+                  sending ||
+                  loading ||
+                  chatAttachments.reading ||
+                  draftStorageReadyKey !== attachmentScope
+                }
+                apply={(file, text, name) => {
+                  const current = chatAttachments.snapshotFiles();
+                  if (
+                    (file &&
+                      (!current.includes(file) || !("content" in file) || file.source_type)) ||
+                    chatAttachments.snapshotReading() ||
+                    sending ||
+                    loading
+                  )
+                    return null;
+                  const replacement = { name: file?.name ?? name, content: text };
+                  const updated = file
+                    ? current.map((f) => (f === file ? replacement : f))
+                    : [...current, replacement];
+                  if (!isValidChatAttachments(updated)) return null;
+                  chatAttachments.replace(updated);
+                  return replacement;
+                }}
+              />
             )}
           </div>
         </header>

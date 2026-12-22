@@ -77,6 +77,8 @@ if (window.location.protocol === "https:" || window.location.protocol === "http:
     "kosmoraStarsBrowser",
     Object.freeze({
       open: () => ipcRenderer.invoke("koswork:stars-browser", { mode: "open" }),
+      agentPages: () => ipcRenderer.invoke("koswork:stars-browser", { mode: "agent-pages" }),
+      preview: (target) => ipcRenderer.invoke("koswork:stars-browser", { mode: "preview", target }),
       run: (mission, agent, goal) =>
         ipcRenderer.invoke("koswork:stars-browser", { mode: "run", mission, agent, goal }),
       excerpt: (mission, agent) =>

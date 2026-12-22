@@ -1815,7 +1815,11 @@ ipcMain.handle("koswork:stars-browser", async (event, input) => {
     origin === currentOrigin &&
     doc === draftSessionGate.documentVersion() &&
     isTrustedRemoteEvent(event);
-  if (!kosworkBrowser || !current() || !["open", "excerpt", "run"].includes(input?.mode))
+  if (
+    !kosworkBrowser ||
+    !current() ||
+    !["open", "excerpt", "run", "preview", "agent-pages"].includes(input?.mode)
+  )
     return { status: "unavailable" };
   try {
     const owner = await verifiedOwner();
@@ -1827,7 +1831,12 @@ ipcMain.handle("koswork:stars-browser", async (event, input) => {
     const result =
       input.mode === "run"
         ? await kosworkBrowser.starsRun(ctx, input, current)
-        : await kosworkBrowser.starsExcerpt(ctx, input.mission, input.agent, current);
+        : input.mode === "preview" || input.mode === "agent-pages"
+          ? await kosworkBrowser.starsExcerpt(ctx, "chat", "preview", current, {
+              list: input.mode === "agent-pages",
+              target: input.target
+            })
+          : await kosworkBrowser.starsExcerpt(ctx, input.mission, input.agent, current);
     if (current() && (await verifiedOwner()) === owner && current()) return result;
   } catch {}
   return { status: "cancelled" };

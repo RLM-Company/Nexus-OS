@@ -472,6 +472,106 @@ test("Stars excerpt requires local preview, same identity, same tab and explicit
   }
 });
 
+test("chat preview labels agent tabs and releases only confirmed excerpts", async () => {
+  for (const allow of [false, true]) {
+    let dialogs = 0;
+    const f = await fixture({
+      onDialog: (options) => {
+        dialogs++;
+        assert.equal(JSON.stringify(options).includes("private=hidden"), false);
+        if (dialogs === 1) assert.match(options.buttons[1], /Агент · example.org/);
+        else assert.match(options.detail, /Example text/);
+        return { response: dialogs === 1 || allow ? 1 : 0 };
+      }
+    });
+    f.engine.state = () => ({
+      tabs: [
+        {
+          id: "a",
+          title: "Docs",
+          agentOpened: true,
+          loaded: true,
+          generation: 1,
+          url: "https://example.org/guide?private=hidden"
+        }
+      ]
+    });
+    f.engine.tabReader = () => async () => ({ content: "Example text" });
+    const reply = await f.browser.starsExcerpt(f.state.context, "chat", "preview", () => true, {});
+    assert.deepEqual(
+      reply,
+      allow
+        ? {
+            status: "ready",
+            excerpt: "Example text",
+            origin: "https://example.org",
+            agentOpened: true
+          }
+        : { status: "cancelled" }
+    );
+    assert.equal(dialogs, 2);
+  }
+});
+test("agent page list excludes private tabs, prevents stale previews, and requires native consent", async () => {
+  for (const scenario of ["allow", "refuse", "changed", "switched"]) {
+    let prompts = 0,
+      reads = 0;
+    const tabs = [
+      {
+        id: "a",
+        title: "Sensitive",
+        loaded: true,
+        generation: 7,
+        url: "https://example.org/guide?private=hidden",
+        agentOpened: true
+      },
+      {
+        id: "b",
+        title: "Private",
+        loaded: true,
+        generation: 1,
+        url: "https://private.example.org/personal"
+      },
+      {
+        id: "c",
+        title: "Loading",
+        loaded: true,
+        loading: true,
+        generation: 1,
+        url: "https://private.example.org/loading",
+        agentOpened: true
+      }
+    ];
+    const f = await fixture({
+      onDialog: (option, state) => {
+        prompts++;
+        assert.doesNotMatch(JSON.stringify(option), /Sensitive|private/);
+        if (scenario === "switched") state.context = { ...state.context, owner: "other" };
+        return { response: scenario === "refuse" ? 0 : 1 };
+      }
+    });
+    f.engine.state = () => ({ tabs });
+    f.engine.tabReader = () => async () => {
+      reads++;
+      return { content: "Approved" };
+    };
+    const request = (opts) =>
+      f.browser.starsExcerpt(f.state.context, "chat", "preview", () => true, opts);
+    const list = await request({ list: true });
+    assert.equal(reads, 0);
+    if (["refuse", "switched"].includes(scenario)) {
+      assert.deepEqual(list, { status: "cancelled" });
+      continue;
+    }
+    const target = { id: "a", generation: 7, origin: "https://example.org" };
+    assert.deepEqual(list, { status: "ready", pages: [target] });
+    if (scenario === "changed") tabs[0].generation++;
+    const reply = await request({ target });
+    assert.equal(reads, scenario === "allow" ? 1 : 0);
+    assert.equal(prompts, 1 + reads);
+    assert.equal(reply.status, scenario === "allow" ? "ready" : "empty");
+  }
+});
 test("Stars runs the authorized browser task once and releases only an approved report", async () => {
   for (const mode of [
     "report",

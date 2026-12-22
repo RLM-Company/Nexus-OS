@@ -46,6 +46,9 @@ export type IconName =
   | "repeat"
   | "bolt"
   | "paintbrush"
+  | "tabs"
+  | "expand"
+  | "shrink"
   | "panel-close"
   | "panel-open"
   | "gallery"
@@ -80,6 +83,14 @@ const paths: Record<Exclude<IconName, "cosmora">, React.ReactNode> = {
       <path d="M11 16.3C11 20 7.8 21.7 2.5 20.6c2.8-1.6 1-4.9 4.1-6.1 1.8-.7 3.6.1 4.4 1.8Z" />
     </>
   ),
+  tabs: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M14 4v16" />
+    </>
+  ),
+  expand: <path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6" />,
+  shrink: <path d="M10 4v6H4M14 4v6h6M14 20v-6h6M10 20v-6H4" />,
   "panel-close": <path d="M4 5h16M4 12h8m0-4-4 4 4 4M4 19h16M18 10v4" />,
   "panel-open": <path d="M4 5h16M4 12h10m-4-4 4 4-4 4M4 19h16M19 10v4" />,
   gallery: (

@@ -100,6 +100,7 @@ function createBrowserEngine({
       tabs: [...tabs.values()].map((t) => ({
         id: t.id,
         generation: t.version,
+        ...(t.agentOpenedUrl && t.agentOpenedUrl === t.url ? { agentOpened: true } : {}),
         title: t.title,
         url: t.url,
         loaded: !!t.view && !t.view.webContents.isDestroyed(),
@@ -1000,9 +1001,11 @@ function createBrowserEngine({
               : {})
           };
         }
-        case "browser_open":
-          await open(action.url, signal);
+        case "browser_open": {
+          const opened = await open(action.url, signal);
+          opened.agentOpenedUrl = opened.url;
           return { opened: true };
+        }
         case "browser_search":
           await search(action.query, signal);
           return { searched: true, count: tabs.get(active)?.search?.items.length ?? 0 };

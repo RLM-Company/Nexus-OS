@@ -868,7 +868,7 @@ function createKosworkBrowser({
         if (window === owned) tell();
       }
     },
-    async starsExcerpt(context, mission, agent, current) {
+    async starsExcerpt(context, mission, agent, current, preview = null) {
       if (![mission, agent].every((x) => typeof x === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(x)))
         return { status: "invalid" };
       if (pending || runner?.active || !same(context, bound) || !current())
@@ -877,7 +877,30 @@ function createKosworkBrowser({
         revision = epoch,
         source = engine;
       const snapshot = structuredClone(source.state().tabs);
-      const choices = snapshot.filter((t) => t.loaded && !t.loading && safeUrl(t.url));
+      const target = preview?.target;
+      const choices = snapshot.filter(
+        (t) =>
+          t.loaded &&
+          !t.loading &&
+          safeUrl(t.url) &&
+          (!(target || preview?.list) || t.agentOpened === true) &&
+          (!target ||
+            (target.id === t.id &&
+              target.generation === t.generation &&
+              target.origin === new URL(t.url).origin))
+      );
+      const unchanged = (tab) =>
+        source
+          .state()
+          .tabs.some(
+            (t) =>
+              t.id === tab.id &&
+              t.generation === tab.generation &&
+              t.url === tab.url &&
+              t.loaded &&
+              !t.loading &&
+              t.agentOpened === tab.agentOpened
+          );
       if (!choices.length) return { status: "empty" };
       pending = true;
       const controller = (selection = new AbortController());
@@ -895,40 +918,59 @@ function createKosworkBrowser({
       }
       try {
         await check();
-        const pick = await dialog.showMessageBox(owned, {
-          type: "question",
-          message: "Выберите вкладку для Stars",
-          detail:
-            "Агент " +
-            agent +
-            " · миссия " +
-            mission +
-            ". Сначала откроется локальный предпросмотр.",
-          buttons: [
-            "Отмена",
-            ...choices.map(
-              (t) =>
-                new URL(t.url).hostname + " · " + t.title.slice(0, 36).replace(/[\p{C}&]/gu, "")
-            )
-          ],
-          defaultId: 0,
-          cancelId: 0
-        });
+        if (preview?.list) {
+          const pages = choices.map((t) => ({
+            id: t.id,
+            generation: t.generation,
+            origin: new URL(t.url).origin
+          }));
+          const result = await dialog.showMessageBox(owned, {
+            type: "question",
+            message: "Показать в чате список сайтов, открытых агентом?",
+            detail:
+              pages.map((p) => p.origin).join("\n") +
+              "\nПередача текста потребует отдельного подтверждения.",
+            buttons: ["Отмена", "Показать сайты"],
+            defaultId: 0,
+            cancelId: 0
+          });
+          await check();
+          return result.response === 1 && choices.every(unchanged)
+            ? { status: "ready", pages }
+            : { status: "cancelled" };
+        }
+        const pick = target
+          ? { response: 1 }
+          : await dialog.showMessageBox(owned, {
+              type: "question",
+              message: preview
+                ? "Выберите вкладку для просмотра в чате"
+                : "Выберите вкладку для Stars",
+              detail: preview
+                ? "Вы увидите фрагмент страницы перед передачей. В сообщение он не вставляется."
+                : "Агент " +
+                  agent +
+                  " · миссия " +
+                  mission +
+                  ". Сначала откроется локальный предпросмотр.",
+              buttons: [
+                "Отмена",
+                ...choices.map(
+                  (t) =>
+                    (preview && t.agentOpened ? "Агент · " : "") +
+                    new URL(t.url).hostname +
+                    " · " +
+                    t.title.slice(0, 36).replace(/[\p{C}&]/gu, "")
+                )
+              ],
+              defaultId: 0,
+              cancelId: 0
+            });
         await check();
         const tab = choices[pick.response - 1];
         if (!tab) return { status: "cancelled" };
-        const unchanged = () =>
-          source
-            .state()
-            .tabs.some(
-              (t) =>
-                t.id === tab.id &&
-                t.generation === tab.generation &&
-                t.url === tab.url &&
-                t.loaded &&
-                !t.loading
-            );
-        if (!unchanged()) return { status: "changed" };
+
+        if (!unchanged(tab)) return { status: "changed" };
         // Manual preview only. This never creates a mission receipt or an agent grant.
         const read = source.tabReader(tab.id, controller.signal);
         const result = await read({
@@ -942,20 +984,29 @@ function createKosworkBrowser({
           .replace(/[\p{C}]+/gu, " ")
           .trim();
         await check();
-        if (!unchanged()) return { status: "changed" };
+        if (!unchanged(tab)) return { status: "changed" };
         if (!text) return { status: "no_text" };
         const excerpt = "Источник " + new URL(tab.url).origin + " (выдержка сайта): «" + text + "»";
         const answer = await dialog.showMessageBox(owned, {
           type: "question",
-          message: "Передать этот текст в Stars для " + agent + "?",
+          message: preview
+            ? "Показать фрагмент в боковой панели чата?"
+            : "Передать этот текст в Stars для " + agent + "?",
           detail: excerpt,
-          buttons: ["Отмена", "Передать в предпросмотр Stars"],
+          buttons: ["Отмена", preview ? "Показать в чате" : "Передать в предпросмотр Stars"],
           defaultId: 0,
           cancelId: 0
         });
         await check();
-        if (answer.response !== 1 || !unchanged()) return { status: "cancelled" };
-        return { status: "ready", excerpt };
+        if (answer.response !== 1 || !unchanged(tab)) return { status: "cancelled" };
+        return preview
+          ? {
+              status: "ready",
+              origin: new URL(tab.url).origin,
+              excerpt: text,
+              agentOpened: tab.agentOpened === true
+            }
+          : { status: "ready", excerpt };
       } catch (error) {
         return { status: error.message === "BROWSER_HUMAN_REQUIRED" ? "challenge" : "cancelled" };
       } finally {

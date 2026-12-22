@@ -1,17 +1,22 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { Mesh } from "three";
+import type { Mesh, Texture } from "three";
 import styles from "./forma.module.css";
 export default function FormaView({
   data,
-  fallback
+  fallback,
+  playback = false
 }: {
+  playback?: boolean;
   data: string;
   fallback?: string | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
   const [visible, setVisible] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [clips, setClips] = useState(false);
+  const animate = useRef<((enabled: boolean) => void) | null>(null);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const element = host.current;
@@ -25,6 +30,8 @@ export default function FormaView({
   }, []);
   useEffect(() => {
     if (!visible) return;
+    setPlaying(false);
+    setClips(false);
     setError(false);
     setReady(false);
     let disposed = false;
@@ -53,15 +60,31 @@ export default function FormaView({
       };
       if ([...(json.buffers ?? []), ...(json.images ?? [])].some((item) => item.uri !== undefined))
         throw Error("External asset rejected");
-      const model = await new GLTFLoader().parseAsync(bytes.buffer, "");
-      const disposeModel = () =>
+      const resources = new THREE.LoadingManager();
+      resources.setURLModifier((url) => {
+        if (!url.startsWith("blob:")) throw Error("External asset rejected");
+        return url;
+      });
+      const model = await new GLTFLoader(resources).parseAsync(bytes.buffer, "");
+      const disposeModel = () => {
+        const textures = new Set<Texture>();
         model.scene.traverse((object) => {
           const mesh = object as Mesh;
           mesh.geometry?.dispose();
           if (mesh.material)
-            for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+            for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+              for (const prop of Object.values(material) as unknown[]) {
+                if (prop instanceof THREE.Texture) textures.add(prop as Texture);
+              }
               material.dispose();
+            }
         });
+        for (const texture of textures) {
+          texture.dispose();
+          const source: unknown = texture.image;
+          if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) source.close();
+        }
+      };
       const element = host.current;
       if (disposed || !element) {
         disposeModel();
@@ -110,8 +133,36 @@ export default function FormaView({
       controls.addEventListener("change", render);
       element.appendChild(renderer.domElement);
       resize();
+
+      const clip = playback ? model.animations[0] : undefined;
+      const mixer = clip ? new THREE.AnimationMixer(model.scene) : null;
+      if (clip && mixer) mixer.clipAction(clip).play();
+      setClips(!!clip);
+      let frame = 0,
+        previous = 0;
+      const tick = (time: number) => {
+        if (disposed) return;
+        const seconds = previous ? Math.min((time - previous) / 1000, 0.1) : 0;
+        previous = time;
+        if (mixer) mixer.update(seconds);
+        else {
+          controls.autoRotate = true;
+          controls.update(seconds);
+          controls.autoRotate = false;
+        }
+        render();
+        frame = requestAnimationFrame(tick);
+      };
+      animate.current = (enabled) => {
+        cancelAnimationFrame(frame);
+        previous = 0;
+        if (enabled) frame = requestAnimationFrame(tick);
+      };
       setReady(true);
       cleanup = () => {
+        animate.current = null;
+        cancelAnimationFrame(frame);
+        mixer?.stopAllAction();
         observer.disconnect();
         controls.dispose();
         disposeModel();
@@ -126,22 +177,38 @@ export default function FormaView({
       disposed = true;
       cleanup();
     };
-  }, [data, visible]);
+  }, [data, visible, playback]);
   return (
-    <div
-      className={styles.viewer}
-      ref={host}
-      role="img"
-      aria-label="Интерактивный просмотр 3D-модели"
-    >
-      {(error || !visible || !ready) && fallback && (
-        <img src={"data:image/png;base64," + fallback} alt="Четыре вида построенной модели" />
+    <>
+      <div
+        className={styles.viewer}
+        ref={host}
+        role="img"
+        aria-label="Интерактивный просмотр 3D-модели"
+      >
+        {(error || !visible || !ready) && fallback && (
+          <img src={"data:image/png;base64," + fallback} alt="Четыре вида построенной модели" />
+        )}
+        <p>
+          {error
+            ? fallback
+              ? "Показан сохранённый просмотр модели."
+              : "Не удалось отобразить GLB. Проверьте модель и поддержку WebGL."
+            : "Поворачивайте модель мышью или жестом. Колесо меняет масштаб."}
+        </p>
+      </div>
+      {playback && visible && ready && !error && (
+        <button
+          type="button"
+          aria-pressed={playing}
+          onClick={() => {
+            animate.current?.(!playing);
+            setPlaying(!playing);
+          }}
+        >
+          {playing ? "Пауза" : clips ? "Воспроизвести анимацию" : "Вращать модель"}
+        </button>
       )}
-      <p>
-        {error
-          ? "Показан сохранённый просмотр модели."
-          : "Поверните модель мышью или жестом; колесо меняет масштаб."}
-      </p>
-    </div>
+    </>
   );
 }

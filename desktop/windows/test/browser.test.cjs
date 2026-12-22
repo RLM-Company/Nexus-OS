@@ -22,6 +22,13 @@ test("a queued action with an obsolete observation releases the device lease", a
     /BROWSER_STALE/
   );
   await Promise.all([first, stale]);
+  assert.deepEqual(
+    f.engine
+      .state()
+      .tabs.filter((x) => x.agentOpened)
+      .map((x) => x.url),
+    ["https://example.test/next"]
+  );
   assert.equal(f.engine.state().deviceLease.native, null);
   const next = await f.engine.observe(signal);
   const result = await f.engine.execute({ kind: "browser_tabs" }, next, AbortSignal.timeout(1000));
