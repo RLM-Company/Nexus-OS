@@ -51,7 +51,7 @@ test("chat menu escapes narrow and scrolling sidebar; exports and archives a rea
   request
 }) => {
   const title = `Меню ${crypto.randomUUID().slice(0, 6)}`;
-  const result = await request.post("http://127.0.0.1:3100/api/v1/chats", {
+  const result = await request.post("/api/v1/chats", {
     data: { initial_message: title, client_message_id: crypto.randomUUID(), mode: "kosmora" }
   });
   expect(result.status()).toBe(201);
@@ -89,7 +89,7 @@ test("chat menu escapes narrow and scrolling sidebar; exports and archives a rea
   await menu.getByRole("button", { name: "В архив", exact: true }).click();
   await expect(menu).toHaveCount(0);
   await expect(page.locator(".sidebar .chat-item").filter({ hasText: title })).toHaveCount(0);
-  const archived = await request.get("http://127.0.0.1:3100/api/v1/chats?archived=true");
+  const archived = await request.get("/api/v1/chats?archived=true");
   expect((await archived.json()).items.some((item: { id: string }) => item.id === chat.id)).toBe(
     true
   );
