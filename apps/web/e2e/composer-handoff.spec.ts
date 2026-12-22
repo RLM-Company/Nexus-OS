@@ -172,13 +172,23 @@ test("uses a single named CSV in the data worker and verifies the safe exported 
   page
 }, info) => {
   const writes = watchWrites(page);
+  // Exercise the real enabled picker. setInputFiles alone can bypass a disabled input.
+  const profile = page.waitForResponse("**/api/v1/ui/composer-draft-scope");
   await page.goto("/?mode=kosmora");
+  expect((await profile).status()).toBe(200);
+  const add = page.getByRole("button", { name: "Добавить в чат", exact: true });
+  await expect(add).toBeEnabled();
+  await expect(page.getByLabel("Текстовые файлы и код")).toBeEnabled();
   const table = {
     name: "orbits.csv",
     mimeType: "text/csv",
     buffer: Buffer.from("name,notes\nMercury,=1+2\nSaturn,Кольца\n")
   };
-  await page.getByLabel("Текстовые файлы и код").setInputFiles([file, table]);
+  await add.click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Прикрепить файл", exact: true }).click();
+  await (await chooser).setFiles([file, table]);
+  await expect(page.getByRole("button", { name: "Удалить facts.md" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Удалить orbits.csv" })).toBeVisible();
   await openSkill(page, "Таблицы");
   await page.getByText("Взять из чата", { exact: true }).click();
@@ -193,6 +203,45 @@ test("uses a single named CSV in the data worker and verifies the safe exported 
   expect(text).toContain("'=1+2");
   expect(text).toContain("Кольца");
   expect(text).not.toContain("Ровно 42");
+  expect(writes).toEqual([]);
+});
+
+test("keeps the original CSV in the chat when the profile cannot be confirmed", async ({
+  page
+}) => {
+  const writes = watchWrites(page);
+  await page.route("**/api/v1/ui/composer-draft-scope", (route) => route.abort());
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/api/v1/model-runtime", async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  const requested = page.waitForRequest("**/api/v1/model-runtime");
+  const add = page.getByRole("button", { name: "Добавить в чат", exact: true });
+  try {
+    await page.goto("/?mode=kosmora", { waitUntil: "domcontentloaded" });
+    await requested;
+    await expect(add).toBeDisabled();
+    await expect(page.getByLabel("Текстовые файлы и код")).toBeDisabled();
+  } finally {
+    gate.resolve();
+  }
+  await page.locator("#task").fill(draft);
+  await page.getByLabel("Текстовые файлы и код").setInputFiles({
+    name: "private.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("name,notes\nMercury,42\n")
+  });
+  const chip = page.getByRole("button", { name: "Удалить private.csv" });
+  await expect(chip).toBeVisible();
+  await openSkill(page, "Таблицы");
+  await expect(page.getByText("Перенос из чата недоступен", { exact: false })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Data Workbench" })).toBeVisible();
+  await expect(page.getByText("Взять из чата", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("private.csv", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
+  await expect(page.locator("#task")).toHaveValue(draft);
+  await expect(chip).toBeVisible();
   expect(writes).toEqual([]);
 });
 

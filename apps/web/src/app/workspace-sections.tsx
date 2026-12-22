@@ -1125,6 +1125,15 @@ export function WorkspaceSections(props: Props) {
       }
     >
       {props.onReturnToComposer && <BackToComposer onReturn={props.onReturnToComposer} />}
+      {props.onReturnToComposer &&
+        !openingEditor &&
+        !props.confidential &&
+        !props.dataRecoveryOwner && (
+          <p role="status">
+            Перенос из чата недоступен без подтверждённого профиля. Вернитесь в чат, чтобы сохранить
+            черновик перед обновлением страницы.
+          </p>
+        )}
       <StudioRibbon active={props.surface} go={props.onNavigate} />
       {openingEditor ? (
         <p role="status">Открываю рабочую область…</p>
