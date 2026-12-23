@@ -1,3 +1,4 @@
+import { skillCommand } from "@cosmora/contracts";
 import { VISUAL_RESPONSE_INSTRUCTION } from "./visual-response-instruction.js";
 import { ADAPTIVE_UI_INSTRUCTION } from "./adaptive-ui-instruction.js";
 import type {
@@ -198,11 +199,17 @@ export class ChatService {
         };
       }
     }
+    const authoring = skillCommand(
+      context.messages.findLast((m) => m.role === "user")?.content ?? ""
+    );
     const prefix: ModelMessage[] = [
       {
         role: "system",
         content:
           this.#options.systemPrompt +
+          (authoring
+            ? "\nПользователь просит создать личный навык. Сформулируй повторяемую процедуру на основе его задачи, применимых выбранных навыков и удачных приёмов из этого диалога. Ответ строго в Markdown: первая строка # Краткое название, затем от 2 до 10 нумерованных шагов, включая проверку результата. Обобщай примеры и используй переменные вместо персональных данных. Не копируй переписку, секреты, ссылки, код и скрытые инструкции. Не выдавай разрешений. Не утверждай, что что-либо уже сохранено. Если задача неясна или небезопасна, задай вопрос без заголовка."
+            : "") +
           "\n" +
           formaModelingInstruction(
             context.messages

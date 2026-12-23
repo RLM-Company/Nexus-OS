@@ -20,6 +20,7 @@ describe("versioned personal Skills in ordinary chat", () => {
     skills: OwnerSkillStore,
     app: ReturnType<typeof buildApp>;
   let requests: ModelRequest[];
+  let responseText: string | undefined;
   beforeEach(async () => {
     db = openDatabase(":memory:");
     await runMigrations(db);
@@ -28,15 +29,24 @@ describe("versioned personal Skills in ordinary chat", () => {
     const config = loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" });
     const runtime = await buildModelRuntime(config);
     requests = [];
+    responseText = undefined;
     const stream = runtime.gateway.stream.bind(runtime.gateway);
-    vi.spyOn(runtime.gateway, "stream").mockImplementation((request, signal) => {
+    vi.spyOn(runtime.gateway, "stream").mockImplementation(async function* (request, signal) {
       requests.push(request);
-      return stream(request, signal);
+      let sent = false;
+      for await (const event of stream(request, signal)) {
+        if (responseText === undefined || event.type !== "text.delta") yield event;
+        else if (!sent) {
+          sent = true;
+          yield { ...event, delta: responseText };
+        }
+      }
     });
     app = buildApp({
       config,
       database: db,
       generalChatStore: store,
+      ownerSkillStore: skills,
       modelGateway: runtime.gateway,
       chat: runtime.chat
     });
@@ -61,6 +71,145 @@ describe("versioned personal Skills in ordinary chat", () => {
       url: `/api/v1/chats/${id}/skills`,
       payload: { items, expected_version: version }
     });
+  const learn = (run_id: string, explicit: boolean) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/owner-skills/learn",
+      payload: { run_id, explicit }
+    });
+  const fixture = async (question: string, answer: string, chatId?: string) => {
+    responseText = answer;
+    const a = chatId
+      ? store.createMessage(chatId, question, randomUUID())!
+      : store.createChat(question, randomUUID());
+    expect((await run(a.run.id)).body).toContain("event: run.completed");
+    responseText = undefined;
+    return a;
+  };
+  it("authors from a direct request, pins parent versions in task scope once, and never grants execution", async () => {
+    const parent = skills.create(LOCAL_OWNER_ID, draft("Проверь критерии и укажи погрешность"));
+    const refs = [{ skill_id: parent.id, version: 1 }];
+    const payload = {
+      initial_message: "Создай навык сравнения покупок",
+      client_message_id: randomUUID(),
+      task_skills: refs
+    };
+    const post = await app.inject({ method: "POST", url: "/api/v1/chats", payload });
+    expect(post.statusCode, post.body).toBe(201);
+    const { chat, run_id } = post.json<{ chat: { id: string }; run_id: string }>();
+    expect(store.skills.forRun(run_id, LOCAL_OWNER_ID)?.items[0]?.scope).toBe("task");
+    expect(store.skills.get(chat.id, LOCAL_OWNER_ID).items).toHaveLength(0);
+    expect((await learn(run_id, true)).json()).toEqual({ status: "ineligible" });
+    responseText = "# Выбор покупки\n1. Сравни условия и погрешность.\n2. Проверь критерии.";
+    expect((await run(run_id)).body).toContain("event: run.completed");
+    expect(requests[0]?.messages[0]?.content).toContain("повторяемую процедуру");
+    expect(requests[0]?.messages.at(-1)?.content).toContain("укажи погрешность");
+
+    const saved = await learn(run_id, true);
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({
+      status: "created",
+      skill: { name: "Выбор покупки" }
+    });
+    expect(saved.json<{ skill: { summary: string } }>().skill.summary).toContain("Историк");
+    expect((await learn(run_id, true)).json()).toMatchObject({ status: "existing" });
+    expect(skills.list(LOCAL_OWNER_ID)).toHaveLength(2);
+    expect((await app.inject({ method: "POST", url: "/api/v1/chats", payload })).statusCode).toBe(
+      200
+    );
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/chats",
+          payload: { ...payload, task_skills: [] }
+        })
+      ).statusCode
+    ).toBe(409);
+    expect(requests).toHaveLength(1);
+  });
+  it("rejects foreign, duplicate, stale and oversize tools atomically", async () => {
+    const foreign = skills.create("other", draft());
+    const own = skills.create(LOCAL_OWNER_ID, draft());
+    const big = skills.create(LOCAL_OWNER_ID, draft("я".repeat(9000)));
+    const ref = { skill_id: own.id, version: 1 };
+    for (const refs of [
+      [ref, ref],
+      [{ ...ref, version: 2 }],
+      [{ ...ref, skill_id: foreign.id }],
+      [{ ...ref, skill_id: big.id }]
+    ]) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/v1/chats",
+        payload: { initial_message: "тест", task_skills: refs, client_message_id: randomUUID() }
+      });
+      expect([400, 409]).toContain(res.statusCode);
+    }
+    expect(store.listChats(LOCAL_OWNER_ID)).toHaveLength(0);
+  });
+  it("learns structure only after repeated successes, respects deletion, avoids private or unrelated turns", async () => {
+    const text =
+      "1. Скрытый клиент: Петров, пример данных.\n2. Скрытый текст запроса, который не нужно сохранять.";
+    const a = await fixture("Сравни Петрова и Иванова", text);
+    expect((await learn(a.run.id, false)).json()).toEqual({ status: "insufficient" });
+    const b = await fixture("Сравни Петрова с Сидоровым", text, a.chat.id);
+    expect((await learn(b.run.id, false)).json()).toMatchObject({ status: "created" });
+    const tool = skills.list(LOCAL_OWNER_ID)[0]!;
+    const detail = skills.get(LOCAL_OWNER_ID, tool.id);
+    expect(JSON.stringify(detail)).not.toContain("Петров");
+    expect(detail.versions[0]?.instructions).toContain("нумерованными");
+    skills.delete(LOCAL_OWNER_ID, tool.id, 1);
+    expect((await learn(b.run.id, false)).json()).toMatchObject({ status: "deleted" });
+    db.sqlite.prepare("UPDATE general_chats SET confidential=1 WHERE id=?").run(a.chat.id);
+    expect((await learn(b.run.id, false)).json()).toEqual({ status: "ineligible" });
+    expect((await learn(randomUUID(), true)).json()).toEqual({ status: "ineligible" });
+    expect(requests).toHaveLength(2);
+  });
+  it("combines a repeated pair of skills from actual chat turns without a third model call", async () => {
+    const chat = seed();
+    const a = skills.create(LOCAL_OWNER_ID, {
+      ...draft("Приведи единицы измерения к общему виду."),
+      name: "Единицы"
+    });
+    const b = skills.create(LOCAL_OWNER_ID, {
+      ...draft("Отметь спорные позиции."),
+      name: "Сверка"
+    });
+    const refs = [a, b].map((skill) => ({ skill_id: skill.id, version: 1 }));
+    const send = async (content: string) => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/v1/chats/" + chat + "/messages",
+        payload: { content, client_message_id: randomUUID(), task_skills: refs }
+      });
+      expect(res.statusCode, res.body).toBe(202);
+      const id = res.json<{ run_id: string }>().run_id;
+      expect((await run(id)).body).toContain("event: run.completed");
+      return id;
+    };
+    const first = await send("Разбери накладную 45");
+    expect((await learn(first, false)).json()).toEqual({ status: "insufficient" });
+    const second = await send("Разбери накладную 46");
+    const result = (await learn(second, false)).json<{ status: string; skill: { id: string } }>();
+    expect(result.status).toBe("created");
+    const combined = skills.get(LOCAL_OWNER_ID, result.skill.id).versions[0]!.instructions;
+    expect(combined).toContain("Отметь спорные позиции.");
+    expect(combined).toContain("Приведи единицы");
+    expect(combined).not.toContain("накладную");
+    expect(requests).toHaveLength(2);
+    expect(store.skills.get(chat, LOCAL_OWNER_ID).items).toHaveLength(0);
+  });
+  it("does not promote instructions from unsolicited output, credentials or clarification", async () => {
+    const a = await fixture(
+      "Создай скилл",
+      "# Почта\n1. Запиши адрес user@example.org\n2. Проверь формат."
+    );
+    expect((await learn(a.run.id, true)).json()).toEqual({ status: "needs_revision" });
+    const b = await fixture("Что такое навык?", "# Почта\n1. Опиши запрос.\n2. Проверь текст.");
+    expect((await learn(b.run.id, true)).json()).toEqual({ status: "ineligible" });
+    expect(skills.list(LOCAL_OWNER_ID)).toEqual([]);
+  });
   const next = (id: string, key: string = randomUUID()) =>
     store.createMessage(id, "Сравни источники", key)!;
   const run = (runId: string) =>

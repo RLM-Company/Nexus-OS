@@ -2,6 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "incremental": false, "noEmit": true },
   "include": [
+    "e2e/personal-tools.spec.ts",
     "e2e/chat-reliability.spec.ts",
     "e2e/terminal-run-recovery.spec.ts",
     "e2e/run-draft-recovery.spec.ts",

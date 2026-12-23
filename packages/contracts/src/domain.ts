@@ -1,3 +1,4 @@
+import { ChatSkillReferenceSchema, CHAT_SKILLS_MAX_COUNT } from "./chat-skills.js";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { EntityIdSchema, IsoDateTimeSchema } from "./primitives.js";
@@ -267,6 +268,9 @@ export type GeneralChatMessage = Static<typeof GeneralChatMessageSchema>;
 
 export const CreateGeneralChatRequestSchema = Type.Object(
   {
+    task_skills: Type.Optional(
+      Type.Array(ChatSkillReferenceSchema, { maxItems: CHAT_SKILLS_MAX_COUNT })
+    ),
     mode: Type.Optional(ChatModeSchema),
     initial_message: Type.String({ minLength: 1, maxLength: 100_000, pattern: "\\S" }),
     client_message_id: EntityIdSchema,
@@ -282,6 +286,9 @@ export type CreateGeneralChatRequest = Static<typeof CreateGeneralChatRequestSch
 
 export const CreateGeneralChatMessageRequestSchema = Type.Object(
   {
+    task_skills: Type.Optional(
+      Type.Array(ChatSkillReferenceSchema, { maxItems: CHAT_SKILLS_MAX_COUNT })
+    ),
     content: Type.String({ minLength: 1, maxLength: 100_000, pattern: "\\S" }),
     client_message_id: EntityIdSchema,
     attachments: Type.Optional(ChatAttachmentsSchema),

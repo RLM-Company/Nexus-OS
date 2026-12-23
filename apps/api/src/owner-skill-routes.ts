@@ -1,8 +1,9 @@
+import { learnTool } from "./learned-chat-tools.js";
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { IdentityContext } from "@cosmora/contracts";
-import { OwnerSkillError, type OwnerSkillStore } from "@cosmora/db";
+import { OwnerSkillError, type OwnerSkillStore, type GeneralChatStore } from "@cosmora/db";
 import {
   AcceptSkillCorrectionSchema,
   SkillCorrectionProposalSchema,
@@ -38,7 +39,8 @@ const creationHeaders = Type.Object(
 export function registerOwnerSkillRoutes(
   app: FastifyInstance,
   store: OwnerSkillStore,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  chats?: GeneralChatStore
 ): void {
   const base = "/api/v1/owner-skills";
   const handle = (
@@ -60,6 +62,35 @@ export function registerOwnerSkillRoutes(
                 : 400;
     return reply.code(status).send({ error: { code: cause.code } });
   };
+  if (chats)
+    app.post<{ Body: { run_id: string; explicit: boolean } }>(
+      base + "/learn",
+      {
+        schema: {
+          body: Type.Object(
+            { run_id: id, explicit: Type.Boolean() },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const identity = identityFor(request);
+        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+          return reply.code(403).send({ error: { code: "OWNER_ONLY" } });
+        try {
+          return learnTool(
+            chats,
+            store,
+            identity.owner_id,
+            request.body.run_id,
+            request.body.explicit
+          );
+        } catch (e) {
+          return handle(reply, e);
+        }
+      }
+    );
   app.get(`${base}/scope`, (request) => ({
     owner_scope: createHash("sha256")
       .update(`kosmora:skills:${identityFor(request).owner_id}`)

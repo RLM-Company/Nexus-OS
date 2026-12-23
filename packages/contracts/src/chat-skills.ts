@@ -104,3 +104,10 @@ export type SkillResultReport = {
   /** Always present: this evaluator does not verify truth or model quality. */
   not_checked: ["truth", "intelligence", "benchmark_gain"];
 };
+
+/** Only a direct request at the start of the user's own turn can author a tool. */
+export function skillCommand(message: string): boolean {
+  return /^(?:(?:космора|kosmora)[,!]?\s+)?(?:пожалуйста[, ]+)?(?:(?:создай|сделай|собери|напиши|сохрани|сформируй|объедини)\s+(?:(?:мне|новый|свой|это|как|эти|в|один|личный)\s+){0,5}(?:навык(?:и)?|скилл?(?:ы)?|инструмент)|(?:create|build|save|make)\s+(?:(?:a|new|this|as|personal)\s+){0,4}(?:skill|tool)|\/skill)(?=$|[\s:,.!«"—-])/iu.test(
+    message.trim()
+  );
+}

@@ -9,6 +9,7 @@ import {
 } from "@cosmora/contracts/chat-attachments";
 import { decodeChatAttachment } from "./decode-chat-attachment";
 import { prepareChatImage } from "./prepare-chat-image";
+import { PersonalMenu, type PersonalTools } from "./personal-tools";
 import { WorkspaceIcon } from "./workspace-icons";
 import { COMPOSER_SKILLS, type ComposerSkill } from "./composer-skills";
 import { droppedComposerFiles } from "./chat-drop-policy";
@@ -94,6 +95,8 @@ export function ChatAttachmentPicker({
   onRemove,
   textOnly = false,
   projectDrop = false,
+  personal,
+  onComposeSkill,
   onOpenTool,
   onDeepSearch
 }: {
@@ -105,6 +108,8 @@ export function ChatAttachmentPicker({
   onRemove: (index: number) => void;
   textOnly?: boolean;
   projectDrop?: boolean;
+  personal?: PersonalTools | undefined;
+  onComposeSkill?: () => void;
   onOpenTool?: (tool: ComposerSkill) => void;
   onDeepSearch?: () => void;
 }) {
@@ -243,6 +248,15 @@ export function ChatAttachmentPicker({
               <WorkspaceIcon name="search" />
               Deep Search
             </button>
+          )}
+          {personal && onComposeSkill && (
+            <PersonalMenu
+              tools={personal}
+              compose={() => {
+                setOpen(false);
+                onComposeSkill();
+              }}
+            />
           )}
           {onOpenTool && (
             <div role="group" aria-label="Навыки" className="composer-skills">

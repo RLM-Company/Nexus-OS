@@ -32,6 +32,7 @@ import {
 } from "@cosmora/contracts";
 import type { ChatService } from "@cosmora/core";
 import {
+  ChatSkillError,
   GeneralChatBusyError,
   ChatMemoryConflictError,
   ChatBranchValidationError,
@@ -598,12 +599,23 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           request.body.attachments,
           request.body.mode,
           {
+            task_skills: request.body.task_skills,
             web_search: Boolean(request.body.web_search),
             text_action: request.body.text_action ?? null
           },
           request.body.project_id ?? null
         );
       } catch (cause) {
+        if (cause instanceof ChatSkillError)
+          return reply
+            .status(cause.status)
+            .send(
+              error(
+                request.id,
+                cause.status === 409 ? "CONFLICT" : "VALIDATION_ERROR",
+                cause.message
+              )
+            );
         if (cause instanceof Error && cause.message === "PROJECT_NOT_FOUND")
           return reply
             .status(404)
@@ -694,6 +706,7 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
           options.identityFor(request).owner_id,
           request.body.attachments,
           {
+            task_skills: request.body.task_skills,
             web_search: Boolean(request.body.web_search),
             text_action: request.body.text_action ?? null
           },
@@ -704,6 +717,16 @@ export const registerGeneralChatRoutes = (options: GeneralChatRouteOptions): voi
         }
         return reply.status(accepted.duplicate ? 200 : 202).send(acceptedResponse(accepted));
       } catch (cause) {
+        if (cause instanceof ChatSkillError)
+          return reply
+            .status(cause.status)
+            .send(
+              error(
+                request.id,
+                cause.status === 409 ? "CONFLICT" : "VALIDATION_ERROR",
+                cause.message
+              )
+            );
         if (cause instanceof GeneralChatBusyError) {
           return reply
             .status(409)

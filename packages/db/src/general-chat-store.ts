@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   isValidChatAttachments,
   CHAT_MEMORY_MAX_LENGTH,
+  type ChatSkillReference,
   type ChatMemory,
   type ChatTextAction,
   type ContextMemoryBundle,
@@ -105,6 +106,7 @@ export interface AcceptedGeneralChatMessage {
 }
 
 export type GeneralChatAction = {
+  task_skills?: ChatSkillReference[] | undefined;
   web_search: boolean;
   text_action: ChatTextAction | null;
 };
@@ -656,7 +658,8 @@ export class GeneralChatStore {
         existing.chat.mode !== mode ||
         existing.userMessage.content !== initialMessage ||
         !sameAttachments(existing.userMessage, attachments) ||
-        !sameAction(action, existing.userMessage)
+        !sameAction(action, existing.userMessage) ||
+        !this.skills.matchesTask(existing.run.id, ownerId, action.task_skills)
       )
         throw new IdempotencyConflictError();
       return { ...existing, duplicate: true };
@@ -706,7 +709,8 @@ export class GeneralChatStore {
         existing.chat.id !== chatId ||
         existing.userMessage.content !== content ||
         !sameAttachments(existing.userMessage, attachments) ||
-        !sameAction(action, existing.userMessage)
+        !sameAction(action, existing.userMessage) ||
+        !this.skills.matchesTask(existing.run.id, ownerId, action.task_skills)
       ) {
         throw new IdempotencyConflictError();
       }
@@ -778,7 +782,7 @@ export class GeneralChatStore {
         Number(action.web_search),
         action.text_action ? JSON.stringify(action.text_action) : null
       );
-    this.skills.snapshotRun(runId, chatId, ownerId);
+    this.skills.snapshotRun(runId, chatId, ownerId, action.task_skills);
     const chat = this.getChat(chatId, ownerId);
     const userMessage = this.#sqlite
       .prepare(`SELECT ${MESSAGE_COLUMNS} FROM general_chat_messages WHERE id = ?`)

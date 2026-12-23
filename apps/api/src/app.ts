@@ -1454,7 +1454,12 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
   if (dependencies.notificationStore)
     registerNotificationRoutes(app, dependencies.notificationStore, identityFor);
   if (dependencies.ownerSkillStore)
-    registerOwnerSkillRoutes(app, dependencies.ownerSkillStore, identityFor);
+    registerOwnerSkillRoutes(
+      app,
+      dependencies.ownerSkillStore,
+      identityFor,
+      dependencies.generalChatStore
+    );
   if (
     dependencies.generalChatStore &&
     dependencies.projectStore &&

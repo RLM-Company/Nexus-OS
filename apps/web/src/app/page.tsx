@@ -19,6 +19,7 @@ import {
 } from "react";
 import { assessTaskComplexity, chooseGreeting, type TaskComplexity } from "./chat-mode";
 import { SidebarResize, useSidebarWidth, useSidebarCollapse } from "./sidebar-resize";
+import { usePersonalTools, ToolNotice } from "./personal-tools";
 import { ChatTabs } from "./chat-tabs";
 import { InstallApp } from "./install-app";
 import { AnswerTools, ChatResponse } from "./chat-response";
@@ -853,6 +854,16 @@ export default function Home() {
   const pendingComposerFocusRef = useRef(false);
   const draftRecoveryKeyRef = useRef<string | null>(null);
   const draftEpoch = viewEpochRef.current;
+  const tools = usePersonalTools(
+    attachmentOwner,
+    JSON.stringify([attachmentOwner, draftEpoch, privateChatDraft, activeProject?.id]),
+    !activeProject &&
+      !pendingProjectId &&
+      !activeLocalChat?.project_id &&
+      !privateChatDraft &&
+      attachmentOwner !== "pending",
+    localChatMessages
+  );
   const saveBrowserDraft = useBrowserComposerDraft(() => {
     if (
       desktopDraftBridge(window) ||
@@ -2346,6 +2357,14 @@ export default function Home() {
             ...(!activeLocalChatId && pendingProjectId ? { project_id: pendingProjectId } : {}),
             ...(actions.web_search ? { web_search: true } : {}),
             ...(actions.text_action ? { text_action: actions.text_action } : {}),
+            ...(searchMessage === undefined && voiceContent === undefined && tools.selected.length
+              ? {
+                  task_skills: tools.selected.map((s) => ({
+                    skill_id: s.id,
+                    version: s.current_version
+                  }))
+                }
+              : {}),
             ...(queueing ? { enqueue: true } : {})
           };
           const accepted = await postChatMessage<GeneralChatAcceptedResponse>(path, body);
@@ -2356,6 +2375,12 @@ export default function Home() {
             void loadGeneralChats().catch(() => undefined);
             return;
           }
+          if (searchMessage === undefined && voiceContent === undefined)
+            tools.accepted(
+              accepted.run_id,
+              content,
+              !submitted.files.length && !actions.web_search && !actions.text_action
+            );
           if (!activeLocalChatId && pendingProjectId) setPendingProjectId(null);
           if (clearedDraft) {
             chatAttachments.replace([]);
@@ -4268,6 +4293,7 @@ export default function Home() {
                 ? "Сообщение менеджеру"
                 : "Сообщение Kosmora"}
           </label>
+          {!activeProject && <ToolNotice tools={tools} />}
           <textarea
             id="task"
             ref={composerRef}
@@ -4298,6 +4324,11 @@ export default function Home() {
             <div className="composer-tools">
               {
                 <ChatAttachmentPicker
+                  personal={!activeProject ? tools : undefined}
+                  onComposeSkill={() => {
+                    setDraft((current) => "Создай навык: " + current);
+                    requestAnimationFrame(() => composerRef.current?.focus());
+                  }}
                   files={chatAttachments.files}
                   reading={chatAttachments.reading}
                   error={chatAttachments.error ?? draftNotice ?? draftRecoveryNotice}

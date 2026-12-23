@@ -1,0 +1,155 @@
+.personal {
+  border-top: 1px solid var(--line);
+  margin-top: 3px;
+  padding-top: 3px;
+  min-width: 0;
+}
+.personal button {
+  width: 100%;
+  text-align: left;
+}
+.personal button span,
+.chips button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.personal small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.personal button[aria-expanded="true"] {
+  background: var(--surface-hover);
+}
+.personal > button[aria-expanded="true"] svg:last-child {
+  transform: rotate(90deg);
+}
+.body {
+  display: grid;
+  gap: 6px;
+  padding: 4px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.body p,
+.body a,
+.body label,
+.body strong,
+.body pre {
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.body p {
+  color: var(--muted);
+  padding: 4px 6px;
+}
+.body a {
+  color: var(--text);
+  padding: 6px;
+}
+.body input[type="search"] {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 8px;
+  min-width: 0;
+  font: inherit;
+  font-size: 16px;
+}
+.results {
+  max-height: 144px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.preview {
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 10px;
+  display: grid;
+  gap: 5px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.preview strong {
+  font-weight: 600;
+}
+.preview p {
+  padding: 0;
+}
+.preview pre {
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow: auto;
+}
+.personal .preview button {
+  background: var(--text);
+  color: var(--bg);
+  justify-content: center;
+  white-space: normal;
+}
+.personal .preview button:hover {
+  opacity: 0.85;
+  background: var(--text);
+  color: var(--bg);
+}
+.body label.switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 4px;
+}
+.switch input {
+  accent-color: var(--accent);
+  height: 16px;
+  width: 16px;
+}
+.chips {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 2px 6px 6px;
+  min-width: 0;
+  grid-column: 1/-1;
+}
+.chips > div,
+.chips button {
+  font: inherit;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.chips button {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  cursor: pointer;
+  padding: 5px 9px;
+}
+.chips button:hover {
+  background: var(--surface-hover);
+}
+.chips svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* A focused sub-menu keeps the complete preview within reach on narrow screens. */
+:global(.attachment-actions):has(.personal > button[aria-expanded="true"]) > :not(.personal) {
+  display: none;
+}
+.personal:has(> button[aria-expanded="true"]) {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}

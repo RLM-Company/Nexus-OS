@@ -114,9 +114,75 @@ export class ChatSkillStore {
       throw cause;
     }
   }
+  /** Read only bounded, completed turns from this owner's current, non-private conversation. */
+  experience(runId: string, owner: string) {
+    return this.sql
+      .prepare(
+        `SELECT r.id,substr(u.content,1,4000) AS question,substr(a.content,1,8000) AS answer,
+        COALESCE(s.skills_json,'[]') AS skills, c.project_id AS project
+      FROM general_chat_runs target
+      JOIN general_chats c ON c.id=target.chat_id
+      JOIN general_chat_runs r ON r.chat_id=c.id AND r.rowid<=target.rowid
+      JOIN general_chat_messages u ON u.run_id=r.id AND u.role='user' AND u.chat_id=c.id
+      JOIN general_chat_messages a ON a.run_id=r.id AND a.role='assistant' AND a.chat_id=c.id
+      LEFT JOIN chat_run_skill_snapshots s ON s.run_id=r.id
+      WHERE target.id=? AND c.owner_id=? AND c.confidential=0 AND r.status='succeeded'
+        AND length(a.content)<=8000 AND a.status='completed' AND u.status='completed' AND u.attachments_json='[]'
+        AND u.web_search=0 AND u.text_action_json IS NULL
+      ORDER BY r.rowid DESC LIMIT 12`
+      )
+      .all(runId, owner) as unknown as Array<{
+      id: string;
+      question: string;
+      answer: string;
+      skills: string;
+      project: string | null;
+    }>;
+  }
+  matchesTask(runId: string, owner: string, refs: ChatSkillReference[] = []) {
+    const pinned = this.forRun(runId, owner)?.items.filter((item) => item.scope === "task") ?? [];
+    return (
+      refs.length === pinned.length &&
+      refs.every(
+        (ref, index) =>
+          ref.skill_id === pinned[index]?.skill_id && ref.version === pinned[index]?.version
+      )
+    );
+  }
   /** Called only inside the same transaction that accepts the message and run. */
-  snapshotRun(runId: string, chatId: string, ownerId: string): void {
+  snapshotRun(
+    runId: string,
+    chatId: string,
+    ownerId: string,
+    refs: ChatSkillReference[] = []
+  ): void {
     const selection = this.get(chatId, ownerId);
+    if (refs.length) {
+      const ids = new Set(refs.map((ref) => ref.skill_id));
+      if (ids.size !== refs.length || ids.size > CHAT_SKILLS_MAX_COUNT)
+        throw new ChatSkillError(400, "Выберите до трёх разных инструментов.");
+      const task = refs.map((ref) => {
+        const row = this.sql
+          .prepare(
+            `SELECT v.skill_id,v.version,v.name,v.summary,v.instructions,'task' AS scope
+          FROM owner_skill_versions v JOIN owner_skills s ON s.id=v.skill_id AND s.owner_id=v.owner_id AND s.current_version=v.version
+          WHERE v.skill_id=? AND v.version=? AND v.owner_id=?`
+          )
+          .get(ref.skill_id, ref.version, ownerId) as ChatSkillSnapshot | undefined;
+        if (!row)
+          throw new ChatSkillError(409, "Инструмент изменён или удалён. Выберите его заново.");
+        return row;
+      });
+      selection.items = [...task, ...selection.items.filter((item) => !ids.has(item.skill_id))];
+      if (
+        selection.items.length > CHAT_SKILLS_MAX_COUNT ||
+        new TextEncoder().encode(JSON.stringify(selection.items)).length > CHAT_SKILLS_MAX_BYTES
+      )
+        throw new ChatSkillError(
+          400,
+          "Вместе с навыками чата доступно до трёх инструментов и 16 КБ инструкций."
+        );
+    }
     const inserted = this.sql
       .prepare(
         `INSERT INTO chat_run_skill_snapshots(run_id,selection_version,skills_json)
