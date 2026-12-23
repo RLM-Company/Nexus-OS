@@ -50,7 +50,52 @@ export function networkDistances(
 }
 
 export type RecalledCase = { source_work: string; author: string; hops: number; record: StarsCase };
-export function recallCases(store: ManagerWorkStore, work: ManagerWork): RecalledCase[] {
+type Match = { score: number; entry: RecalledCase };
+function pattern({ record }: RecalledCase) {
+  return JSON.stringify(
+    [record.situation, record.action].map((value) =>
+      value.trim().toLowerCase().replace(/\s+/gu, " ")
+    )
+  );
+}
+// Only compare records that have already passed the live audience checks.
+export function learningExamples(matches: Match[]) {
+  const seen = new Set<string>();
+  const groups = new Map<string, Match[]>();
+  for (const match of matches) {
+    if (seen.has(match.entry.source_work)) continue;
+    seen.add(match.entry.source_work);
+    const key = pattern(match.entry);
+    const group = groups.get(key) ?? [];
+    group.push(match);
+    groups.set(key, group);
+  }
+  const ranked = [...groups.values()]
+    .map((group) => {
+      const worked = group.filter((m) => m.entry.record.result === "worked").length;
+      const failed = group.filter((m) => m.entry.record.result === "failed").length;
+      const assessment =
+        worked && failed ? "mixed" : failed ? "caution" : worked ? "positive" : "unconfirmed";
+      const score = Math.max(...group.map((m) => m.score));
+      const own = group.some((m) => m.entry.hops === 0);
+      const example =
+        group.find(
+          (m) => m.entry.record.result === (failed ? "failed" : worked ? "worked" : "unknown")
+        ) ?? group[0]!;
+      return {
+        ...example.entry,
+        score,
+        mentor_example: !own && score > 0 && worked > 0 && !failed,
+        reports: { worked, failed, unknown: group.length - worked - failed, assessment }
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.score - a.score || Number(b.mentor_example) - Number(a.mentor_example) || a.hops - b.hops
+    );
+  return ranked.slice(0, 3);
+}
+export function recallCases(store: ManagerWorkStore, work: ManagerWork) {
   const b = work.dag_binding;
   const grant = b?.organization_communication;
   if (
@@ -102,7 +147,7 @@ export function recallCases(store: ManagerWorkStore, work: ManagerWork): Recalle
       .match(/[\p{L}\d]{4,}/gu)
       ?.map((w) => w.slice(0, 5)) ?? []
   );
-  const matches: Array<{ score: number; entry: RecalledCase }> = [];
+  const matches: Match[] = [];
   for (const row of rows) {
     const hops = distances.get(row.agent);
     if (hops === undefined || !roles.has(row.assignment) || row.id === work.id) continue;
@@ -111,12 +156,9 @@ export function recallCases(store: ManagerWorkStore, work: ManagerWork): Recalle
     const raw = store.file(row.id, work.owner_id, "stars-case.json");
     const record = raw && parseStarsCase(raw);
     if (!record) continue;
-    const text = Object.values(record).join(" ").toLowerCase();
+    const text = [record.situation, record.action].join(" ").toLowerCase();
     const score = [...tokens].filter((token) => text.includes(token)).length;
     matches.push({ score, entry: { source_work: row.id, author: row.agent, hops, record } });
   }
-  return matches
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .map((m) => m.entry);
+  return learningExamples(matches);
 }

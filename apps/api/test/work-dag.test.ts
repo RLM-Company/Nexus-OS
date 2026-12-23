@@ -360,6 +360,7 @@ it.each([
                     situation: "Check supplier",
                     action: "Audit totals",
                     outcome: "Discrepancy",
+                    result: "worked",
                     lesson: "Check currency first"
                   })
                 }
@@ -440,6 +441,7 @@ it.each([
         title: "Research",
         nodes: nodes.map((node) => ({
           ...node,
+          ...(sharing && node.id === "independent" ? { goal: "Check supplier totals" } : {}),
           assignment_id: network && node.id === "independent" ? "jobpeer" : "a"
         }))
       },
@@ -553,7 +555,15 @@ it.each([
           scenario === "case memory" || scenario === "own personal" || scenario === "indirect"
         );
         if (scenario === "indirect")
-          expect(JSON.stringify(turn.messages[1]?.content)).toContain("hops");
+          expect(JSON.parse(String(turn.messages[1]?.content))).toMatchObject({
+            past_cases: [
+              {
+                hops: 2,
+                mentor_example: true,
+                reports: { worked: 1, failed: 0, assessment: "positive" }
+              }
+            ]
+          });
         expect(JSON.stringify(turn.messages)).not.toContain("Private report only 97531");
         expect(
           JSON.stringify(f.calls.filter((c) => c.task_type === "manager_work_plan"))

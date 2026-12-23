@@ -101,5 +101,69 @@ for (const width of [1440, 390])
       expect(response.request().postDataJSON()).toMatchObject({
         communication: { experience: "network" }
       });
+      // Simulate only the completed model output. Use the real conversation, graph and skills API.
+      const draftSkill = {
+        name: "Проверка сметы",
+        summary: "Перед согласованием",
+        instructions: "Проверить суммы."
+      };
+      const library = "/api/v1/owner-skills";
+      const created = await request.post(library, {
+        headers: { "idempotency-key": crypto.randomUUID() },
+        data: draftSkill
+      });
+      expect(created.ok(), await created.text()).toBe(true);
+      const skill = (await created.json()) as { id: string };
+      const graphId = (response.request().postDataJSON() as { graph_id: string }).graph_id;
+      const workId = crypto.randomUUID();
+      const entry = {
+        situation: "Закупки",
+        action: "Сравнили цены",
+        outcome: "Нашли расхождение",
+        lesson: "Проверить валюту.",
+        result: "worked"
+      };
+      await page.route("**/projects/" + projectId + "/work", (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              {
+                id: workId,
+                status: "completed",
+                review: { verdict: "PASS" },
+                dag_binding: {
+                  graph_id: graphId,
+                  node_id: "reply",
+                  organization_communication: { experience: "network" }
+                },
+                draft: { files: [{ name: "stars-case.json", content: JSON.stringify(entry) }] }
+              }
+            ]
+          }
+        })
+      );
+      await page.getByText("Опыт · по связям", { exact: true }).click();
+      await page.getByRole("button", { name: "Улучшить существующий навык" }).click();
+      await page.getByLabel("Навык для обновления").selectOption(skill.id);
+      const save = page.getByRole("button", { name: "Сохранить версию 2" });
+      await expect(save).toBeVisible();
+      await save.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath("lesson-" + width + ".png"),
+        animations: "disabled"
+      });
+      const read = async () =>
+        (await (await request.get(library + "/" + skill.id)).json()) as {
+          versions: Array<{ version: number; instructions: string }>;
+        };
+      expect((await read()).versions).toHaveLength(1);
+      await save.click();
+      await expect(
+        page.getByText(/В личных инструментах · Проверка сметы · версия 2/)
+      ).toBeVisible();
+      const { versions } = await read();
+      expect(versions).toHaveLength(2);
+      expect(versions.find((v) => v.version === 1)?.instructions).toBe(draftSkill.instructions);
+      expect(versions.find((v) => v.version === 2)?.instructions).toContain(entry.lesson);
     }
   );

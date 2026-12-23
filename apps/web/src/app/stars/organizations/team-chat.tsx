@@ -2,7 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { parseStarsCase } from "@cosmora/contracts/stars-organization-messages";
-import { createSkillOnce, SkillApiError } from "../../skills/skill-client";
+import type { Detail, Skill } from "../../skills/skill-model";
+import {
+  createSkillOnce,
+  SkillApiError,
+  skillApi,
+  writeSkillVersion
+} from "../../skills/skill-client";
 import { WorkspaceIcon } from "../../workspace-icons";
 import type {
   OrganizationMemoryPage,
@@ -24,16 +30,54 @@ function ExperienceCard({ work }: { work: ManagerWork }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState("");
   const [problem, setProblem] = useState("");
+  const [choices, setChoices] = useState<Skill[] | null>(null);
+  const [target, setTarget] = useState<Detail | null>(null);
   const visibility = work.dag_binding?.organization_communication?.experience;
   if (!visibility || work.status !== "completed" || work.review?.verdict !== "PASS") return null;
   const raw = work.draft?.files.find((f) => f.name === "stars-case.json")?.content;
   const entry = raw && parseStarsCase(raw);
   if (!entry) return <p className="description">Агент не сохранил кейс.</p>;
-  const saveLesson = async () => {
+  const current = target?.versions.find((v) => v.version === target.skill.current_version);
+  const lesson = entry.lesson.trim();
+  const status =
+    entry.result === "worked"
+      ? "Сработало"
+      : entry.result === "failed"
+        ? "Не сработало"
+        : "Результат не подтверждён";
+  const addition =
+    entry.situation.trim() + " · " + status.toLowerCase() + " по оценке агента. " + lesson;
+  const updated = current ? current.instructions.trimEnd() + "\n\n" + addition : "";
+  const duplicate = current?.instructions.includes(lesson);
+  const loadSkills = async (id?: string) => {
+    if (saving) return;
+    setSaving(true);
+    setProblem("");
+    setTarget(null);
+    try {
+      if (id) setTarget(await skillApi<Detail>("/" + encodeURIComponent(id)));
+      else setChoices((await skillApi<{ items: Skill[] }>("")).items);
+    } catch {
+      setProblem("Не удалось открыть библиотеку навыков.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveLesson = async (revise = false) => {
     if (!entry || saving || saved) return;
     setSaving(true);
     setProblem("");
     try {
+      if (revise) {
+        if (!target || !current || duplicate || updated.length > 20000) return;
+        const next = await writeSkillVersion(target.skill.id, current.version, {
+          name: current.name,
+          summary: current.summary,
+          instructions: updated
+        });
+        setSaved(next.skill.name + " · версия " + (current.version + 1));
+        return;
+      }
       const result = await createSkillOnce(
         {
           name: entry.situation.trim().slice(0, 80),
@@ -64,6 +108,8 @@ function ExperienceCard({ work }: { work: ManagerWork }) {
       </p>
       <p>
         <b>Итог</b> {entry.outcome}
+        <br />
+        <span className="description">{status} · оценка агента</span>
       </p>
       <p>
         <b>Вывод агента</b> {entry.lesson}
@@ -81,6 +127,79 @@ function ExperienceCard({ work }: { work: ManagerWork }) {
           >
             Сохранить вывод как навык
           </button>
+          <div className="case-revision">
+            {!choices ? (
+              <button
+                className="inline-link"
+                type="button"
+                disabled={saving}
+                onClick={() => void loadSkills()}
+              >
+                Улучшить существующий навык
+              </button>
+            ) : (
+              <>
+                {choices.length === 0 ? (
+                  <p>Личных навыков пока нет.</p>
+                ) : (
+                  <select
+                    aria-label="Навык для обновления"
+                    disabled={saving}
+                    value={target?.skill.id ?? ""}
+                    onChange={(e) => void loadSkills(e.target.value)}
+                  >
+                    <option value="">Выберите навык</option>
+                    {choices.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {current && (
+                  <>
+                    <details>
+                      <summary>Текущая версия {current.version}</summary>
+                      {current.instructions}
+                    </details>
+                    {duplicate ? (
+                      <p>Этот вывод уже есть в навыке.</p>
+                    ) : updated.length > 20000 ? (
+                      <p>Недостаточно места в инструкции. Сохраните отдельный навык.</p>
+                    ) : (
+                      <>
+                        <p>
+                          <b>Добавится в конец инструкции</b>
+                          <br />
+                          {addition}
+                        </p>
+                        <button
+                          className="inline-link"
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void saveLesson(true)}
+                        >
+                          Сохранить версию {current.version + 1}
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+                <button
+                  className="inline-link"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setChoices(null);
+                    setTarget(null);
+                    setProblem("");
+                  }}
+                >
+                  Отмена
+                </button>
+              </>
+            )}
+          </div>
           {problem && <p role="alert">{problem}</p>}
         </>
       )}

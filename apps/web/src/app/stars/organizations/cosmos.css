@@ -3070,6 +3070,22 @@ html[data-design="orbit"] [data-stars-world][data-space][data-tour] .stars-main 
     border-radius: 20px;
     padding: 10px 17px;
   }
+  & .talk19 .case-revision {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    margin-block: 8px;
+    & select {
+      width: 100%;
+      max-width: 360px;
+      border-radius: 12px;
+      border: 1px solid #ffffff24;
+      color: inherit;
+      background: #101021;
+      padding: 10px;
+    }
+  }
   & .talk19 .reply19 {
     width: 100%;
     margin: 20px 0 0;

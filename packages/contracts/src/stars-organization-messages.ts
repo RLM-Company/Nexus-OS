@@ -81,13 +81,24 @@ export type OrganizationCommunicationGrant = {
 };
 export type OrganizationMessagePage = { items: OrganizationMessage[]; next_cursor: number | null };
 
-export type StarsCase = { situation: string; action: string; outcome: string; lesson: string };
+export type StarsCase = {
+  result?: "worked" | "failed" | "unknown";
+  situation: string;
+  action: string;
+  outcome: string;
+  lesson: string;
+};
 export function parseStarsCase(raw: string): StarsCase | null {
   if (raw.length > 2500) return null;
   try {
     const obj: unknown = JSON.parse(raw);
-    if (!obj || typeof obj !== "object" || Array.isArray(obj) || Object.keys(obj).length !== 4)
-      return null;
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const hasResult = Object.hasOwn(obj, "result");
+    if (Object.keys(obj).length !== (hasResult ? 5 : 4)) return null;
+    if (hasResult) {
+      const result = (obj as { result: unknown }).result;
+      if (result !== "worked" && result !== "failed" && result !== "unknown") return null;
+    }
     const fields = ["situation", "action", "outcome", "lesson"] as const;
     for (const key of fields) {
       const v = (obj as Record<string, unknown>)[key];
