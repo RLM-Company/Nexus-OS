@@ -394,6 +394,7 @@ export default function OrganizationsPage({
         }}
         onReload={() => select(record.team_scope)}
         onAccessLost={accessLost}
+        {...(onHome ? { onHome } : {})}
         onDirectory={() => {
           if (dirty && !window.confirm("Отказаться от несохранённых изменений?")) return;
           setRecord(null);
@@ -547,7 +548,7 @@ export default function OrganizationsPage({
         {!firstLook && (
           <section>
             <Link
-              href="/"
+              href="/?mode=kosmora&space=kosmora"
               onNavigate={(event) => {
                 if (onHome) {
                   event.preventDefault();
@@ -609,7 +610,7 @@ export default function OrganizationsPage({
       <header className={styles.header}>
         <div>
           <Link
-            href="/"
+            href="/?mode=kosmora&space=kosmora"
             onNavigate={(event) => {
               if (onHome) {
                 event.preventDefault();

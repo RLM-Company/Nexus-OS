@@ -121,6 +121,7 @@ export function TeamConsole({
   onReload,
   onDirectory,
   onAccessLost,
+  onHome,
   busy,
   dirty,
   mustRefresh,
@@ -135,6 +136,7 @@ export function TeamConsole({
   onReload: () => void;
   onDirectory: () => void;
   onAccessLost: () => void;
+  onHome?: () => void;
   busy: boolean;
   dirty: boolean;
   mustRefresh: boolean;
@@ -1166,13 +1168,26 @@ export function TeamConsole({
       <aside className={"stars-navigation " + (menu ? "open" : "")} aria-label="Разделы Stars">
         <nav>
           <a
-            href="/"
+            href="/?mode=kosmora&space=kosmora"
             className="back-home"
             aria-label="В Kosmora"
             title="В Kosmora"
             onClick={(e) => {
-              if ((dirty || mapDirty) && !confirm("Выйти из Stars без сохранения изменений?"))
+              if ((dirty || mapDirty) && !confirm("Выйти из Stars без сохранения изменений?")) {
                 e.preventDefault();
+                return;
+              }
+              if (
+                onHome &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.shiftKey &&
+                !e.altKey &&
+                e.button === 0
+              ) {
+                e.preventDefault();
+                onHome();
+              }
             }}
           >
             <WorkspaceIcon name="arrow" />

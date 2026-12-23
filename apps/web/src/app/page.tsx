@@ -2722,6 +2722,7 @@ export default function Home() {
       const route = new URL(window.location.href);
       route.searchParams.delete("surface");
       route.searchParams.delete("deck");
+      route.searchParams.delete("team");
       route.searchParams.set("mode", nextMode);
       route.searchParams.set("space", nextMode === "coscode" ? "coscode" : "kosmora");
       window.history.replaceState(window.history.state, "", route.pathname + route.search);

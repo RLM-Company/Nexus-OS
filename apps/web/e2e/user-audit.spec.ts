@@ -134,6 +134,42 @@ test("reaches every primary workspace from the phone navigation", async ({ page 
   await expect(page.locator(".topbar h1")).toHaveText("Новый чат");
 });
 
+test("leaves an existing Stars team for chat even when Stars was the last workspace", async ({
+  page,
+  request
+}) => {
+  const id = crypto.randomUUID();
+  const created = await request.post("/api/v1/stars/organizations", {
+    headers: { "idempotency-key": id },
+    data: {
+      client_request_id: id,
+      configuration: {
+        name: "Return " + id.slice(0, 8),
+        autonomy: "A2",
+        departments: [],
+        participants: [],
+        assignments: []
+      }
+    }
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { team_scope } = await created.json();
+  await page.addInitScript(() => localStorage.setItem("stars.intro.18", "1"));
+  await page.goto("/?surface=multi-agent&team=" + encodeURIComponent(team_scope));
+  const back = page.getByRole("link", { name: "В Kosmora", exact: true });
+  await expect(back).toBeVisible();
+  const lastWorkspace = () =>
+    page.evaluate(() => localStorage.getItem("cosmora:workspace-surface"));
+  await expect.poll(lastWorkspace).toBe("multi-agent");
+  await back.click();
+  await expect.poll(lastWorkspace).toBe("manager");
+  await expect(page.locator(".topbar h1")).toHaveText("Новый чат");
+  expect(new URL(page.url()).searchParams.has("team")).toBe(false);
+  await page.reload();
+  await expect(page.locator(".topbar h1")).toHaveText("Новый чат");
+  await expect(page.getByRole("region", { name: "Карта агентов" })).toHaveCount(0);
+});
+
 test("keeps mobile navigation, composer and long-chat scrolling usable", async ({ page }) => {
   await installShellFixture(page, {
     includeProject: true,
