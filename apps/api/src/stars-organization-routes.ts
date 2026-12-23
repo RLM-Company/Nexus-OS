@@ -506,6 +506,7 @@ export function registerStarsOrganizationRoutes(
       acknowledge_cost: true;
       confirm: true;
       communication?: {
+        experience?: "personal" | "network";
         recipient_assignment_ids: string[];
         inbox_sequences: number[];
       };
@@ -558,6 +559,9 @@ export function registerStarsOrganizationRoutes(
             communication: Type.Optional(
               Type.Object(
                 {
+                  experience: Type.Optional(
+                    Type.Union([Type.Literal("personal"), Type.Literal("network")])
+                  ),
                   recipient_assignment_ids: Type.Array(
                     Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }),
                     {

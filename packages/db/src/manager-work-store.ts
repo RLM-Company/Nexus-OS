@@ -1768,6 +1768,40 @@ export class ManagerWorkStore {
     return reply;
   }
 
+  /** Bounded candidate set. Caller still checks live links, visibility and the published file. */
+  organizationCaseSources(owner: string, project: string, scope: string, version: number) {
+    const store = new StarsOrgStore(this.sqlite);
+    const org = store.organization(scope, owner);
+    if (!org || org.version !== version || this.dag.projectMode(project, owner) !== "active")
+      return null;
+    const rows = this.sqlite
+      .prepare(
+        `
+ SELECT w.id, json_extract(a.value,'$.participant_id') AS agent,json_extract(a.value,'$.assignment_id') AS assignment,
+ json_extract(w.state_json,'$.dag_binding.organization_communication.experience') AS visibility
+ FROM manager_work w JOIN work_dags d ON d.id=json_extract(w.state_json,'$.dag_binding.graph_id')
+ AND d.owner_id=w.owner_id AND d.project_id=w.project_id
+ JOIN json_each(d.state_json,'$.organization_stage.assignments') a
+ ON json_extract(a.value,'$.node_id')=json_extract(w.state_json,'$.dag_binding.node_id')
+ JOIN work_artifact_versions f ON f.work_id=w.id AND f.name='stars-case.json' AND f.project_id=w.project_id AND f.published=1
+ WHERE w.owner_id=? AND w.project_id=? AND json_extract(d.state_json,'$.organization_stage.team_scope')=?
+ AND json_extract(d.state_json,'$.organization_stage.organization_version')=?
+ AND json_extract(d.state_json,'$.archived_at') IS NULL
+ AND json_extract(w.state_json,'$.status')='completed' AND json_extract(w.state_json,'$.review.verdict')='PASS'
+ AND json_extract(w.state_json,'$.dag_binding.organization_dispatch')=1
+ AND json_extract(w.state_json,'$.dag_binding.bound')=1 AND json_extract(w.state_json,'$.dag_binding.organization_reassignment') IS NULL
+ AND json_extract(w.state_json,'$.dag_binding.organization_communication.experience') IN ('network','personal')
+ ORDER BY w.rowid DESC LIMIT 40`
+      )
+      .all(owner, project, scope, version) as unknown as Array<{
+      id: string;
+      agent: string;
+      assignment: string;
+      visibility: "network" | "personal";
+    }>;
+    return { org, canvas: store.organizationCanvas(scope, owner).canvas, rows };
+  }
+
   /** Only explicitly selected messages addressed to this exact active assignment
    * and roster revision may enter the immutable task-only context. */
   organizationInbox(

@@ -104,6 +104,11 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./stars-organization-messages": {
+      "development": "./src/stars-organization-messages.ts",
+      "types": "./src/stars-organization-messages.ts",
+      "default": "./dist/stars-organization-messages.js"
+    },
     "./chat-skills": {
       "development": "./src/chat-skills.ts",
       "types": "./src/chat-skills.ts",

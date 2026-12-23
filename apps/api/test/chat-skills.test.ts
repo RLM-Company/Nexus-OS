@@ -86,48 +86,52 @@ describe("versioned personal Skills in ordinary chat", () => {
     responseText = undefined;
     return a;
   };
-  it("authors from a direct request, pins parent versions in task scope once, and never grants execution", async () => {
-    const parent = skills.create(LOCAL_OWNER_ID, draft("Проверь критерии и укажи погрешность"));
-    const refs = [{ skill_id: parent.id, version: 1 }];
-    const payload = {
-      initial_message: "Создай навык сравнения покупок",
-      client_message_id: randomUUID(),
-      task_skills: refs
-    };
-    const post = await app.inject({ method: "POST", url: "/api/v1/chats", payload });
-    expect(post.statusCode, post.body).toBe(201);
-    const { chat, run_id } = post.json<{ chat: { id: string }; run_id: string }>();
-    expect(store.skills.forRun(run_id, LOCAL_OWNER_ID)?.items[0]?.scope).toBe("task");
-    expect(store.skills.get(chat.id, LOCAL_OWNER_ID).items).toHaveLength(0);
-    expect((await learn(run_id, true)).json()).toEqual({ status: "ineligible" });
-    responseText = "# Выбор покупки\n1. Сравни условия и погрешность.\n2. Проверь критерии.";
-    expect((await run(run_id)).body).toContain("event: run.completed");
-    expect(requests[0]?.messages[0]?.content).toContain("повторяемую процедуру");
-    expect(requests[0]?.messages.at(-1)?.content).toContain("укажи погрешность");
+  it.each(["kosmora", "work", "coscode"] as const)(
+    "authors from a direct request in %s, pins parent versions in task scope once, and never grants execution",
+    async (mode) => {
+      const parent = skills.create(LOCAL_OWNER_ID, draft("Проверь критерии и укажи погрешность"));
+      const refs = [{ skill_id: parent.id, version: 1 }];
+      const payload = {
+        mode,
+        initial_message: "Создай навык сравнения покупок",
+        client_message_id: randomUUID(),
+        task_skills: refs
+      };
+      const post = await app.inject({ method: "POST", url: "/api/v1/chats", payload });
+      expect(post.statusCode, post.body).toBe(201);
+      const { chat, run_id } = post.json<{ chat: { id: string }; run_id: string }>();
+      expect(store.skills.forRun(run_id, LOCAL_OWNER_ID)?.items[0]?.scope).toBe("task");
+      expect(store.skills.get(chat.id, LOCAL_OWNER_ID).items).toHaveLength(0);
+      expect((await learn(run_id, true)).json()).toEqual({ status: "ineligible" });
+      responseText = "# Выбор покупки\n1. Сравни условия и погрешность.\n2. Проверь критерии.";
+      expect((await run(run_id)).body).toContain("event: run.completed");
+      expect(requests[0]?.messages[0]?.content).toContain("повторяемую процедуру");
+      expect(requests[0]?.messages.at(-1)?.content).toContain("укажи погрешность");
 
-    const saved = await learn(run_id, true);
-    expect(saved.statusCode, saved.body).toBe(200);
-    expect(saved.json()).toMatchObject({
-      status: "created",
-      skill: { name: "Выбор покупки" }
-    });
-    expect(saved.json<{ skill: { summary: string } }>().skill.summary).toContain("Историк");
-    expect((await learn(run_id, true)).json()).toMatchObject({ status: "existing" });
-    expect(skills.list(LOCAL_OWNER_ID)).toHaveLength(2);
-    expect((await app.inject({ method: "POST", url: "/api/v1/chats", payload })).statusCode).toBe(
-      200
-    );
-    expect(
-      (
-        await app.inject({
-          method: "POST",
-          url: "/api/v1/chats",
-          payload: { ...payload, task_skills: [] }
-        })
-      ).statusCode
-    ).toBe(409);
-    expect(requests).toHaveLength(1);
-  });
+      const saved = await learn(run_id, true);
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toMatchObject({
+        status: "created",
+        skill: { name: "Выбор покупки" }
+      });
+      expect(saved.json<{ skill: { summary: string } }>().skill.summary).toContain("Историк");
+      expect((await learn(run_id, true)).json()).toMatchObject({ status: "existing" });
+      expect(skills.list(LOCAL_OWNER_ID)).toHaveLength(2);
+      expect((await app.inject({ method: "POST", url: "/api/v1/chats", payload })).statusCode).toBe(
+        200
+      );
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/v1/chats",
+            payload: { ...payload, task_skills: [] }
+          })
+        ).statusCode
+      ).toBe(409);
+      expect(requests).toHaveLength(1);
+    }
+  );
   it("rejects foreign, duplicate, stale and oversize tools atomically", async () => {
     const foreign = skills.create("other", draft());
     const own = skills.create(LOCAL_OWNER_ID, draft());

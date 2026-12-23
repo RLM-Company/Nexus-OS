@@ -3008,6 +3008,19 @@ html[data-design="orbit"] [data-stars-world][data-space][data-tour] .stars-main 
     padding: 8px;
     font-size: 13px;
   }
+  & .talk19 .run19 {
+    max-height: min(34dvh, 260px);
+  }
+  & .talk19 .run19 label:has(select) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+  & .talk19 .run19 select {
+    min-width: 0;
+    width: 100%;
+  }
   & .talk19 .run19 label {
     display: block;
   }

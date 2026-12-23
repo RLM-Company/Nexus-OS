@@ -324,11 +324,48 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
   }
 });
 
-it.each(["complete", "revoke before claim", "revoke during model"] as const)(
+it.each([
+  "complete",
+  "case memory",
+  "own personal",
+  "private to network",
+  "indirect",
+  "cut",
+  "private",
+  "revoke before claim",
+  "revoke during model"
+] as const)(
   "dispatches one organization node with an isolated worker and live revision fence: %s",
   async (scenario) => {
     let revoke: (() => void) | undefined;
+    const sharing = [
+      "case memory",
+      "own personal",
+      "private to network",
+      "indirect",
+      "cut",
+      "private"
+    ].includes(scenario);
+    const network = ["indirect", "cut", "private"].includes(scenario);
+    const personal = ["own personal", "private to network", "private"].includes(scenario);
     const f = await fixture({
+      output: (req) =>
+        sharing && req.task_type === "manager_work_draft"
+          ? {
+              files: [
+                { name: "result.md", content: "Private report only 97531" },
+                {
+                  name: "stars-case.json",
+                  content: JSON.stringify({
+                    situation: "Check supplier",
+                    action: "Audit totals",
+                    outcome: "Discrepancy",
+                    lesson: "Check currency first"
+                  })
+                }
+              ]
+            }
+          : undefined,
       onCall: () => {
         if (scenario === "revoke during model") {
           revoke?.();
@@ -369,7 +406,30 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
         }
       ]
     };
+    if (network)
+      for (const id of ["bridge", "peer"]) {
+        configuration.participants.push({ ...configuration.participants[0]!, id, name: id });
+        configuration.assignments.push({
+          ...configuration.assignments[0]!,
+          id: "job" + id,
+          participant_id: id
+        });
+      }
     const org = orgStore.createOrganization(owner, owner, "dispatch", configuration);
+    const canvas = {
+      nodes: [],
+      viewport: { zoom: 1, x: 0, y: 0 },
+      edges: [
+        { id: "first", from: "p", to: "bridge", kind: "chat" as const, label: "" },
+        { id: "second", from: "peer", to: "bridge", kind: "collaboration" as const, label: "" }
+      ]
+    };
+    if (network)
+      orgStore.saveOrganizationCanvas(org.team_scope, owner, {
+        expected_organization_version: org.version,
+        expected_version: 0,
+        canvas
+      });
     const plan = orgStore.createOrganizationTaskPlan(
       org.team_scope,
       owner,
@@ -378,7 +438,10 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
         client_request_id: "dispatch-plan",
         expected_version: org.version,
         title: "Research",
-        nodes: nodes.map((node) => ({ ...node, assignment_id: "a" }))
+        nodes: nodes.map((node) => ({
+          ...node,
+          assignment_id: network && node.id === "independent" ? "jobpeer" : "a"
+        }))
       },
       validateOrganizationTaskPlan
     );
@@ -415,7 +478,16 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
         expected_organization_version: org.version,
         node_id: "brief",
         acknowledge_cost: true,
-        confirm: true
+        confirm: true,
+        ...(sharing
+          ? {
+              communication: {
+                experience: personal ? "personal" : "network",
+                recipient_assignment_ids: [],
+                inbox_sequences: []
+              }
+            }
+          : {})
       };
       const dispatch = (body: typeof payload = payload) =>
         app.inject({ method: "POST", url, payload: body });
@@ -441,6 +513,53 @@ it.each(["complete", "revoke before claim", "revoke during model"] as const)(
       if (scenario === "revoke before claim") revoke();
       await f.coordinator.execute(receipt.work_id, owner);
       const work = f.store.get(receipt.work_id, owner)!;
+      if (sharing) {
+        expect(work.status, work.error_code ?? "").toBe("completed");
+        expect(work.dag_binding?.organization_communication?.experience).toBe(
+          personal ? "personal" : "network"
+        );
+        expect(
+          (
+            await dispatch({
+              ...payload,
+              communication: {
+                experience: personal ? "network" : "personal",
+                recipient_assignment_ids: [],
+                inbox_sequences: []
+              }
+            })
+          ).statusCode
+        ).toBe(409);
+        const second = await dispatch({
+          ...payload,
+          communication: {
+            experience: scenario === "own personal" ? "personal" : "network",
+            recipient_assignment_ids: [],
+            inbox_sequences: []
+          },
+          node_id: "independent",
+          expected_graph_version: f.dag.get(graph.id, owner)!.version
+        });
+        expect(second.statusCode, second.body).toBe(200);
+        if (scenario === "cut")
+          orgStore.saveOrganizationCanvas(org.team_scope, owner, {
+            expected_organization_version: org.version,
+            expected_version: 1,
+            canvas: { ...canvas, edges: canvas.edges.slice(1) }
+          });
+        await f.coordinator.execute(second.json<{ work_id: string }>().work_id, owner);
+        const turn = f.calls.filter((c) => c.task_type === "manager_work_draft")[1]!;
+        expect(JSON.stringify(turn.messages).includes("Check currency first")).toBe(
+          scenario === "case memory" || scenario === "own personal" || scenario === "indirect"
+        );
+        if (scenario === "indirect")
+          expect(JSON.stringify(turn.messages[1]?.content)).toContain("hops");
+        expect(JSON.stringify(turn.messages)).not.toContain("Private report only 97531");
+        expect(
+          JSON.stringify(f.calls.filter((c) => c.task_type === "manager_work_plan"))
+        ).not.toContain("Check currency first");
+        return;
+      }
       if (scenario === "complete") {
         expect(work.status).toBe("completed");
         expect(f.calls).toHaveLength(3);

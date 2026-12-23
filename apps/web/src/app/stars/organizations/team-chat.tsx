@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { parseStarsCase } from "@cosmora/contracts/stars-organization-messages";
+import { createSkillOnce, SkillApiError } from "../../skills/skill-client";
 import { WorkspaceIcon } from "../../workspace-icons";
 import type {
   OrganizationMemoryPage,
@@ -18,6 +20,73 @@ import type { AssignmentView } from "./organization-editor";
 type View = StarsOrganization & { assignments: AssignmentView[] };
 import { roomMessages, type ChatRoom } from "./chat-room";
 export { roomMessages, type ChatRoom };
+function ExperienceCard({ work }: { work: ManagerWork }) {
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState("");
+  const [problem, setProblem] = useState("");
+  const visibility = work.dag_binding?.organization_communication?.experience;
+  if (!visibility || work.status !== "completed" || work.review?.verdict !== "PASS") return null;
+  const raw = work.draft?.files.find((f) => f.name === "stars-case.json")?.content;
+  const entry = raw && parseStarsCase(raw);
+  if (!entry) return <p className="description">Агент не сохранил кейс.</p>;
+  const saveLesson = async () => {
+    if (!entry || saving || saved) return;
+    setSaving(true);
+    setProblem("");
+    try {
+      const result = await createSkillOnce(
+        {
+          name: entry.situation.trim().slice(0, 80),
+          summary: "Из опыта Stars · проверьте применимость к новой задаче",
+          instructions: entry.lesson.trim()
+        },
+        work.id
+      );
+      setSaved(result.skill.name);
+    } catch (e) {
+      setProblem(
+        e instanceof SkillApiError
+          ? e.message
+          : "Не удалось подтвердить сохранение. Проверьте библиотеку."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <details className="body19">
+      <summary>Опыт · {visibility === "network" ? "по связям" : "личный"}</summary>
+      <p>
+        <b>Ситуация</b> {entry.situation}
+      </p>
+      <p>
+        <b>Действие</b> {entry.action}
+      </p>
+      <p>
+        <b>Итог</b> {entry.outcome}
+      </p>
+      <p>
+        <b>Вывод агента</b> {entry.lesson}
+      </p>
+      {saved ? (
+        <p role="status">В личных инструментах · {saved}</p>
+      ) : (
+        <>
+          <p>В личный навык попадут название ситуации и вывод. Проверьте их перед сохранением.</p>
+          <button
+            className="inline-link"
+            type="button"
+            disabled={saving}
+            onClick={() => void saveLesson()}
+          >
+            Сохранить вывод как навык
+          </button>
+          {problem && <p role="alert">{problem}</p>}
+        </>
+      )}
+    </details>
+  );
+}
 const enc = encodeURIComponent;
 const workLabels: Record<ManagerWork["status"], string> = {
   queued: "В очереди",
@@ -82,6 +151,7 @@ export function TeamChat({
   const [open, setOpen] = useState(false);
   useEffect(() => {
     setAck(false);
+    setExperience("off");
     setAnswer(replyRoom.current === keyRoom);
     replyRoom.current = "";
     setNotes(null);
@@ -93,6 +163,7 @@ export function TeamChat({
 
   const [projects, setProjects] = useState<Array<{ id: string; title: string }>>([]);
   const [project, setProject] = useState("");
+  const [experience, setExperience] = useState<"off" | "personal" | "network">("off");
   const [answer, setAnswer] = useState(false);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -191,16 +262,17 @@ export function TeamChat({
   useEffect(() => {
     const controller = new AbortController();
     life.current = controller;
-    void refresh(controller.signal).catch(fail);
-    void membershipRequest<{ items: Array<{ id: string; title: string }> }>(
+    // The polling effect performs the initial read and ignores cancelled requests.
+    void membershipRequest<{ items: Array<{ id: string; title: string; status: string }> }>(
       "/api/v1/projects",
       controller.signal
     )
       .then((p) => {
         if (!controller.signal.aborted) {
-          setProjects(p.items);
+          const activeProjects = p.items.filter((p) => p.status === "ACTIVE");
+          setProjects(activeProjects);
           const saved = sessionStorage.getItem("stars-chat-project:" + organization.team_scope);
-          if (p.items.some((item) => item.id === saved)) setProject(saved!);
+          if (activeProjects.some((item) => item.id === saved)) setProject(saved!);
         }
       })
       .catch((error) => {
@@ -357,6 +429,7 @@ export function TeamChat({
             acknowledge_cost: true,
             confirm: true,
             communication: {
+              ...(experience !== "off" ? { experience } : {}),
               recipient_assignment_ids: recipients,
               inbox_sequences: inbox.map((m) => m.sequence)
             }
@@ -661,6 +734,7 @@ export function TeamChat({
                           {name(agent)}
                           <span>{workLabels[work.status]}</span>
                         </div>
+                        <ExperienceCard work={work} />
                         {work.status === "completed" && work.draft ? (
                           work.draft.files
                             .filter((f) => /\.(md|txt)$/.test(f.name))
@@ -745,6 +819,7 @@ export function TeamChat({
                       aria-label="Проект для ответа агента"
                       value={project}
                       onChange={(e) => {
+                        setExperience("off");
                         setProject(e.target.value);
                         sessionStorage.setItem(
                           "stars-chat-project:" + organization.team_scope,
@@ -754,7 +829,9 @@ export function TeamChat({
                       }}
                       required
                     >
-                      <option value="">Выберите проект</option>
+                      <option value="">
+                        {projects.length ? "Выберите проект" : "Нет активных проектов"}
+                      </option>
                       {projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.title}
@@ -762,6 +839,42 @@ export function TeamChat({
                       ))}
                     </select>
                   </label>
+                  {!projects.length && (
+                    <p className="description">
+                      Для ответа агента нужен активный проект. Откройте проект и отправьте первое
+                      сообщение.
+                    </p>
+                  )}
+                  <label>
+                    Опыт агентов
+                    <select
+                      aria-label="Опыт агентов"
+                      value={experience}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setAck(false);
+                        setExperience(
+                          e.target.value === "network"
+                            ? "network"
+                            : e.target.value === "personal"
+                              ? "personal"
+                              : "off"
+                        );
+                      }}
+                    >
+                      <option value="off">Без кейсов</option>
+                      {room.kind !== "pair" && <option value="personal">Личный опыт</option>}
+                      <option value="network">Обмен по связям</option>
+                    </select>
+                  </label>
+                  {experience !== "off" && (
+                    <p className="description">
+                      {experience === "network"
+                        ? "Общие кейсы доступны по прямым и косвенным связям внутри проекта."
+                        : "Агент сможет вспомнить свои кейсы и записать новый для себя."}{" "}
+                      Модель получит до трёх кейсов.
+                    </p>
+                  )}
                   <label>
                     <input
                       type="checkbox"

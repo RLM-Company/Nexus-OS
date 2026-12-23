@@ -75,7 +75,34 @@ export type OrganizationMessage = {
 };
 /** Owner-selected inbox and direct outbound audience for one Work dispatch. */
 export type OrganizationCommunicationGrant = {
+  experience?: "personal" | "network";
   recipient_assignment_ids: string[];
   inbox_sequences: number[];
 };
 export type OrganizationMessagePage = { items: OrganizationMessage[]; next_cursor: number | null };
+
+export type StarsCase = { situation: string; action: string; outcome: string; lesson: string };
+export function parseStarsCase(raw: string): StarsCase | null {
+  if (raw.length > 2500) return null;
+  try {
+    const obj: unknown = JSON.parse(raw);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) || Object.keys(obj).length !== 4)
+      return null;
+    const fields = ["situation", "action", "outcome", "lesson"] as const;
+    for (const key of fields) {
+      const v = (obj as Record<string, unknown>)[key];
+      if (
+        typeof v !== "string" ||
+        !v.trim() ||
+        v.length > 360 ||
+        /[\p{Cc}\p{Cf}]|https?:\/\/|\S+@\S+|(?:sk-|github_pat_|ghp_)\S{8,}|(?:password|token|пароль|токен|api[_ -]?key)\s*[:=]|bearer\s+/iu.test(
+          v
+        )
+      )
+        return null;
+    }
+    return obj as StarsCase;
+  } catch {
+    return null;
+  }
+}

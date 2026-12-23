@@ -423,7 +423,22 @@ export class WorkDagCoordinator {
       })
     )
       throw new WorkDagConflict("ORGANIZATION_OUTBOX_INVALID");
+    if (
+      communication.experience &&
+      ((communication.experience === "personal" && recipientIds.length > 0) ||
+        quality ||
+        revision ||
+        initiative ||
+        meetingTurn ||
+        management ||
+        creation ||
+        delegatedBy ||
+        parallelBinding ||
+        replySequence !== undefined)
+    )
+      throw new WorkDagConflict("ORGANIZATION_COMMUNICATION_CONFLICT");
     const grant: OrganizationCommunicationGrant = {
+      ...(communication.experience ? { experience: communication.experience } : {}),
       recipient_assignment_ids: [...recipientIds].sort(),
       inbox_sequences: [...inboxSequences].sort((a, b) => a - b)
     };
