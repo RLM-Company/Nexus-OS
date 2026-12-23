@@ -200,6 +200,50 @@ describe("versioned personal Skills in ordinary chat", () => {
     expect(requests).toHaveLength(2);
     expect(store.skills.get(chat, LOCAL_OWNER_ID).items).toHaveLength(0);
   });
+  it("checks the frozen revision against observable criteria and only suggests an edit on repeated misses", async () => {
+    const chat = seed();
+    const skill = skills.create(
+      LOCAL_OWNER_ID,
+      draft("Ответь списком.\nОбязательно включи «Проверено»")
+    );
+    const read = (id = chat) =>
+      app.inject({ method: "GET", url: "/api/v1/owner-skills/insights/" + id });
+    await write(chat, [{ skill_id: skill.id, version: 1 }]);
+    await fixture("Разбери товар", "Проверено. Отдельная запись 98432.", chat);
+    expect((await read()).json()).toMatchObject({
+      items: [{ uses: 1, passed: 0, addition: null }]
+    });
+    await fixture("Сводка по товарам", "Проверено. Нет списка.", chat);
+    await fixture("Дай перечень", "- Проверено", chat);
+    await fixture("Создай скилл", "Отказ", chat);
+    const res = await read();
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({
+      items: [{ uses: 3, passed: 1, issue: { label: "Нет списка", count: 2 }, version: 1 }]
+    });
+    expect(res.body).toContain("Самопроверка.");
+    expect(res.body).not.toContain("98432");
+    expect(res.body).not.toContain("Проверено");
+    expect(skills.get(LOCAL_OWNER_ID, skill.id).skill.current_version).toBe(1);
+    skills.update(LOCAL_OWNER_ID, skill.id, 1, draft("Отвечай кратко."));
+    await write(chat, [{ skill_id: skill.id, version: 2 }], 1);
+    await fixture("Подробнее", "Текст.", chat);
+    const stats = (await read()).json<{ items: { version: number }[] }>();
+    expect(stats.items.find((i) => i.version === 1)).toMatchObject({
+      uses: 3,
+      passed: 1,
+      addition: null
+    });
+    expect(stats.items.find((i) => i.version === 2)).toMatchObject({
+      uses: 1,
+      passed: null,
+      addition: null
+    });
+    expect((await read(seed("other"))).statusCode).toBe(404);
+    db.sqlite.prepare("update general_chats set confidential=1 where id=?").run(chat);
+    expect((await read()).json()).toEqual({ items: [] });
+    expect(requests).toHaveLength(5);
+  });
   it("does not promote instructions from unsolicited output, credentials or clarification", async () => {
     const a = await fixture(
       "Создай скилл",

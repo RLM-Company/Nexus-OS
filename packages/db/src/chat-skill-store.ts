@@ -139,6 +139,32 @@ export class ChatSkillStore {
       project: string | null;
     }>;
   }
+  /** Only single-skill turns can be attributed. Bound the read before loading message bodies. */
+  reviewSamples(chatId: string, owner: string) {
+    this.assertChat(chatId, owner);
+    return this.sql
+      .prepare(
+        `
+      WITH recent AS MATERIALIZED (
+        SELECT r.id FROM general_chat_runs r JOIN general_chats c ON c.id=r.chat_id
+        WHERE c.id=? AND c.owner_id=? AND c.confidential=0 AND c.project_id IS NULL
+          AND r.status='succeeded' ORDER BY r.rowid DESC LIMIT 40
+      )
+      SELECT substr(u.content,1,512) AS question,a.content AS answer,s.skills_json AS skills
+      FROM recent r JOIN chat_run_skill_snapshots s ON s.run_id=r.id
+      JOIN general_chat_messages u ON u.run_id=r.id AND u.role='user'
+      JOIN general_chat_messages a ON a.run_id=r.id AND a.role='assistant'
+      WHERE json_array_length(s.skills_json)=1 AND length(a.content) BETWEEN 1 AND 20000
+        AND u.status='completed' AND a.status='completed' AND u.chat_id=? AND a.chat_id=?
+        AND u.attachments_json='[]' AND u.web_search=0 AND u.text_action_json IS NULL
+    `
+      )
+      .all(chatId, owner, chatId, chatId) as unknown as Array<{
+      question: string;
+      answer: string;
+      skills: string;
+    }>;
+  }
   matchesTask(runId: string, owner: string, refs: ChatSkillReference[] = []) {
     const pinned = this.forRun(runId, owner)?.items.filter((item) => item.scope === "task") ?? [];
     return (

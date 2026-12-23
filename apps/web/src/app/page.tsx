@@ -862,7 +862,9 @@ export default function Home() {
       !activeLocalChat?.project_id &&
       !privateChatDraft &&
       attachmentOwner !== "pending",
-    localChatMessages
+    localChatMessages,
+    draft,
+    activeLocalChatId
   );
   const saveBrowserDraft = useBrowserComposerDraft(() => {
     if (
@@ -2377,6 +2379,7 @@ export default function Home() {
           }
           if (searchMessage === undefined && voiceContent === undefined)
             tools.accepted(
+              accepted.chat.id,
               accepted.run_id,
               content,
               !submitted.files.length && !actions.web_search && !actions.text_action

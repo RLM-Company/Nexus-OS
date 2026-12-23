@@ -16,6 +16,7 @@
   min-width: 0;
 }
 .personal small {
+  white-space: nowrap;
   margin-left: auto;
   color: var(--muted);
   font-size: 12px;
@@ -62,7 +63,7 @@
   font-size: 16px;
 }
 .results {
-  max-height: 144px;
+  max-height: 114px;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -152,4 +153,22 @@
   border-top: 0;
   margin-top: 0;
   padding-top: 0;
+}
+
+.body .recommended {
+  padding: 0 6px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.suggestion {
+  display: grid;
+  gap: 6px;
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: 8px;
+  margin-block: 5px;
+}
+.personal .suggestion button {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
 }

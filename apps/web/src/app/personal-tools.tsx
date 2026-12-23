@@ -1,13 +1,52 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { skillCommand } from "@cosmora/contracts/chat-skills";
-import { skillApi } from "./skills/skill-client";
+import { suggestTools, type Insight } from "./tool-suggestions";
+import { skillApi, writeSkillVersion, SkillApiError } from "./skills/skill-client";
 import type { Skill, Detail } from "./skills/skill-model";
 import { WorkspaceIcon } from "./workspace-icons";
 import styles from "./personal-tools.module.css";
 
 type Turn = { run_id: string | null; role: string; status: string };
-type Learning = { scope: string; explicit: boolean };
+type Learning = { scope: string; explicit: boolean; chat: string };
+type Receipt = { run: string; chat: string; until: number };
+// Only explicit requests waiting for the assistant. Never store drafts or replay a chat POST.
+function outstanding(owner: string, add?: Receipt, remove?: string): Receipt[] {
+  if (owner === "pending" || owner === "memory") return [];
+  try {
+    const key = "kosmora:pending-skill:v1:" + owner;
+    const raw: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    const entries: unknown[] = Array.isArray(raw) ? raw : [];
+    const list: Receipt[] = [];
+    for (const entry of entries.slice(-8)) {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        !("run" in entry) ||
+        !("chat" in entry) ||
+        !("until" in entry)
+      )
+        continue;
+      const { run, chat, until } = entry;
+      if (
+        typeof run === "string" &&
+        typeof chat === "string" &&
+        typeof until === "number" &&
+        until > Date.now() &&
+        run !== remove &&
+        run !== add?.run
+      )
+        list.push({ run, chat, until });
+    }
+    if (add) list.push(add);
+    const latest = list.slice(-8);
+    if (latest.length) sessionStorage.setItem(key, JSON.stringify(latest));
+    else sessionStorage.removeItem(key);
+    return latest;
+  } catch {
+    return [];
+  }
+}
 type Result = { status: string; skill?: Skill };
 function preference(key: string) {
   try {
@@ -20,7 +59,9 @@ export function usePersonalTools(
   owner: string,
   scope: string,
   eligible: boolean,
-  turns: readonly Turn[]
+  turns: readonly Turn[],
+  draft: string,
+  chatId: string | null
 ) {
   const [selection, setSelection] = useState<{ scope: string; items: Skill[] }>({
     scope: "",
@@ -37,14 +78,23 @@ export function usePersonalTools(
   const auto = setting.key === key && setting.value && eligible;
   const notice = message.scope === scope ? message.text : "";
   useEffect(() => {
+    if (!chatId || !eligible) return;
+    for (const entry of outstanding(owner)) {
+      if (entry.chat === chatId)
+        pending.current.set(entry.run, { scope, explicit: true, chat: chatId });
+    }
+  }, [chatId, scope, owner, eligible]);
+  useEffect(() => {
     for (const [id, job] of pending.current) {
       if (job.scope !== scope || !eligible || (!job.explicit && !auto)) {
         pending.current.delete(id);
         continue;
       }
+      if (job.chat !== chatId) continue;
       const response = turns.find((t) => t.run_id === id && t.role === "assistant");
       if (!response || ["pending", "streaming"].includes(response.status)) continue;
       pending.current.delete(id);
+      if (job.explicit) outstanding(owner, undefined, id);
       if (response.status !== "completed") continue;
       void skillApi<Result>("/learn", "POST", { run_id: id, explicit: job.explicit })
         .then((result) => {
@@ -74,9 +124,12 @@ export function usePersonalTools(
           });
         });
     }
-  }, [turns, scope, eligible, auto]);
+  }, [turns, scope, eligible, auto, owner, chatId]);
   return {
     selected,
+    scope,
+    draft,
+    chatId,
     auto,
     eligible,
     notice,
@@ -97,7 +150,7 @@ export function usePersonalTools(
         setMessage({ scope, text: "Настройка действует до перезагрузки." });
       }
     },
-    accepted: (id: string, content: string, allowed: boolean) => {
+    accepted: (chat: string, id: string, content: string, allowed: boolean) => {
       setSelection({ scope, items: [] });
       const explicit = skillCommand(content);
       if (!eligible || !allowed) {
@@ -109,7 +162,8 @@ export function usePersonalTools(
         return;
       }
       if (!explicit && (!auto || !turns.some((t) => t.role === "user"))) return;
-      pending.current.set(id, { scope, explicit });
+      if (explicit) outstanding(owner, { run: id, chat, until: Date.now() + 30 * 60_000 });
+      pending.current.set(id, { scope, explicit, chat });
     }
   };
 }
@@ -147,6 +201,27 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
   const [items, setItems] = useState<Skill[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [reports, setReports] = useState<Insight[]>([]);
+  const [unavailable, setUnavailable] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState("");
+  useEffect(() => {
+    if (!expanded || !tools.chatId || !tools.eligible) return;
+    let active = true;
+    void skillApi<{ items: Insight[] }>("/insights/" + encodeURIComponent(tools.chatId))
+      .then((r) => {
+        if (active) {
+          setReports(r.items);
+          setUnavailable(false);
+        }
+      })
+      .catch(() => {
+        if (active) setUnavailable(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [expanded, tools.chatId, tools.eligible]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -165,6 +240,7 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
     };
   }, []);
   const view = async (s: Skill) => {
+    setSaved("");
     if (detail?.skill.id === s.id) {
       setDetail(null);
       return;
@@ -185,11 +261,50 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
       setLoading(false);
     }
   };
-  const visible =
-    items?.filter((s) =>
-      (s.name + " " + s.summary).toLowerCase().includes(query.trim().toLowerCase())
-    ) ?? [];
+  const suggestions = query.trim() ? [] : suggestTools(tools.draft, items ?? [], reports);
+  const ranked = [
+    ...suggestions.map((v) => v.skill),
+    ...(items ?? []).filter((s) => !suggestions.some((v) => v.skill.id === s.id))
+  ];
+  const visible = ranked.filter((s) =>
+    (s.name + " " + s.summary).toLowerCase().includes(query.trim().toLowerCase())
+  );
   const chosen = detail && tools.selected.some((s) => s.id === detail.skill.id);
+  const stats = detail ? reports.filter((r) => r.skill_id === detail.skill.id) : [];
+  const current = stats.find((r) => r.version === detail?.skill.current_version);
+  const previous = stats.find((r) => r.version === (detail?.skill.current_version ?? 0) - 1);
+  const rule = detail?.versions.find((v) => v.version === detail.skill.current_version);
+  const improve = async () => {
+    if (!detail || !current?.addition || !rule || saving) return;
+    setSaving(true);
+    setError("");
+    setSaved("");
+    try {
+      const updated = await writeSkillVersion(detail.skill.id, rule.version, {
+        name: rule.name,
+        summary: rule.summary,
+        instructions: rule.instructions + "\n" + current.addition
+      });
+      setItems(
+        (before) => before?.map((s) => (s.id === updated.skill.id ? updated.skill : s)) ?? null
+      );
+      setDetail(updated);
+      if (chosen) tools.toggle(detail.skill);
+      setSaved(
+        "Сохранена v" +
+          updated.skill.current_version +
+          ". Выберите её для следующего запроса. Восстановить прежнюю версию можно в управлении навыками."
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof SkillApiError
+          ? cause.message
+          : "Не удалось подтвердить обновление. Проверьте версии в библиотеке."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <section className={styles.personal} aria-label="Мои инструменты">
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -228,12 +343,17 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
                   }}
                 />
               )}
+              {suggestions.length > 0 && (
+                <strong className={styles.recommended}>
+                  Рекомендации · {suggestions.length} из {items?.length}
+                </strong>
+              )}
               <div className={styles.results}>
                 {visible.map((s) => (
                   <button
                     type="button"
                     key={s.id}
-                    disabled={loading}
+                    disabled={loading || saving}
                     onClick={() => void view(s)}
                     aria-expanded={detail?.skill.id === s.id}
                   >
@@ -241,7 +361,10 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
                       name={tools.selected.some((v) => v.id === s.id) ? "close" : "documents"}
                     />
                     <span>{s.name}</span>
-                    <small>v{s.current_version}</small>
+                    <small>
+                      {suggestions.some((v) => v.skill.id === s.id) ? "Совет · " : ""}v
+                      {s.current_version}
+                    </small>
                   </button>
                 ))}
                 {!visible.length && <p>Ничего не найдено</p>}
@@ -252,10 +375,44 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
                 <div className={styles.preview}>
                   <strong>{detail.skill.name}</strong>
                   <p>{detail.skill.summary}</p>
-                  <pre>{detail.versions[0]?.instructions}</pre>
+                  {suggestions.some((v) => v.skill.id === detail.skill.id) && (
+                    <p>{suggestions.find((v) => v.skill.id === detail.skill.id)?.reason}</p>
+                  )}
+                  <pre>{rule?.instructions}</pre>
+                  {unavailable ? (
+                    <p>Статистика чата недоступна.</p>
+                  ) : (
+                    <>
+                      {[current, previous].map(
+                        (r) =>
+                          r && (
+                            <p key={r.version}>
+                              v{r.version} ·{" "}
+                              {r.passed === null
+                                ? "Нет измеримых условий"
+                                : "Условия выполнены в " + r.passed + " из " + r.uses + " ответов"}
+                              {r.issue && " · " + r.issue.label + " (" + r.issue.count + ")"}
+                            </p>
+                          )
+                      )}
+                      {stats.length > 0 && (
+                        <p>Только ответы с одним навыком в этом чате. Факты не проверялись.</p>
+                      )}
+                      {current?.addition && (
+                        <div className={styles.suggestion}>
+                          <strong>Предлагаем добавить</strong>
+                          <p>{current.addition}</p>
+                          <button type="button" disabled={saving} onClick={() => void improve()}>
+                            {saving ? "Сохранение…" : "Сохранить как v" + (current.version + 1)}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {saved && <p role="status">{saved}</p>}
                   <button
                     type="button"
-                    disabled={!chosen && tools.selected.length >= 3}
+                    disabled={saving || (!chosen && tools.selected.length >= 3)}
                     onClick={() => tools.toggle(detail.skill)}
                   >
                     {chosen

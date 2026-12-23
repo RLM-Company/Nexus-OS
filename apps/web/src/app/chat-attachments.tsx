@@ -251,6 +251,7 @@ export function ChatAttachmentPicker({
           )}
           {personal && onComposeSkill && (
             <PersonalMenu
+              key={personal.scope}
               tools={personal}
               compose={() => {
                 setOpen(false);

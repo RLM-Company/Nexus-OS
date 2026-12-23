@@ -100,3 +100,131 @@ test("repeated work produces a reusable private tool, without a separate chat ru
   await expect(personal.locator("pre")).not.toContainText(secret);
   expect(sends).toHaveLength(1);
 });
+
+for (const width of [1440, 390])
+  test(
+    "suggest and preview a revision after two measured misses at " + width,
+    async ({ page, request }, info) => {
+      const name = "Сравнение поставщиков " + randomUUID().slice(0, 6);
+      const created = await request.post("/api/v1/owner-skills", {
+        data: { name, summary: "Сравнение условий", instructions: "Ответь списком." }
+      });
+      expect(created.status()).toBe(201);
+      const { id } = (await created.json()) as { id: string };
+      let chatId = "";
+      for (const product of ["чай", "кофе"]) {
+        const response = await request.post(
+          chatId ? "/api/v1/chats/" + chatId + "/messages" : "/api/v1/chats",
+          {
+            data: {
+              ...(chatId ? { content: product } : { initial_message: product }),
+              client_message_id: randomUUID(),
+              task_skills: [{ skill_id: id, version: 1 }]
+            }
+          }
+        );
+        expect(response.ok()).toBeTruthy();
+        const accepted = (await response.json()) as { chat: { id: string }; stream_url: string };
+        chatId = accepted.chat.id;
+        expect(await (await request.get(accepted.stream_url)).text()).toContain(
+          "event: run.completed"
+        );
+      }
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+      await page.goto("/?chat=" + chatId);
+      await expect(page.locator(".topbar h1")).toContainText("чай");
+      const input = page.locator("#task");
+      await input.fill("Сравни поставщиков");
+      await page.getByRole("button", { name: "Добавить в чат" }).click();
+      const personal = page.getByRole("region", { name: "Мои инструменты" });
+      await personal.getByRole("button", { name: /Мои инструменты/ }).click();
+      const choice = personal.getByRole("button", { name: new RegExp(name) });
+      await expect(choice).toContainText("Совет");
+      await choice.click();
+      await expect(personal.getByText(/Условия выполнены в 0 из 2/)).toBeVisible();
+      const save = personal.getByRole("button", { name: "Сохранить как v2" });
+      await save.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath("insights-" + width + ".png"),
+        animations: "disabled"
+      });
+      await save.click();
+      await expect(personal.getByText(/Сохранена v2/)).toBeVisible();
+      const updated = (await (await request.get("/api/v1/owner-skills/" + id)).json()) as {
+        versions: { instructions: string }[];
+      };
+      expect(updated.versions).toHaveLength(2);
+      expect(updated.versions[0]!.instructions).toContain("Самопроверка.");
+      expect(updated.versions[1]!.instructions).toBe("Ответь списком.");
+      await personal.getByRole("button", { name: "Применить к следующему запросу" }).click();
+      await page.keyboard.press("Escape");
+      const next = page.waitForRequest(
+        (r) => r.method() === "POST" && r.url().endsWith("/messages")
+      );
+      await input.press("Enter");
+      expect((await next).postDataJSON()).toMatchObject({
+        task_skills: [{ skill_id: id, version: 2 }]
+      });
+    }
+  );
+
+test("reopening the current chat after a lost stream finishes an explicit skill request once", async ({
+  page
+}) => {
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  await page.goto("/");
+  const input = page.locator("#task");
+  await expect(input).toBeEnabled();
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/(?:chats|learn)$/.test(r.url()))
+      posts.push(new URL(r.url()).pathname);
+  });
+  let done!: () => void;
+  const terminal = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/api/v1/chat-runs/*/events",
+    async (route) => {
+      const stream = await route.fetch();
+      expect(await stream.text()).toContain("event: run.completed");
+      done();
+      await hold;
+      await route.abort().catch(() => undefined);
+    },
+    { times: 1 }
+  );
+  await input.fill("Создай навык оценки сметы");
+  await input.press("Enter");
+  await terminal;
+  await expect(page).toHaveURL(/chat=/);
+  const marker = await page.evaluate(() =>
+    Object.keys(sessionStorage)
+      .filter((k) => k.startsWith("kosmora:pending-skill:"))
+      .map((k) => sessionStorage.getItem(k))
+  );
+  expect(marker).toHaveLength(1);
+  expect(marker[0]).not.toContain("сметы");
+  const learnt = page.waitForResponse((r) => r.url().endsWith("/owner-skills/learn"), {
+    timeout: 35000
+  });
+  try {
+    await page.reload();
+  } finally {
+    release();
+  }
+  expect((await learnt).ok()).toBeTruthy();
+  await expect(page.getByRole("button", { name: "Скрыть уведомление о навыке" })).toBeVisible();
+  expect(posts).toEqual(["/api/v1/chats", "/api/v1/owner-skills/learn"]);
+  expect(
+    await page.evaluate(() =>
+      Object.keys(sessionStorage).filter((k) => k.startsWith("kosmora:pending-skill:"))
+    )
+  ).toEqual([]);
+});

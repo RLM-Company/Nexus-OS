@@ -1,9 +1,15 @@
+import { skillInsights } from "./skill-insights.js";
 import { learnTool } from "./learned-chat-tools.js";
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { IdentityContext } from "@cosmora/contracts";
-import { OwnerSkillError, type OwnerSkillStore, type GeneralChatStore } from "@cosmora/db";
+import {
+  ChatSkillError,
+  OwnerSkillError,
+  type OwnerSkillStore,
+  type GeneralChatStore
+} from "@cosmora/db";
 import {
   AcceptSkillCorrectionSchema,
   SkillCorrectionProposalSchema,
@@ -87,6 +93,25 @@ export function registerOwnerSkillRoutes(
             request.body.explicit
           );
         } catch (e) {
+          return handle(reply, e);
+        }
+      }
+    );
+  if (chats)
+    app.get<{ Params: { chatId: string } }>(
+      base + "/insights/:chatId",
+      { schema: { params: Type.Object({ chatId: id }) } },
+      (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const identity = identityFor(request);
+        if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+          return reply.code(403).send({ error: { code: "OWNER_ONLY" } });
+        try {
+          const samples = chats.skills.reviewSamples(request.params.chatId, identity.owner_id);
+          return { items: skillInsights(samples, store, identity.owner_id) };
+        } catch (e) {
+          if (e instanceof ChatSkillError)
+            return reply.code(e.status).send({ error: { code: "NOT_FOUND" } });
           return handle(reply, e);
         }
       }
