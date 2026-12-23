@@ -1,5 +1,6 @@
 "use client";
 
+import { ownerTrackRecord, rankExecutors } from "@cosmora/core/stars-browser";
 import { useEffect, useRef, useState } from "react";
 import type {
   OrganizationTaskPlanInput,
@@ -61,6 +62,7 @@ export function OrganizationTasks({
   disabled: boolean;
   onAccessLost: () => void;
 }) {
+  const [compare, setCompare] = useState("");
   const [title, setTitle] = useState("");
   const [nodes, setNodes] = useState<Node[]>([]);
   const [plans, setPlans] = useState<OrganizationTaskPlanPage>({ items: [], next_cursor: null });
@@ -319,6 +321,15 @@ export function OrganizationTasks({
         )
     );
   };
+  const selectedNode = nodes.find((n) => n.id === compare);
+  const shortlist = selectedNode
+    ? rankExecutors(
+        organization,
+        selectedNode.title + " " + selectedNode.goal,
+        ownerTrackRecord(organization, plans.items),
+        nodes.filter((n) => n.id !== compare)
+      ).slice(0, 3)
+    : [];
   return (
     <section className={styles.panel} aria-label="Поручения организации">
       <h2>Новый план</h2>
@@ -385,6 +396,57 @@ export function OrganizationTasks({
                 ))}
               </select>
             </label>
+            <button
+              type="button"
+              aria-expanded={compare === node.id}
+              onClick={() => setCompare(compare === node.id ? "" : node.id)}
+            >
+              {compare === node.id ? "Скрыть сравнение" : "Подобрать исполнителя"}
+            </button>
+            {compare === node.id && (
+              <div aria-label="Сравнение исполнителей" role="group" className={styles.form}>
+                <p className={styles.muted}>
+                  Учитываются профиль, отчёты, принятые владельцем в загруженных планах команды, и
+                  открытые задачи. Отмена не считается неудачей.
+                </p>
+                {!shortlist.length && (
+                  <p>Нет доступных исполнителей с автономностью A2 или выше.</p>
+                )}
+                {shortlist.length > 0 && !shortlist.some((r) => r.fit || r.similar) && (
+                  <p>Совпадений по теме нет. Показаны наименее загруженные агенты.</p>
+                )}
+                {shortlist.map((r) => {
+                  const position = active.find((a) => a.id === r.assignment_id)!;
+                  const name = organization.configuration.participants.find(
+                    (p) => p.id === position.participant_id
+                  )?.name;
+                  return (
+                    <div key={r.assignment_id}>
+                      <b>
+                        {name} · {position.title}
+                      </b>
+                      <p>
+                        Совпадений в профиле {r.fit} · принято {r.accepted}, из них по теме{" "}
+                        {r.similar} · в работе и плане {r.load}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={node.assignment_id === r.assignment_id}
+                        onClick={() =>
+                          setNodes((all) =>
+                            all.map((n) =>
+                              n.id === node.id ? { ...n, assignment_id: r.assignment_id } : n
+                            )
+                          )
+                        }
+                      >
+                        {node.assignment_id === r.assignment_id ? "Выбран" : "Назначить"} · {name}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             <p>Зависимости от предыдущих задач</p>
             {nodes.slice(0, index).map((other) => (
               <label key={other.id}>

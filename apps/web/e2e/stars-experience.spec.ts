@@ -167,3 +167,81 @@ for (const width of [1440, 390])
       expect(versions.find((v) => v.version === 2)?.instructions).toContain(entry.lesson);
     }
   );
+
+for (const width of [1440, 390])
+  test("Stars assignment comparison " + width, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const id = crypto.randomUUID();
+    const people = [
+      ["a", "Лира", "Аналитик"],
+      ["b", "Орион", "Редактор"],
+      ["c", "Альтаир", "Редактор"]
+    ] as const;
+    const seed = await request.post("/api/v1/stars/organizations", {
+      headers: { "idempotency-key": id },
+      data: {
+        client_request_id: id,
+        configuration: {
+          name: "Редакция " + id.slice(0, 5),
+          autonomy: "A3",
+          departments: [{ id: "d", name: "Тексты", parent_id: null, autonomy: "A2" }],
+          participants: people.map(([id, name, role]) => ({
+            id,
+            name,
+            kind: "agent",
+            autonomy: id === "c" ? "A1" : "A2",
+            agent_profile: {
+              function: role,
+              behavior: "Проверяй факты",
+              instructions: "",
+              lifetime: "permanent"
+            }
+          })),
+          assignments: people.map(([id, , title]) => ({
+            id: "job" + id,
+            participant_id: id,
+            department_id: "d",
+            manager_assignment_id: null,
+            role: "executor",
+            title,
+            autonomy: id === "c" ? "A1" : "A2"
+          }))
+        }
+      }
+    });
+    expect(seed.ok(), await seed.text()).toBe(true);
+    const { team_scope } = (await seed.json()) as { team_scope: string };
+    await page.addInitScript(() => localStorage.setItem("stars.intro.18", "1"));
+    await page.goto("/stars/organizations?team=" + encodeURIComponent(team_scope));
+    const tasks = page.locator('[data-destination="tasks"]');
+    await expect(tasks).toBeAttached();
+    if (!(await tasks.isVisible()))
+      await page.getByRole("button", { name: "Разделы Stars", exact: true }).click();
+    await tasks.click();
+    const panel = page.getByRole("region", { name: "Поручения организации" });
+    await panel.getByRole("button", { name: "Добавить задачу" }).click();
+    await panel.getByLabel("Название плана").fill("Выпуск журнала");
+    await panel.getByLabel("Название задачи").fill("Редактура статьи");
+    await panel.getByLabel("Цель задачи").fill("Проверить текст статьи");
+    await panel.getByRole("button", { name: "Подобрать исполнителя" }).click();
+    const compare = panel.getByRole("group", { name: "Сравнение исполнителей" });
+    await expect(compare.locator("b").first()).toHaveText("Орион · Редактор");
+    await expect(compare).not.toContainText("Альтаир");
+    await compare.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: info.outputPath("routing-" + width + ".png"),
+      animations: "disabled"
+    });
+    await compare.getByRole("button", { name: "Назначить · Орион" }).click();
+    await expect(panel.getByLabel("Должность исполнителя")).toHaveValue("jobb");
+    const post = page.waitForResponse(
+      (r) => r.request().method() === "POST" && r.url().endsWith("/task-plans")
+    );
+    await panel.getByRole("button", { name: "Сохранить план поручений" }).click();
+    const saved = await post;
+    expect(saved.ok()).toBe(true);
+    expect(await saved.json()).toMatchObject({
+      execution_enabled: false,
+      nodes: [{ assignment_id: "jobb" }]
+    });
+  });

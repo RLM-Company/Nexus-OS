@@ -1,3 +1,4 @@
+import { completeMeetingBasis } from "@cosmora/contracts";
 import type {
   OrganizationMeeting,
   OrganizationMeetingEvent,
@@ -401,7 +402,7 @@ export function concludeOrganizationMeetingWithResolution(
     receipt.project_id !== origin.project_id ||
     receipt.assignment_id !== origin.assignment_id ||
     receipt.participant_id !== origin.participant_id ||
-    !report.basis.length ||
+    !completeMeetingBasis(meeting.protocol, report.basis) ||
     report.basis.some((id) => !origin.resolution!.basis_ids.includes(id)) ||
     report.tasks.some(
       (task) => !origin.resolution!.candidate_assignment_ids.includes(task.assignment_id)

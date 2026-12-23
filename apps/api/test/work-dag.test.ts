@@ -1233,6 +1233,19 @@ it.each([
     expect(result.statusCode).toBe(200);
     const receipt = result.json<{ graph_id: string; work_ids: string[] }>();
     expect(receipt.work_ids).toHaveLength(2);
+    const history = (scope = org.team_scope, exclude = "other", position = "worker") =>
+      f.store.organizationRoutingRecords(
+        f.project.id,
+        owner,
+        scope,
+        org.version,
+        exclude,
+        new Set([position])
+      );
+    expect(history().map((r) => r.accepted)).toEqual([false, false]);
+    expect(history("other")).toEqual([]);
+    expect(history(org.team_scope, graph.id)).toEqual([]);
+    expect(history(org.team_scope, "other", "outside")).toEqual([]);
     expect((await apply()).json()).toEqual(receipt);
     expect(f.calls).toHaveLength(3);
     expect(f.store.list(f.project.id, owner)).toHaveLength(3);
@@ -1246,6 +1259,9 @@ it.each([
       await f.coordinator.execute(id, owner);
       expect(f.store.get(id, owner)?.status).toBe("completed");
     }
+    expect(history().map((r) => r.accepted)).toEqual([true, true]);
+    f.dag.advance();
+    expect(history().map((r) => r.accepted)).toEqual([true, true]);
     expect(
       f.dag.get(graph.id, owner)?.nodes.find((n) => n.id === "outside")?.attempts
     ).toHaveLength(0);
@@ -3750,6 +3766,8 @@ it.each(["two rounds", "stop", "policy revoke", "critic fail", "expiry", "restar
 it.each([
   "accepted",
   "decision only",
+  "omitted objection",
+  "addressed objection",
   "foreign basis",
   "foreign assignment",
   "critic fail"
@@ -3757,6 +3775,7 @@ it.each([
   "resolves a meeting only through an owner-confirmed grounded manager report: %s",
   async (scenario) => {
     let claimId = "";
+    let objectionId = "";
     const f = await fixture({
       output: (request) => {
         if (request.task_type === "manager_work_draft")
@@ -3767,7 +3786,10 @@ it.each([
                 content: JSON.stringify({
                   action: "resolve",
                   text: "Choose the small release",
-                  basis: [scenario === "foreign basis" ? "unknown" : claimId],
+                  basis: [
+                    scenario === "foreign basis" ? "unknown" : claimId,
+                    ...(scenario === "addressed objection" ? [objectionId] : [])
+                  ],
                   tasks: [
                     {
                       title: "Test release",
@@ -3869,12 +3891,31 @@ it.each([
         text: "A small release reduces risk"
       });
       expect(claim.statusCode).toBe(200);
-      const discussed = claim.json<OrganizationMeeting>();
+      let discussed = claim.json<OrganizationMeeting>();
       claimId = discussed.protocol.claims[0]!.id;
+      if (scenario === "omitted objection" || scenario === "addressed objection") {
+        const response = await post(url + "/events", {
+          client_request_id: "challenge",
+          expected_meeting_version: discussed.version,
+          expected_organization_version: org.version,
+          action: "object",
+          target_claim_id: claimId,
+          weak_point: "Release risk",
+          proposal: "Stage the release"
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        discussed = response.json<OrganizationMeeting>();
+        objectionId = discussed.protocol.objections[0]!.id;
+      }
       versions.expected_meeting_version = discussed.version;
       const admitted = await post(url + "/resolution", versions);
       expect(admitted.statusCode).toBe(200);
       const workId = admitted.json<{ work_id: string }>().work_id;
+      expect(JSON.parse(f.store.get(workId, owner)?.materials?.instructions ?? "{}")).toMatchObject(
+        {
+          routing_advice: [{ assignment_id: "b", accepted: 0 }]
+        }
+      );
       const accept = {
         project_id: f.project.id,
         expected_meeting_version: discussed.version,
@@ -3889,7 +3930,11 @@ it.each([
       expect(orgStore.organizationMeetings(org.team_scope, owner).items[0]?.protocol.status).toBe(
         "open"
       );
-      if (scenario !== "accepted" && scenario !== "decision only") {
+      if (
+        scenario !== "accepted" &&
+        scenario !== "decision only" &&
+        scenario !== "addressed objection"
+      ) {
         expect(f.store.get(workId, owner)?.status).toBe("failed");
         expect(orgStore.organizationMessages(org.team_scope, owner).items).toHaveLength(0);
         return;
@@ -3905,10 +3950,12 @@ it.each([
       expect(accepted.statusCode).toBe(200);
       const resolved = accepted.json<OrganizationMeeting>();
       expect(resolved.protocol.status).toBe("concluded");
-      expect(resolved.protocol.decisions[0]?.basis).toBe(claimId);
+      expect(resolved.protocol.decisions[0]?.basis).toBe(
+        [claimId, objectionId].filter(Boolean).join(" ")
+      );
       expect(resolved.resolution?.receipt.assignment_id).toBe("a");
       expect(resolved.report_status).toBe("recorded_for_manager");
-      expect(Boolean(resolved.resolution?.task_plan)).toBe(scenario === "accepted");
+      expect(Boolean(resolved.resolution?.task_plan)).toBe(accept.prepare_tasks);
       expect(
         orgStore.organizationMessages(org.team_scope, owner).items[0]?.recipients[0]?.assignment_id
       ).toBe("a");

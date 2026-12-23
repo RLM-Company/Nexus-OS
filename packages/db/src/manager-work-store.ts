@@ -9,6 +9,8 @@ import { automationTransaction } from "./project-automation-store.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  completeMeetingBasis,
+  type OrganizationMeetingProtocol,
   WORK_EXECUTION_CONCURRENCY,
   isValidChatAttachments,
   type ChatTextAttachment,
@@ -1388,6 +1390,101 @@ export class ManagerWorkStore {
     );
   }
 
+  /** One indexed lookup batch. Return task topics for local matching only, never work contents. */
+  organizationRoutingRecords(
+    project: string,
+    owner: string,
+    scope: string,
+    version: number,
+    excludeGraph: string,
+    audience: Set<string>
+  ) {
+    const tasks = new Map<
+      string,
+      {
+        graph: string;
+        node: string;
+        attempt: number;
+        assignment_id: string;
+        topic: string;
+        accepted: boolean;
+      }
+    >();
+    if (!audience.size) return [];
+    for (const graph of this.dag.list(project, owner)) {
+      const stage = graph.organization_stage;
+      if (
+        !stage ||
+        stage.team_scope !== scope ||
+        stage.organization_version !== version ||
+        graph.archived_at ||
+        graph.id === excludeGraph ||
+        graph.mode === "cancelled"
+      )
+        continue;
+      for (const node of graph.nodes) {
+        const agent = stage.assignments.find((a) => a.node_id === node.id);
+        const attempt = node.attempts[0];
+        if (
+          !agent ||
+          !audience.has(agent.assignment_id) ||
+          !attempt ||
+          attempt.organization_reassignment ||
+          node.attempts.length !== 1 ||
+          !["running", "completed"].includes(node.status)
+        )
+          continue;
+        tasks.set(attempt.work_id, {
+          graph: graph.id,
+          node: node.id,
+          attempt: attempt.number,
+          assignment_id: agent.assignment_id,
+          topic: node.title + " " + node.goal,
+          accepted: node.status === "completed"
+        });
+      }
+    }
+    if (!tasks.size) return [];
+    const rows = this.sqlite
+      .prepare(
+        `
+      SELECT w.id, json_extract(w.state_json,'$.dag_binding.graph_id') AS graph,
+        json_extract(w.state_json,'$.dag_binding.node_id') AS node,
+        json_extract(w.state_json,'$.dag_binding.attempt') AS attempt,
+        json_extract(w.state_json,'$.status') AS status
+      FROM json_each(?) ids JOIN manager_work w ON w.id=ids.value
+      WHERE w.project_id=? AND w.owner_id=?
+        AND json_extract(w.state_json,'$.dag_binding.organization_delegated_by.work_id') IS NOT NULL
+        AND json_extract(w.state_json,'$.dag_binding.organization_reassignment') IS NULL
+        AND json_extract(w.state_json,'$.dag_binding.organization_dispatch')=1
+        AND json_extract(w.state_json,'$.dag_binding.bound')=1
+        AND (json_extract(w.state_json,'$.status') IN ('queued','running')
+          OR (json_extract(w.state_json,'$.status')='completed'
+            AND json_extract(w.state_json,'$.stage')='done'
+            AND json_extract(w.state_json,'$.review.verdict')='PASS'))`
+      )
+      .all(JSON.stringify([...tasks.keys()]), project, owner);
+    return rows.flatMap((row) => {
+      const task = tasks.get(String(row.id));
+      if (
+        !task ||
+        row.graph !== task.graph ||
+        row.node !== task.node ||
+        row.attempt !== task.attempt ||
+        (task.accepted && row.status !== "completed")
+      )
+        return [];
+      // The verified child can finish before the next DAG reconciliation tick.
+      return [
+        {
+          assignment_id: task.assignment_id,
+          topic: task.topic,
+          accepted: row.status === "completed"
+        }
+      ];
+    });
+  }
+
   organizationSourceCompleted(graph: WorkDag, nodeId: string): boolean {
     const node = graph.nodes.find((n) => n.id === nodeId);
     const attempt = node?.attempts[0];
@@ -1934,6 +2031,10 @@ export class ManagerWorkStore {
         record.tasks.length > 4
       )
         return invalid();
+      const snapshot = JSON.parse(origin.context) as {
+        protocol: OrganizationMeetingProtocol;
+      };
+      if (!completeMeetingBasis(snapshot.protocol, record.basis as string[])) return invalid();
       const tasks: { title: string; goal: string; assignment_id: string }[] = [];
       for (const task of record.tasks as unknown[]) {
         if (

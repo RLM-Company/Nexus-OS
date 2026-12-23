@@ -231,3 +231,16 @@ export type OrganizationMeeting = {
   report_status: "not_delivered" | "recorded_for_manager";
 };
 export type OrganizationMeetingPage = { items: OrganizationMeeting[]; next_cursor: string | null };
+
+/** A manager may not cherry-pick one side of a disputed claim. */
+export function completeMeetingBasis(
+  protocol: Pick<OrganizationMeetingProtocol, "claims" | "objections">,
+  basis: string[]
+) {
+  const ids = new Set(basis);
+  return (
+    ids.size === basis.length &&
+    protocol.claims.some((c) => ids.has(c.id)) &&
+    protocol.objections.every((o) => ids.has(o.target_claim_id) === ids.has(o.id))
+  );
+}

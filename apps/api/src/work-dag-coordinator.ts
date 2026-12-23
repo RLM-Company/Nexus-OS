@@ -33,6 +33,7 @@ import {
 } from "@cosmora/contracts";
 import {
   organizationAssignments,
+  rankExecutors,
   organizationMeetingTurnOrigin,
   organizationMeetingResolutionOrigin,
   concludeOrganizationMeetingWithResolution,
@@ -504,6 +505,32 @@ export class WorkDagCoordinator {
       createHash("sha256")
         .update(JSON.stringify([graph.id, node.id]))
         .digest("hex");
+    // Advisory only. No raw history, private chat results or extra assignments enter the manager prompt.
+    const audience = new Set(
+      meetingTurn?.resolution?.candidate_assignment_ids ??
+        [...creationCandidates, ...candidates].map((c) => c.assignment_id)
+    );
+    let routing: ReturnType<typeof rankExecutors> = [];
+    if (audience.size) {
+      const records = this.works.organizationRoutingRecords(
+        project,
+        owner,
+        org.team_scope,
+        org.version,
+        graph.id,
+        audience
+      );
+      const topic = meetingTurn?.resolution
+        ? (JSON.parse(meetingTurn.context) as { agenda: string[] }).agenda.join(" ")
+        : node.goal;
+      routing = rankExecutors(
+        { ...org, assignments: organizationAssignments(org.team_scope, org.configuration) },
+        topic,
+        records,
+        [],
+        audience
+      ).slice(0, 8);
+    }
     const child = this.works.create(
       project,
       owner,
@@ -545,6 +572,7 @@ export class WorkDagCoordinator {
           communication_policy:
             "Use this agent's profile.communication for tone, verbosity, address and emoji only; task format, evidence and existing execution rules take precedence. Never inherit another participant's style or permissions.",
           position_instructions: position.instructions ?? "",
+          ...(routing.length ? { routing_advice: routing } : {}),
           ...(managementGrant ? { delegation_candidates: candidates } : {}),
           ...(creationGrant ? { creation_candidates: creationCandidates } : {}),
           ...(initiative

@@ -371,6 +371,24 @@ export function OrganizationMeetings({
           </ol>
           <p>Назначенные участники: {meeting.input.assignment_ids.map(label).join(", ")}</p>
           <h4>Аргументы, возражения и решения</h4>
+          <p className={styles.muted}>
+            Высказались{" "}
+            {
+              new Set(
+                [...meeting.protocol.claims, ...meeting.protocol.objections]
+                  .map((c) => c.participant_id)
+                  .filter((id) => id !== meeting.protocol.moderator_id)
+              ).size
+            }{" "}
+            из {meeting.input.assignment_ids.length} участников · тезисов с возражениями{" "}
+            {new Set(meeting.protocol.objections.map((o) => o.target_claim_id)).size}
+          </p>
+          {meeting.protocol.objections.length > 0 && (
+            <p>
+              В предложении менеджера спорный тезис должен быть указан вместе со всеми возражениями
+              к нему. Решение подтверждает владелец.
+            </p>
+          )}
           {meeting.protocol.claims.map((c) => (
             <p key={c.id}>
               {c.id} ·{" "}
