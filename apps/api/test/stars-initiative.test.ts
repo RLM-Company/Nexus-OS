@@ -66,4 +66,24 @@ describe("Stars initiative gate", () => {
       initiativeProposalId("suggestion", "event-1", at)
     );
   });
+
+  it("uses the owner's local calendar for the cap and elapsed time across midnight for the gap", () => {
+    const prefs = {
+      ...enabled,
+      max_proactive_per_day: 1,
+      quiet_hours: { start: "00:00", end: "00:00", timezone: "Europe/Moscow" }
+    };
+    const sent = (time: string) => [
+      { kind: "suggestion" as const, emitted_at: "2026-12-08T" + time + ":00.000Z" }
+    ];
+    expect(
+      decideInitiativeProposal(prefs, proposal, sent("23:55"), "2026-12-09T00:05:00.000Z")
+    ).toEqual({ allowed: false, reason: "daily_cap" });
+    expect(
+      decideInitiativeProposal(prefs, proposal, sent("20:55"), "2026-12-08T21:05:00.000Z")
+    ).toEqual({ allowed: false, reason: "min_gap" });
+    expect(
+      decideInitiativeProposal(prefs, proposal, sent("20:35"), "2026-12-08T21:05:00.000Z").allowed
+    ).toBe(true);
+  });
 });

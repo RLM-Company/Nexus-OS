@@ -1,3 +1,4 @@
+import { collectStarsWatch } from "./stars-watch.js";
 import type { FastifyBaseLogger } from "fastify";
 import type {
   AutomationStore,
@@ -257,6 +258,14 @@ export class AutomationScheduler {
         );
       } catch (cause) {
         record(cause, "Organization initiatives");
+      }
+      try {
+        if (!this.#scheduledChats?.stopped())
+          summary.collected += collectStarsWatch(this.#organizationInitiatives, this.#now(), () =>
+            record(new Error("STARS_WATCH_COLLECTION_FAILED"), "Stars watch")
+          );
+      } catch (cause) {
+        record(cause, "Stars watch");
       }
     }
 

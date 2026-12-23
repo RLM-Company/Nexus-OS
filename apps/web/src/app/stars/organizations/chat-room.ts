@@ -1,6 +1,12 @@
 import type { OrganizationMessage, StarsOrganization } from "@cosmora/contracts";
 export type ChatRoom =
-  { kind: "all" } | { kind: "agent"; id: string } | { kind: "pair"; from: string; to: string };
+  | { kind: "all" }
+  | { kind: "agent"; id: string; assignmentId?: string }
+  | { kind: "pair"; from: string; to: string };
+
+export function workLink(project: string, work: string) {
+  return "/?project=" + encodeURIComponent(project) + "&view=plan&work=" + encodeURIComponent(work);
+}
 
 export function roomMessages(
   messages: OrganizationMessage[],

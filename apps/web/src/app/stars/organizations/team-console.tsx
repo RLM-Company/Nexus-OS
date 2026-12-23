@@ -140,7 +140,9 @@ export function TeamConsole({
   mustRefresh: boolean;
   issue: string;
   receipt: string;
-  panels: Partial<Record<Section | "advanced" | "schedule", ReactNode>>;
+  panels: Partial<Record<Section | "advanced", ReactNode>> & {
+    schedule?: (open: boolean) => ReactNode;
+  };
 }) {
   const [section, setSection] = useState<Section>("map");
   const [visited, setVisited] = useState<Section[]>(["map"]);
@@ -278,6 +280,19 @@ export function TeamConsole({
       b = { x: to.x * viewport.zoom + viewport.x, y: to.y * viewport.zoom + viewport.y };
     return `M${a.x} ${a.y} Q${(a.x + b.x) / 2 + bend * 34} ${(a.y + b.y) / 2 - bend * 38} ${b.x} ${b.y}`;
   };
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const schedulePanel = useRef<HTMLDetailsElement>(null);
+  const revealSchedule = useRef(false);
+  useEffect(() => {
+    if (section !== "tasks" || !revealSchedule.current) return;
+    revealSchedule.current = false;
+    const panel = schedulePanel.current;
+    if (!panel) return;
+    panel.open = true;
+    panel.querySelector("summary")?.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "start" });
+  }, [section]);
+
   const navigate = (next: Section) => {
     pop(null);
     setNotice("");
@@ -1932,6 +1947,10 @@ export function TeamConsole({
                     avatar={(id) => <Face look={costume(id)} />}
                     onActivity={flash}
                     advanced={panels.chat}
+                    onSchedule={() => {
+                      revealSchedule.current = true;
+                      navigate("tasks");
+                    }}
                     inspect={(id, tab) => {
                       setSelected(id);
                       setSelectedEdge("");
@@ -2192,9 +2211,13 @@ export function TeamConsole({
                       (key !== "memory" || section === "memory") &&
                       panels[key]}
                     {key === "tasks" && (
-                      <details className="advanced">
+                      <details
+                        className="advanced"
+                        ref={schedulePanel}
+                        onToggle={(e) => setScheduleOpen(e.currentTarget.open)}
+                      >
                         <summary>Расписание и инициативы</summary>
-                        {panels.schedule}
+                        {panels.schedule?.(section === "tasks" && scheduleOpen)}
                       </details>
                     )}
                   </>

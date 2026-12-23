@@ -24,11 +24,13 @@ export function OrganizationInitiatives({
   organization,
   disabled,
   onAccessLost,
+  refreshOnOpen = false,
   participantId
 }: {
   organization: StarsOrganization & { assignments: AssignmentView[] };
   disabled: boolean;
   onAccessLost: () => void;
+  refreshOnOpen?: boolean;
   participantId?: string;
 }) {
   const [assignment, setAssignment] = useState("");
@@ -109,6 +111,10 @@ export function OrganizationInitiatives({
         next_cursor: next.next_cursor
       }));
     });
+  useEffect(() => {
+    if (refreshOnOpen) load();
+  }, [refreshOnOpen, url]);
+
   const put = (rule: StarsProactiveRule) => {
     if (rule.team_scope !== organization.team_scope || rule.execution_enabled !== false)
       throw Error("SCOPE_MISMATCH");

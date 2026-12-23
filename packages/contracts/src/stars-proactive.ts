@@ -175,3 +175,23 @@ export type OrganizationInitiativeReport = {
   evidence_refs?: string[];
 };
 export type StarsProactivePage = { items: StarsProactiveRule[]; next_cursor: string | null };
+
+export type StarsWatchCadence = "off" | "normal" | "quiet";
+export type StarsWatchItem = {
+  id: string;
+  assignment_id: string;
+  participant_id: string;
+  kind: "reminder" | "failed" | "blocked" | "awaiting_approval" | "queue";
+  title: string;
+  suggestion: string;
+  emitted_at: string;
+  project_id?: string;
+  work_id?: string;
+};
+export type StarsWatchState = {
+  version: number;
+  organization_version: number;
+  cadence: StarsWatchCadence;
+  items: StarsWatchItem[];
+  paused?: "notifications" | "quiet_hours";
+};

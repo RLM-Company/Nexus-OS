@@ -476,10 +476,11 @@ export default function OrganizationsPage({
               />
             </div>
           ),
-          schedule: (
+          schedule: (open) => (
             <div className={styles.page}>
               <OrganizationInitiatives
                 key={"initiatives:" + revision}
+                refreshOnOpen={open}
                 organization={record}
                 disabled={busy || dirty || mustRefresh}
                 onAccessLost={accessLost}

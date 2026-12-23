@@ -1,3 +1,5 @@
+import { starsWatch } from "./stars-watch.js";
+import type { StarsWatchCadence } from "@cosmora/contracts";
 import {
   StarsProactiveInputSchema,
   StarsProactiveActionSchema,
@@ -166,6 +168,71 @@ export function registerStarsOrganizationRoutes(
       throw error;
     }
   };
+
+  const watchPath = base + "/:teamScope/watch";
+  const watchVersions = {
+    expected_version: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }),
+    expected_organization_version: Version
+  };
+  type WatchVersions = { expected_version: number; expected_organization_version: number };
+  app.get<{ Params: { teamScope: string } }>(
+    watchPath,
+    { validatorCompiler: TypeBoxValidatorCompiler, schema: { params } },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        starsWatch(store, identity.owner_id, request.params.teamScope)
+      )
+  );
+  app.put<{ Params: { teamScope: string }; Body: WatchVersions & { cadence: StarsWatchCadence } }>(
+    watchPath,
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            ...watchVersions,
+            cadence: Type.Union([
+              Type.Literal("off"),
+              Type.Literal("quiet"),
+              Type.Literal("normal")
+            ])
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        starsWatch(store, identity.owner_id, request.params.teamScope, request.body)
+      )
+  );
+  app.post<{
+    Params: { teamScope: string; id: string };
+    Body: WatchVersions & { action: "dismiss" | "snooze" };
+  }>(
+    watchPath + "/:id",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({ teamScope: Scope, id: Type.String({ pattern: "^[a-f0-9]{64}$" }) }),
+        body: Type.Object(
+          {
+            ...watchVersions,
+            action: Type.Union([Type.Literal("dismiss"), Type.Literal("snooze")])
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) =>
+        starsWatch(store, identity.owner_id, request.params.teamScope, {
+          ...request.body,
+          id: request.params.id
+        })
+      )
+  );
 
   app.get<{ Params: { teamScope: string } }>(
     base + "/:teamScope/canvas",

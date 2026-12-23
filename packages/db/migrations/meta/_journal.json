@@ -946,6 +946,13 @@
       "when": 1796649600048,
       "tag": "0138_communication_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "6",
+      "when": 1796649600049,
+      "tag": "0139_stars_watch",
+      "breakpoints": true
     }
   ]
 }

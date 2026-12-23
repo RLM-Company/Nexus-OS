@@ -9,6 +9,7 @@ import {
   skillApi,
   writeSkillVersion
 } from "../../skills/skill-client";
+import { TeamWatch } from "./team-watch";
 import { WorkspaceIcon } from "../../workspace-icons";
 import type {
   OrganizationMemoryPage,
@@ -24,7 +25,7 @@ import { membershipRequest, MemberRequestError } from "./organization-members";
 import type { AssignmentView } from "./organization-editor";
 
 type View = StarsOrganization & { assignments: AssignmentView[] };
-import { roomMessages, type ChatRoom } from "./chat-room";
+import { roomMessages, workLink, type ChatRoom } from "./chat-room";
 export { roomMessages, type ChatRoom };
 function ExperienceCard({ work }: { work: ManagerWork }) {
   const [saving, setSaving] = useState(false);
@@ -226,6 +227,7 @@ export function TeamChat({
   onActivity,
   avatar,
   inspect,
+  onSchedule,
   compact = false,
   advanced
 }: {
@@ -236,6 +238,7 @@ export function TeamChat({
   onAccessLost: () => void;
   onActivity: (from: string, to: string) => void;
   inspect?: (id: string, tab: "prefs" | "memory") => void;
+  onSchedule?: () => void;
   compact?: boolean;
   avatar?: (id: string) => ReactNode;
   advanced?: ReactNode;
@@ -265,6 +268,7 @@ export function TeamChat({
   const [drafts, change] = useState<Record<string, string>>({});
   const text = drafts[keyRoom] ?? "";
   const setText = (value: string) => change((prev) => ({ ...prev, [keyRoom]: value }));
+  const composer = useRef<HTMLTextAreaElement>(null);
   const history = useRef<HTMLDivElement>(null);
   const [notes, setNotes] = useState<OrganizationMemoryPage["items"] | null>(null);
   const [open, setOpen] = useState(false);
@@ -308,6 +312,7 @@ export function TeamChat({
     organization.configuration.assignments.find(
       (a) =>
         a.participant_id === id &&
+        (room.kind !== "agent" || !room.assignmentId || room.assignmentId === a.id) &&
         a.status !== "retired" &&
         organization.assignments.some(
           (v) => v.assignment_id === a.id && v.available_for_future_execution
@@ -327,7 +332,9 @@ export function TeamChat({
     room.kind === "all"
       ? "Общий чат"
       : room.kind === "agent"
-        ? name(room.id)
+        ? room.assignmentId
+          ? name(room.id) + " · " + (assignment(room.id)?.title ?? "Недоступно")
+          : name(room.id)
         : name(room.from) + " и " + name(room.to);
   const visible = roomMessages(messages.items, room, organization).sort(
     (a, b) => a.sequence - b.sequence
@@ -662,6 +669,43 @@ export function TeamChat({
           <div className="column19">
             <div className="top19">
               {!compact && <strong>{title}</strong>}
+              {!compact && room.kind === "all" && (
+                <TeamWatch
+                  base={base}
+                  version={organization.version}
+                  disabled={disabled || busy}
+                  name={name}
+                  onSchedule={onSchedule}
+                  onAccessLost={onAccessLost}
+                  onDiscuss={(item) => {
+                    // Keep a different position's drafts and context separate from the default room.
+                    const next: ChatRoom = {
+                      kind: "agent",
+                      id: item.participant_id,
+                      ...(assignment(item.participant_id)?.id === item.assignment_id
+                        ? {}
+                        : { assignmentId: item.assignment_id })
+                    };
+                    const key = JSON.stringify(next);
+                    // No private source text, approval or model dispatch follows the navigation.
+                    const suggestion = {
+                      reminder: "Давай обсудим напоминание. С чего лучше начать?",
+                      failed:
+                        "Помоги разобрать последнюю ошибку и предложи безопасный следующий шаг.",
+                      blocked: "Что мешает продолжить работу и как снять блокировку?",
+                      awaiting_approval: "Что нужно проверить перед подтверждением плана?",
+                      queue: "Какие задачи лучше выполнить первыми, а какие можно передать коллеге?"
+                    }[item.kind];
+                    replyRoom.current = "";
+                    setAck(false);
+                    setAnswer(false);
+                    change((drafts) => ({ ...drafts, [key]: drafts[key] || suggestion }));
+                    setRoom(next);
+                    requestAnimationFrame(() => composer.current?.focus());
+                  }}
+                />
+              )}
+
               {!empty && (
                 <button
                   type="button"
@@ -869,12 +913,7 @@ export function TeamChat({
                               : "Ответ ещё не завершён."}
                           </p>
                         )}
-                        <a
-                          className="inline-link"
-                          href={
-                            "/manager?project=" + enc(work.project_id) + "&work=" + enc(work.id)
-                          }
-                        >
+                        <a className="inline-link" href={workLink(work.project_id, work.id)}>
                           Открыть исполнение
                         </a>
                       </div>
@@ -1009,6 +1048,7 @@ export function TeamChat({
               )}
 
               <textarea
+                ref={composer}
                 aria-label="Сообщение в чат"
                 placeholder={
                   room.kind === "all"

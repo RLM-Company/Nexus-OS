@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { OrganizationMessage, StarsOrganization } from "@cosmora/contracts";
-import { roomMessages, type ChatRoom } from "./chat-room";
+import { roomMessages, workLink, type ChatRoom } from "./chat-room";
 const org = { configuration: { assignments: [] } } as unknown as StarsOrganization;
 function message(sequence: number, kind: string, ids: string[], author?: string) {
   return {
@@ -29,4 +29,8 @@ it("shares both directions of a pair without larger groups", () => {
     ["b", "a"]
   ] as const)
     expect(seq({ kind: "pair", from, to })).toEqual([3, 4, 5]);
+});
+
+it("opens the work in the existing plan view and keeps both ids opaque", () => {
+  expect(workLink("main#2", "id?a&b")).toBe("/?project=main%232&view=plan&work=id%3Fa%26b");
 });

@@ -52,6 +52,7 @@ import { ProjectAutomation } from "../src/project-automation.js";
 import { ProjectKnowledge } from "../src/project-knowledge.js";
 import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
 import { registerStarsMissionRoutes } from "../src/stars-mission-routes.js";
+import { collectStarsWatch, starsWatch } from "../src/stars-watch.js";
 import { registerWorkDagRoutes } from "../src/work-dag-routes.js";
 import Fastify from "fastify";
 
@@ -198,10 +199,8 @@ async function fixture(
   };
 }
 
-it("stages an owner-confirmed organization plan without dispatch or generic Work bypass", async () => {
-  const f = await fixture();
-  const orgStore = new StarsOrgStore(f.db.sqlite);
-  const config: StarsOrganizationInput = {
+function organizationStageConfig(): StarsOrganizationInput {
+  return {
     name: "Team",
     autonomy: "A2",
     departments: [{ id: "d", name: "Development", parent_id: null, autonomy: "A2" }],
@@ -218,6 +217,12 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
       }
     ]
   };
+}
+
+it("stages an owner-confirmed organization plan without dispatch or generic Work bypass", async () => {
+  const f = await fixture();
+  const orgStore = new StarsOrgStore(f.db.sqlite);
+  const config = organizationStageConfig();
   const org = orgStore.createOrganization(owner, owner, "execution-stage", config);
   const plan = orgStore.createOrganizationTaskPlan(
     org.team_scope,
@@ -323,6 +328,148 @@ it("stages an owner-confirmed organization plan without dispatch or generic Work
     await app.close();
   }
 });
+
+it.each(["failed", "blocked", "awaiting_approval", "queue"] as const)(
+  "Stars watch reports %s without exposing Work content or starting execution",
+  async (kind) => {
+    const f = await fixture({ maxConcurrentWork: 4 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    cleanups.push(() => {
+      vi.useRealTimers();
+    });
+    vi.setSystemTime(new Date("2026-12-10T11:00:00.000Z"));
+    const store = new StarsOrgStore(f.db.sqlite);
+    const org = store.createOrganization(owner, owner, "watch", organizationStageConfig());
+    const secret = "private-work-content";
+    const plan = store.createOrganizationTaskPlan(
+      org.team_scope,
+      owner,
+      owner,
+      {
+        client_request_id: "watch-plan",
+        expected_version: org.version,
+        title: secret + " plan",
+        nodes: Array.from(
+          { length: kind === "queue" ? 4 : kind === "failed" ? 2 : 1 },
+          (_, index) => ({
+            id: "task-" + index,
+            title: secret + " title " + index,
+            goal: secret + " goal " + index,
+            assignment_id: "a",
+            depends_on: []
+          })
+        )
+      },
+      validateOrganizationTaskPlan
+    );
+    const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, org);
+    expect(graph.mode).toBe("active");
+    const launch = (node: string) =>
+      f.dag.dispatchOrganizationNode(
+        f.project.id,
+        owner,
+        owner,
+        graph.id,
+        f.dag.get(graph.id, owner)!.version,
+        node,
+        plan,
+        org
+      );
+    const read = () => starsWatch(store, owner, org.team_scope);
+    const tick = (time: string) => {
+      const now = `2026-12-10T${time}:00.000Z`;
+      vi.setSystemTime(new Date(now));
+      return collectStarsWatch(store, now);
+    };
+    starsWatch(store, owner, org.team_scope, {
+      expected_version: 0,
+      expected_organization_version: org.version,
+      cadence: "normal"
+    });
+    const first = launch("task-0");
+    if (kind === "queue") {
+      launch("task-1");
+      expect(tick("11:02")).toBe(0);
+      expect(read().items).toEqual([]);
+      launch("task-2");
+    }
+    const work = f.store.save(
+      { ...first, status: kind === "queue" ? "running" : kind },
+      secret + " event"
+    );
+    expect(work.request.goal).toContain(secret);
+    expect(tick("11:04")).toBe(1);
+    const state = read();
+    expect(state.items).toMatchObject([
+      { kind, participant_id: "p", assignment_id: "a", project_id: f.project.id }
+    ]);
+    if (kind === "queue") expect(state.items[0]).not.toHaveProperty("work_id");
+    else expect(state.items[0]?.work_id).toBe(work.id);
+    expect(JSON.stringify(state)).not.toContain(secret);
+    expect(f.store.get(work.id, owner)).toEqual(work);
+    expect(f.calls).toHaveLength(0);
+
+    if (kind === "failed") {
+      // A new failure must not bury an owner's scheduled reminder.
+      const second = launch("task-1");
+      f.store.save({ ...second, status: "failed" }, secret + " event");
+      const due = "2026-12-10T11:30:00.000Z";
+      store.createProactiveRule(
+        org.team_scope,
+        owner,
+        owner,
+        {
+          client_request_id: "due",
+          expected_organization_version: org.version,
+          assignment_id: "a",
+          title: "Weekly check",
+          goal: secret,
+          due_at: due,
+          mode: "once"
+        },
+        canProposeOrganizationInitiative
+      );
+      vi.setSystemTime(new Date(due));
+      expect(store.collectProactiveRules(due, canProposeOrganizationInitiative)).toBe(1);
+      expect(tick("12:10")).toBe(1);
+      const reminders = read();
+      expect(reminders.items.map((item) => item.kind)).toEqual(["reminder", "failed"]);
+      starsWatch(store, owner, org.team_scope, {
+        action: "dismiss",
+        id: reminders.items[0]!.id,
+        expected_version: reminders.version,
+        expected_organization_version: org.version
+      });
+      const current = f.dag.get(graph.id, owner)!;
+      const archived = f.dag.archive(graph.id, owner, {
+        expected_version: current.version,
+        archived: true
+      });
+      expect(archived.archived_at).toBeTruthy();
+    } else {
+      if (kind === "queue")
+        starsWatch(store, owner, org.team_scope, {
+          action: "dismiss",
+          id: state.items[0]!.id,
+          expected_version: state.version,
+          expected_organization_version: org.version
+        });
+      expect(f.coordinator.control(work.id, owner, work.version, "cancel")?.status).toBe(
+        "cancelled"
+      );
+    }
+    expect(read().items).toEqual([]);
+    expect(tick("12:12")).toBe(0);
+    expect(read().items).toEqual([]);
+    if (kind === "queue") {
+      launch("task-3");
+      expect(tick("12:15")).toBe(1);
+      expect(read().items).toMatchObject([{ kind: "queue" }]);
+      expect(read().items[0]?.id).not.toBe(state.items[0]?.id);
+    }
+    expect(f.calls).toHaveLength(0);
+  }
+);
 
 it.each([
   "complete",

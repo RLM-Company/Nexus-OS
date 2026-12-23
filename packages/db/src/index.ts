@@ -282,3 +282,5 @@ export * from "./document-template-store.js";
 export * from "./document-layout-store.js";
 export * from "./document-generation-store.js";
 export * from "./document-image-store.js";
+
+export type { StarsWatchContext } from "./stars-watch-store.js";

@@ -1,3 +1,4 @@
+import { watchContext, saveWatch, type WatchRecord } from "./stars-watch-store.js";
 import type {
   StarsAutomaticEvaluationReceipt,
   StarsProactiveAction,
@@ -1790,6 +1791,53 @@ export class StarsOrgStore {
         }));
       return { items, next_cursor: rows.length > 50 ? rows[49]!.id : null };
     });
+  }
+
+  dueWatches(now: string) {
+    return this.sqlite
+      .prepare(
+        `
+      SELECT owner_id, team_scope FROM stars_watch r
+      WHERE cadence<>'off' AND next_check<=?
+      AND NOT EXISTS(SELECT 1 FROM work_owner_fences f WHERE f.owner_id=r.owner_id AND f.fenced=1)
+      AND NOT EXISTS(SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=r.owner_id AND l.state<>'active')
+      ORDER BY next_check,owner_id,team_scope LIMIT 25`
+      )
+      .all(now) as Array<{ owner_id: string; team_scope: string }>;
+  }
+
+  withWatch<T>(
+    owner: string,
+    scope: string,
+    write: boolean,
+    action: (
+      org: StarsOrganization,
+      context: ReturnType<typeof watchContext>
+    ) => { value: T; save?: WatchRecord }
+  ): T {
+    const run = () => {
+      const org = this.organization(scope, owner);
+      if (!org) throw new StarsOrganizationStoreError("NOT_FOUND");
+      if (
+        this.sqlite
+          .prepare("SELECT 1 FROM work_owner_fences WHERE owner_id=? AND fenced=1")
+          .get(owner)
+      )
+        throw new StarsOrganizationStoreError("OWNER_DATA_FENCED");
+      const result = action(org, watchContext(this.sqlite, owner, scope, org.version));
+      if (write && result.save) saveWatch(this.sqlite, owner, scope, result.save);
+      return result.value;
+    };
+    if (write) return this.#organizationTransaction(owner, run);
+    this.sqlite.exec("BEGIN");
+    try {
+      const value = run();
+      this.sqlite.exec("COMMIT");
+      return value;
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   #proactiveRow(owner: string, scope: string, id: string): StarsProactiveRule {

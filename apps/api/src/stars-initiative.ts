@@ -39,8 +39,8 @@ export function initiativeProposalId(
 }
 
 /**
- * Gate one proposal. `existing` is today's already accepted proposals for the
- * owner; it bounds volume without any server-side hidden state.
+ * Gate one proposal. `existing` contains prior emissions in chronological
+ * order. Include the latest one even if it fell on the previous local day.
  */
 export function decideInitiativeProposal(
   preferences: CompanionPreferences | null | undefined,
@@ -62,11 +62,17 @@ export function decideInitiativeProposal(
     const start = quiet.start;
     const end = quiet.end;
     // Quiet hours may span midnight (23:00–07:00).
-    const inQuiet = start <= end ? parts >= start && parts <= end : parts >= start || parts <= end;
+    const inQuiet = start <= end ? parts >= start && parts < end : parts >= start || parts < end;
     if (start !== end && inQuiet) return { allowed: false, reason: "quiet_hours" };
   }
-  const today = nowIso.slice(0, 10);
-  const emittedToday = existing.filter((item) => item.emitted_at.slice(0, 10) === today);
+  const clock = new Intl.DateTimeFormat("en-CA", {
+    timeZone: quiet?.timezone || "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  });
+  const today = clock.format(new Date(nowIso));
+  const emittedToday = existing.filter((item) => clock.format(new Date(item.emitted_at)) === today);
   const cap = Number.isFinite(preferences.max_proactive_per_day)
     ? preferences.max_proactive_per_day
     : DEFAULT_LIMITS.max_per_day;
@@ -74,10 +80,10 @@ export function decideInitiativeProposal(
   const gap = Number.isFinite(preferences.min_gap_minutes)
     ? preferences.min_gap_minutes
     : DEFAULT_LIMITS.min_gap_minutes;
-  const last = emittedToday.at(-1);
+  const last = existing.at(-1);
   if (last) {
     const deltaMs = new Date(nowIso).getTime() - new Date(last.emitted_at).getTime();
-    if (Number.isFinite(deltaMs) && deltaMs >= 0 && deltaMs < gap * 60_000)
+    if (Number.isFinite(deltaMs) && deltaMs < gap * 60_000)
       return { allowed: false, reason: "min_gap" };
   }
   if (preferences.suppress_when_active && proposal.mission_id) {

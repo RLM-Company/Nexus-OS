@@ -2897,6 +2897,87 @@ html[data-design="orbit"] [data-stars-world][data-space][data-tour] .stars-main 
     margin-right: auto;
     font-size: 15px;
   }
+  & .talk19 .watch19 {
+    display: contents;
+  }
+  & .talk19 .watch-trigger span {
+    color: #decaff;
+    font-variant-numeric: tabular-nums;
+  }
+  & .talk19 .watch-panel {
+    flex: 1 1 100%;
+    order: 2;
+    min-width: 0;
+    max-height: min(45dvh, 360px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 14px 16px;
+    border-radius: 18px;
+    border: 1px solid #bb9fff36;
+    background: #27243d99;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    & .watch-row,
+    & .watch-actions,
+    & label {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    & .watch-row,
+    & label {
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    & article + article,
+    & .watch-prefs + div:not(:empty) {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid #ffffff20;
+    }
+    & p {
+      margin: 4px 0 10px;
+      color: #d3d0e6;
+    }
+    & small,
+    & a {
+      color: #d2bdff;
+    }
+    & select {
+      color: inherit;
+      border-radius: 10px;
+      background: #131227;
+      border: 1px solid #ffffff30;
+      padding: 8px 12px;
+      font: inherit;
+    }
+    & button.watch-reminder {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-align: left;
+      white-space: normal;
+      padding: 2px 0;
+      max-width: 100%;
+      height: auto;
+      color: #efe7ff;
+      & svg {
+        flex: 0 0 16px;
+        color: #d2bdff;
+      }
+    }
+    & .watch-discuss {
+      background: #b097ff24;
+      color: #efe7ff;
+      padding-inline: 12px;
+    }
+    & :is(select, a):focus-visible {
+      outline: 2px solid #d7baff;
+      outline-offset: 2px;
+    }
+  }
   & .talk19 .stream19 {
     overflow: auto;
     min-height: 90px;

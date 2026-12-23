@@ -12,6 +12,7 @@ const journal = JSON.parse(readFileSync(join(migrations, "meta/_journal.json"), 
 const tables = [
   "project_material_activity",
   "stars_org_snapshots",
+  "stars_watch",
   "document_answer_batches",
   "developer_api_keys",
   "automation_triggers",
@@ -21,7 +22,7 @@ const tables = [
   "meetings"
 ];
 
-it.each([null, 77, 78, 79, 80, 81, 82, 83, 84])(
+it.each([null, 77, 78, 79, 80, 81, 82, 83, 84, 138])(
   "upgrades release wave from migration %s without losing existing data",
   async (last) => {
     const folder = mkdtempSync(join(tmpdir(), "kosmora-release-wave-"));
