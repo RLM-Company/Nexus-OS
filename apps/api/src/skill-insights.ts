@@ -116,6 +116,7 @@ export function skillInsights(samples: Sample[], library: OwnerSkillStore, owner
     string,
     {
       skill: ChatSkillSnapshot;
+      answers: string[];
       uses: number;
       passed: number | null;
       misses: Map<string, { label: string; count: number }>;
@@ -128,10 +129,11 @@ export function skillInsights(samples: Sample[], library: OwnerSkillStore, owner
     const key = skill.skill_id + "/" + skill.version;
     let group = groups.get(key);
     if (!group) {
-      group = { skill, uses: 0, passed: null, misses: new Map() };
+      group = { skill, answers: [], uses: 0, passed: null, misses: new Map() };
       groups.set(key, group);
     }
     group.uses++;
+    group.answers.push(sample.answer);
     const checks = checksFor(skill.instructions, sample.answer);
     if (!checks.length) continue;
     group.passed = (group.passed ?? 0) + Number(checks.every((c) => c.ok));
@@ -140,6 +142,18 @@ export function skillInsights(samples: Sample[], library: OwnerSkillStore, owner
     }
   }
   return [...groups.values()].map(({ skill, uses, passed, misses }) => {
+    // Apply this revision's rules to both cohorts, even if the previous rules differed.
+    const prior = groups.get(skill.skill_id + "/" + (skill.version - 1));
+    const baseline =
+      prior && passed !== null && catalog.get(skill.skill_id) === skill.version
+        ? {
+            version: prior.skill.version,
+            uses: prior.uses,
+            passed: prior.answers.filter((answer) =>
+              checksFor(skill.instructions, answer).every((c) => c.ok)
+            ).length
+          }
+        : null;
     const worst = [...misses].sort((a, b) => b[1].count - a[1].count)[0];
     const addition =
       worst &&
@@ -156,6 +170,7 @@ export function skillInsights(samples: Sample[], library: OwnerSkillStore, owner
       version: skill.version,
       uses,
       passed,
+      baseline,
       issue: worst?.[1] ?? null,
       addition
     };

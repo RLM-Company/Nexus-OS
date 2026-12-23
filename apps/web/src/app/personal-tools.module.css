@@ -172,3 +172,14 @@
   background: var(--bg);
   color: var(--text);
 }
+
+.preview summary {
+  cursor: pointer;
+  padding: 7px 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.preview details[open] {
+  display: grid;
+  gap: 6px;
+}

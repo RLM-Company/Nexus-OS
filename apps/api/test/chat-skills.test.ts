@@ -225,7 +225,7 @@ describe("versioned personal Skills in ordinary chat", () => {
     expect(res.body).not.toContain("98432");
     expect(res.body).not.toContain("Проверено");
     expect(skills.get(LOCAL_OWNER_ID, skill.id).skill.current_version).toBe(1);
-    skills.update(LOCAL_OWNER_ID, skill.id, 1, draft("Отвечай кратко."));
+    skills.update(LOCAL_OWNER_ID, skill.id, 1, draft("Без списков."));
     await write(chat, [{ skill_id: skill.id, version: 2 }], 1);
     await fixture("Подробнее", "Текст.", chat);
     const stats = (await read()).json<{ items: { version: number }[] }>();
@@ -236,7 +236,8 @@ describe("versioned personal Skills in ordinary chat", () => {
     });
     expect(stats.items.find((i) => i.version === 2)).toMatchObject({
       uses: 1,
-      passed: null,
+      passed: 1,
+      baseline: { version: 1, uses: 3, passed: 2 },
       addition: null
     });
     expect((await read(seed("other"))).statusCode).toBe(404);

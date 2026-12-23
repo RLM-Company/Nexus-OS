@@ -274,26 +274,38 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
   const current = stats.find((r) => r.version === detail?.skill.current_version);
   const previous = stats.find((r) => r.version === (detail?.skill.current_version ?? 0) - 1);
   const rule = detail?.versions.find((v) => v.version === detail.skill.current_version);
-  const improve = async () => {
-    if (!detail || !current?.addition || !rule || saving) return;
+  const older = detail?.versions.find((v) => v.version === detail.skill.current_version - 1);
+  const commitRevision = async (restore: boolean) => {
+    if (!detail || !rule || saving) return;
+    const proposed = restore
+      ? older
+      : current?.addition
+        ? {
+            name: rule.name,
+            summary: rule.summary,
+            instructions: rule.instructions + "\n" + current.addition
+          }
+        : null;
+    if (!proposed) return;
     setSaving(true);
     setError("");
     setSaved("");
     try {
-      const updated = await writeSkillVersion(detail.skill.id, rule.version, {
-        name: rule.name,
-        summary: rule.summary,
-        instructions: rule.instructions + "\n" + current.addition
-      });
+      const updated = await writeSkillVersion(
+        detail.skill.id,
+        rule.version,
+        proposed,
+        restore ? older?.version : undefined
+      );
       setItems(
         (before) => before?.map((s) => (s.id === updated.skill.id ? updated.skill : s)) ?? null
       );
       setDetail(updated);
       if (chosen) tools.toggle(detail.skill);
       setSaved(
-        "Сохранена v" +
+        (restore ? "Восстановлена v" + older?.version + " как v" : "Сохранена v") +
           updated.skill.current_version +
-          ". Выберите её для следующего запроса. Восстановить прежнюю версию можно в управлении навыками."
+          ". Выберите её для следующего запроса."
       );
     } catch (cause) {
       setError(
@@ -383,7 +395,16 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
                     <p>Статистика чата недоступна.</p>
                   ) : (
                     <>
-                      {[current, previous].map(
+                      {current?.baseline && (
+                        <p>
+                          По правилам v{current.version} · v{current.baseline.version} прошла{" "}
+                          {current.baseline.passed} из {current.baseline.uses}, v{current.version} —{" "}
+                          {current.passed} из {current.uses}. Задачи могли различаться.
+                          {current.issue &&
+                            " " + current.issue.label + " (" + current.issue.count + ")"}
+                        </p>
+                      )}
+                      {(current?.baseline ? [] : [current, previous]).map(
                         (r) =>
                           r && (
                             <p key={r.version}>
@@ -402,12 +423,32 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
                         <div className={styles.suggestion}>
                           <strong>Предлагаем добавить</strong>
                           <p>{current.addition}</p>
-                          <button type="button" disabled={saving} onClick={() => void improve()}>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void commitRevision(false)}
+                          >
                             {saving ? "Сохранение…" : "Сохранить как v" + (current.version + 1)}
                           </button>
                         </div>
                       )}
                     </>
+                  )}
+                  {older && rule && rule.version < 20 && (
+                    <details key={detail.skill.id + ":" + rule.version}>
+                      <summary>Вернуть v{older.version}</summary>
+                      <strong>{older.name}</strong>
+                      <p>{older.summary}</p>
+                      <pre>{older.instructions}</pre>
+                      <p>Текущая версия останется в истории.</p>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void commitRevision(true)}
+                      >
+                        Восстановить как v{rule.version + 1}
+                      </button>
+                    </details>
                   )}
                   {saved && <p role="status">{saved}</p>}
                   <button

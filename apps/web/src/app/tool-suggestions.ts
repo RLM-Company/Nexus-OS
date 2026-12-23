@@ -4,6 +4,7 @@ export type Insight = {
   version: number;
   uses: number;
   passed: number | null;
+  baseline?: { version: number; uses: number; passed: number } | null;
   issue: { label: string; count: number } | null;
   addition: string | null;
 };

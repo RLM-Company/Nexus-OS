@@ -162,10 +162,37 @@ for (const width of [1440, 390])
       const next = page.waitForRequest(
         (r) => r.method() === "POST" && r.url().endsWith("/messages")
       );
+      const completion = page.waitForResponse((r) => r.url().endsWith("/owner-skills/learn"), {
+        timeout: 35000
+      });
       await input.press("Enter");
       expect((await next).postDataJSON()).toMatchObject({
         task_skills: [{ skill_id: id, version: 2 }]
       });
+      expect((await completion).ok()).toBeTruthy();
+      await page.getByRole("button", { name: "Добавить в чат" }).click();
+      await personal.getByRole("button", { name: /Мои инструменты/ }).click();
+      await choice.click();
+      await expect(personal.getByText(/По правилам v2/)).toContainText(
+        "v1 прошла 0 из 2, v2 — 0 из 1"
+      );
+      await personal.getByText("Вернуть v1", { exact: true }).click();
+      const restore = personal.getByRole("button", { name: "Восстановить как v3" });
+      await restore.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath("restore-" + width + ".png"),
+        animations: "disabled"
+      });
+      await restore.click();
+      await expect(personal.getByText(/Восстановлена v1 как v3/)).toBeVisible();
+      const restored = (await (await request.get("/api/v1/owner-skills/" + id)).json()) as {
+        versions: { instructions: string }[];
+      };
+      expect(restored.versions.map((v) => v.instructions)).toEqual([
+        "Ответь списком.",
+        updated.versions[0]!.instructions,
+        "Ответь списком."
+      ]);
     }
   );
 
