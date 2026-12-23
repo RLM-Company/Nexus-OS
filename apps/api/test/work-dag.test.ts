@@ -737,6 +737,14 @@ it.each([
   }
 );
 
+function agentMaterials(calls: ModelRequest[], index: number) {
+  const turn = calls.filter((c) => c.task_type === "manager_work_draft")[index]!;
+  const input = JSON.parse(String(turn.messages.find((m) => m.role === "user")!.content)) as {
+    materials: { instructions: string };
+  };
+  return JSON.parse(input.materials.instructions) as unknown;
+}
+
 it.each([
   "deliver",
   "forged recipient",
@@ -916,6 +924,10 @@ it.each([
       expect(f.store.get(source, owner)?.status).toBe("completed");
       expect(JSON.stringify(f.calls)).toContain("Owner brief for A");
       expect(JSON.stringify(f.calls)).not.toContain("Unselected private context for B");
+      expect(agentMaterials(f.calls, 0)).toMatchObject({
+        communication: { inbox: [{ sequence: inboxA, author: { kind: "user", role: "owner" } }] }
+      });
+      expect(JSON.stringify(agentMaterials(f.calls, 0))).not.toContain(owner);
       const message = sent.find((m) => m.author.kind === "agent")!;
       expect(message.author).toEqual({
         kind: "agent",
@@ -1018,6 +1030,22 @@ it.each([
       await f.coordinator.execute(receiver, owner);
       expect(JSON.stringify(f.calls.slice(3))).toContain("Research evidence from agent A");
       expect(JSON.stringify(f.calls.slice(3))).toContain("Research complete.");
+      expect(agentMaterials(f.calls, 1)).toMatchObject({
+        communication: {
+          inbox: [
+            {
+              sequence: message.sequence,
+              author: {
+                kind: "agent",
+                role: "executor",
+                name: "Researcher",
+                assignment_id: "a",
+                relation: "peer"
+              }
+            }
+          ]
+        }
+      });
       expect(JSON.stringify(f.calls.slice(3))).not.toContain("Owner brief for A");
       const history = orgStore.organizationMessages(org.team_scope, owner).items;
       if (scenario === "forged reply") {
@@ -1046,6 +1074,14 @@ it.each([
           await f.coordinator.execute(continuation.attempts[0]!.work_id, owner);
           expect(f.store.get(continuation.attempts[0]!.work_id, owner)?.status).toBe("completed");
           expect(JSON.stringify(f.calls.slice(6))).toContain("Answer from B");
+          expect(agentMaterials(f.calls, 2)).toMatchObject({
+            communication: {
+              original_request: { author: { kind: "agent", relation: "self", assignment_id: "a" } },
+              inbox: [
+                { author: { kind: "agent", relation: "peer", assignment_id: "b", name: "Analyst" } }
+              ]
+            }
+          });
           expect(JSON.stringify(f.calls.slice(6))).not.toContain("Owner brief for A");
         } else {
           expect(continuation.attempts).toHaveLength(0);
@@ -3676,6 +3712,20 @@ it.each(["discussion", "forged author", "critic fail", "stale protocol"] as cons
       expect(second.statusCode).toBe(200);
       const secondWork = second.json<{ work_id: string }>().work_id;
       await f.coordinator.execute(secondWork, owner);
+      expect(agentMaterials(f.calls, 1)).toMatchObject({
+        meeting_context: {
+          protocol: {
+            participants: [
+              { id: "owner-moderator", author: { kind: "user", role: "owner" } },
+              {
+                id: "position:a",
+                author: { kind: "agent", role: "chief", relation: "direct_manager" }
+              },
+              { id: "position:b", role: "observer" }
+            ]
+          }
+        }
+      });
       const secondFile = f.store.runtime
         .artifacts(f.project.id, owner, secondWork)
         .find((a) => a.published)!;

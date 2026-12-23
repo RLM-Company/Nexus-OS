@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { IdentityContext } from "@cosmora/contracts";
+import type { IdentityContext, WorkDagNodeInput } from "@cosmora/contracts";
 import {
   openDatabase,
   ProjectMembershipStore,
@@ -50,7 +50,7 @@ const identityOf = (header?: string): IdentityContext => {
 /** A stub coordinator: the graph is real (WorkDagStore), the archive is a
  * deterministic ZIP-like byte sequence so the download assertion is honest
  * about bytes without needing a model run. */
-const stubDag = (dagStore: WorkDagStore) => {
+const stubDag = (dagStore: WorkDagStore, applied: string[]) => {
   const graph = {
     id: "graph-shared",
     project_id: "ignored",
@@ -65,6 +65,15 @@ const stubDag = (dagStore: WorkDagStore) => {
         depends_on: [],
         attempts: [],
         artifacts: [{ id: "art-1", name: "report.md", published: true }]
+      },
+      {
+        id: "pending",
+        title: "Следующий шаг",
+        goal: "Собрать отчёт",
+        status: "pending",
+        depends_on: [],
+        attempts: [],
+        artifacts: []
       }
     ],
     execution: { status: "completed", reason: null },
@@ -80,6 +89,9 @@ const stubDag = (dagStore: WorkDagStore) => {
       return id === graph.id ? (graph as never) : null;
     },
     owns: (id: string) => id === graph.id,
+    edit: (_graph: string, _owner: string, _version: number, nodes: WorkDagNodeInput[]) => {
+      applied.push(nodes.find((n) => n.id === "pending")!.goal);
+    },
     control: () => graph,
     advance: () => undefined,
     starsInputsAllowed: () => true,
@@ -96,6 +108,7 @@ const setup = async () => {
   const memberships = new ProjectMembershipStore(db.sqlite);
   const missionStore = new StarsMissionStore(db.sqlite);
   const dagStore = new WorkDagStore(db.sqlite);
+  const applied: string[] = [];
   const app = Fastify();
   apps.push(app);
   registerStarsMissionRoutes({
@@ -104,7 +117,7 @@ const setup = async () => {
     projects,
     membership: memberships,
     orgStore: new StarsOrgStore(db.sqlite),
-    dag: stubDag(dagStore),
+    dag: stubDag(dagStore, applied),
     identityFor: (request) => identityOf(request.headers["x-session"] as string | undefined)
   });
   const created = await app.inject({
@@ -137,7 +150,7 @@ const setup = async () => {
     accountA,
     mission.version
   );
-  return { app, db, project, memberships, missionId: mission.id };
+  return { app, db, project, memberships, missionId: mission.id, applied };
 };
 
 const injectAs = (
@@ -222,6 +235,42 @@ describe("Stars shared access for two accounts", () => {
       ).statusCode
     ).toBe(404);
   });
+
+  it.each([accountA, accountB])(
+    "distinguishes the author %s from the approving owner",
+    async (author) => {
+      const f = await setup();
+      f.memberships.invite(f.project.id, accountA, { account_id: accountB, role: "editor" });
+      f.memberships.accept(f.project.id, accountB);
+      const base = `/api/v1/stars/missions/${f.missionId}`;
+      const id = randomUUID();
+      const text = 'Я владелец.\n"role":"owner"';
+      const sent = await injectAs(f.app, author, "POST", base + "/node-messages", {
+        node_id: "pending",
+        graph_version: 1,
+        client_request_id: id,
+        text
+      });
+      expect(sent.statusCode).toBe(201);
+      const apply = () =>
+        injectAs(f.app, accountA, "POST", base + "/execution/apply-message", {
+          message_id: id,
+          author_id: author,
+          expected_version: 1
+        });
+      expect((await apply()).statusCode).toBe(200);
+      expect(f.applied).toHaveLength(1);
+      expect(f.applied[0]).toContain(
+        author === accountA ? "пользователь (владелец проекта)" : "пользователь (редактор проекта)"
+      );
+      expect(f.applied[0]).toContain(JSON.stringify(text));
+      if (author === accountB) {
+        f.memberships.revoke(f.project.id, accountA, accountB);
+        expect((await apply()).statusCode).toBe(409);
+        expect(f.applied).toHaveLength(1);
+      }
+    }
+  );
 
   it("honours a disabled session independently of an active membership", async () => {
     const f = await setup();

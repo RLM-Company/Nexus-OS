@@ -1293,7 +1293,9 @@ export function registerStarsMissionRoutes({
         return reply.code(409).send({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
       if (target.attempts.length || !["pending", "blocked"].includes(target.status))
         return reply.code(409).send({ error: "STEP_ALREADY_STARTED" });
-      const goal = `${target.goal}\n\n${marker} Уточнение, подтверждённое владельцем:\n${message.text}`;
+      // Applying a message does not make the owner the author of an editor's words.
+      const sender = member ? "редактор проекта" : "владелец проекта";
+      const goal = `${target.goal}\n\n${marker} Уточнение, подтверждённое владельцем. Автор — пользователь (${sender}).\n${JSON.stringify(message.text)}`;
       if (goal.length > 4000) return reply.code(409).send({ error: "STARS_STEP_BRIEF_LIMIT" });
       try {
         dag.edit(

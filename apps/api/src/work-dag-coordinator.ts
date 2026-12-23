@@ -59,6 +59,7 @@ import {
   type StarsOrgStore
 } from "@cosmora/db";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
+import { starsSenders } from "./stars-senders.js";
 import { buildWorkResultsArchive } from "./work-results-archive.js";
 
 // One process, one Manager executor. DAG transitions are synchronous CAS writes;
@@ -505,6 +506,11 @@ export class WorkDagCoordinator {
       createHash("sha256")
         .update(JSON.stringify([graph.id, node.id]))
         .digest("hex");
+    // Resolve senders before creating any work and only from the pinned team.
+    const senders = starsSenders(org, owner, position.id);
+    const messages = inbox.map(senders.message);
+    const originalRequest = continuationRequest ? senders.message(continuationRequest) : undefined;
+    const meetingContext = meetingTurn ? senders.meeting(meetingTurn.context) : undefined;
     // Advisory only. No raw history, private chat results or extra assignments enter the manager prompt.
     const audience = new Set(
       meetingTurn?.resolution?.candidate_assignment_ids ??
@@ -520,9 +526,7 @@ export class WorkDagCoordinator {
         graph.id,
         audience
       );
-      const topic = meetingTurn?.resolution
-        ? (JSON.parse(meetingTurn.context) as { agenda: string[] }).agenda.join(" ")
-        : node.goal;
+      const topic = meetingTurn?.resolution ? meetingContext!.agenda.join(" ") : node.goal;
       routing = rankExecutors(
         { ...org, assignments: organizationAssignments(org.team_scope, org.configuration) },
         topic,
@@ -589,7 +593,7 @@ export class WorkDagCoordinator {
             : {}),
           ...(meetingTurn
             ? {
-                meeting_context: JSON.parse(meetingTurn.context) as unknown,
+                meeting_context: meetingContext,
                 ...(meetingTurn.resolution
                   ? { resolution_candidates: meetingTurn.resolution.candidate_assignment_ids }
                   : {})
@@ -603,22 +607,9 @@ export class WorkDagCoordinator {
           ...(revisionEvidence ? { quality_revision: revisionEvidence } : {}),
           ...(priorReview ? { prior_quality_review: priorReview } : {}),
           communication: {
-            inbox: inbox.map(({ sequence, author, text, conversation }) => ({
-              sequence,
-              author,
-              text,
-              conversation
-            })),
+            inbox: messages,
             verified_artifacts: evidence,
-            ...(continuationRequest
-              ? {
-                  original_request: {
-                    sequence: continuationRequest.sequence,
-                    text: continuationRequest.text,
-                    author: continuationRequest.author
-                  }
-                }
-              : {}),
+            original_request: originalRequest,
             permitted_recipients: grant.recipient_assignment_ids
           }
         }),
