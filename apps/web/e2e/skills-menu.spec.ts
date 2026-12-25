@@ -8,7 +8,15 @@ for (const width of [1440, 390]) {
     const plus = page.getByRole("button", { name: "Добавить в чат" });
     await plus.click();
     const menu = page.locator(".attachment-actions");
-    await expect(menu.getByRole("group", { name: "Навыки" }).getByRole("button")).toHaveCount(7);
+    await expect(menu.getByRole("group", { name: "Навыки" }).getByRole("button")).toHaveCount(9);
+    await expect(
+      menu.getByRole("group", { name: "Навыки" }).getByRole("button", { name: "Прикрепить файлы" })
+    ).toBeInViewport();
+    await expect(
+      menu
+        .getByRole("group", { name: "Навыки" })
+        .getByRole("button", { name: "Прикрепить изображения" })
+    ).toBeInViewport();
     await expect(menu.getByRole("button", { name: "Прикрепить файл" })).toBeInViewport();
     await page.screenshot({ path: info.outputPath("skills.png") });
     const last = menu.getByRole("button", { name: "Создать видео" });
