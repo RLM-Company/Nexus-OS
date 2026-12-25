@@ -247,6 +247,14 @@ export function ChatAttachmentPicker({
           {onOpenTool && (
             <div role="group" aria-label="Навыки" className="composer-skills">
               <span aria-hidden="true">Навыки</span>
+              <button type="button" onClick={() => pick(documents)} disabled={!canAttach}>
+                <WorkspaceIcon name="files" />
+                Прикрепить файлы
+              </button>
+              <button type="button" onClick={() => pick("image/*")} disabled={!canAttach}>
+                <WorkspaceIcon name="images" />
+                Прикрепить изображения
+              </button>
               {COMPOSER_SKILLS.map(({ id, label }) => (
                 <button
                   key={id}
