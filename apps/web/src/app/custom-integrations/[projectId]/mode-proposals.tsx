@@ -260,6 +260,10 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
               />
             </label>
           )}
+          <p aria-live="polite">
+            В этом подключении выбрано действий — {selected.length}. Для одного режима и задачи
+            доступно до 8 действий суммарно по всем подключениям.
+          </p>
           {saved.draft.operations.map((op) => (
             <label key={op.id}>
               <input

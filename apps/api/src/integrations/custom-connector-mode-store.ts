@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CustomScope, CustomConnectorStore } from "./custom-connector-store.js";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
+import { connectorObjectSchema } from "./custom-connector-draft.js";
 import type { ProjectServiceTool } from "./chat-tools.js";
 
 export type CustomMode = "chat" | "project_chat" | "work" | "koscode" | "stars" | "automation";
@@ -318,24 +319,14 @@ export class CustomConnectorModeStore {
         for (const operation of ids(row)) {
           const { saved } = this.active(scope, row.generation, operation);
           const op = saved.draft.operations.find((candidate) => candidate.id === operation)!;
-          const fields = (
-            values: readonly { name: string; type: string; required: boolean }[]
-          ) => ({
-            type: "object",
-            properties: Object.fromEntries(
-              values.map((field) => [field.name, { type: field.type }])
-            ),
-            required: values.filter((field) => field.required).map((field) => field.name),
-            additionalProperties: false
-          });
           const pathFields = op.parameters.filter((field) => field.location === "path");
           const queryFields = op.parameters.filter((field) => field.location === "query");
           const parameters = {
             type: "object",
             properties: {
-              ...(pathFields.length ? { path: fields(pathFields) } : {}),
-              ...(queryFields.length ? { query: fields(queryFields) } : {}),
-              ...(op.body ? { body: fields(op.body.fields) } : {})
+              ...(pathFields.length ? { path: connectorObjectSchema(pathFields) } : {}),
+              ...(queryFields.length ? { query: connectorObjectSchema(queryFields) } : {}),
+              ...(op.body ? { body: connectorObjectSchema(op.body.fields) } : {})
             },
             required: [
               ...(pathFields.some((field) => field.required) ? ["path"] : []),

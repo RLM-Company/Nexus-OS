@@ -66,7 +66,6 @@ export const ADDITIONAL_INTEGRATIONS = [
     ["OneNote", "Знания"],
     ["Box", "Материалы"],
     ["Dropbox", "Материалы"],
-    ["GitLab", "Разработка"],
     ["Atlassian Rovo", "Задачи"],
     ["Linear", "Задачи"],
     ["Trello", "Задачи"],

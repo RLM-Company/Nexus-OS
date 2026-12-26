@@ -708,6 +708,18 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
       action: "Открыть GitHub"
     },
     {
+      id: "gitlab",
+      name: "GitLab",
+      icon: "code",
+      category: "Разработка",
+      text: "Шаблон для одного проекта GitLab.com. Ветки, коммиты, задачи, запросы на слияние и сборки.",
+      implemented: true,
+      href: selectedMcpProject
+        ? "/custom-integrations/" + encodeURIComponent(selectedMcpProject.id) + "?preset=gitlab"
+        : "/?surface=work",
+      action: selectedMcpProject ? "Настроить GitLab" : "Выбрать проект"
+    },
+    {
       id: "graph",
       name: "Граф знаний",
       icon: "multi-agent",
@@ -752,6 +764,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   // A catalog card only advertises a possible connection. Keep four explicit
   // states so a planned or limited adapter is never mistaken for a working one.
   const availabilityOf = (id: string): "connected" | "configurable" | "limited" | "unsupported" => {
+    if (id === "gitlab") return selectedMcpProject ? "configurable" : "limited";
     if (!applications.some((app) => app.id === id && app.implemented)) return "unsupported";
     if (id === "google-drive") {
       if (driveStatus === "connected") return "connected";
@@ -781,6 +794,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
     unsupported: "В планах"
   };
   const statusOf = (id: string): string => {
+    if (id === "gitlab") return selectedMcpProject ? "Шаблон API" : "Выберите проект";
     if (id === "google-drive") {
       if (driveStatus === "connected") return "Подключён";
       if (driveStatus === "disconnected") return "Ожидает подключения владельца";

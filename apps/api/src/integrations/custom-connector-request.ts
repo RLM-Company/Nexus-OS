@@ -1,39 +1,57 @@
 import type { CustomConnectorDraft } from "./custom-connector-store.js";
+import type { BodyShape } from "./custom-connector-draft.js";
 
 type Operation = CustomConnectorDraft["operations"][number];
-type Field = { name: string; type: "string" | "integer" | "number" | "boolean"; required: boolean };
+type Field = { name: string; required: boolean } & BodyShape;
 type Values = Record<string, unknown>;
 const record = (value: unknown): Values => {
-  if (!value || typeof value !== "object" || Array.isArray(value))
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
+  )
     throw Error("CUSTOM_ARGUMENTS_INVALID");
   return value as Values;
 };
 
-function validateFields(fields: readonly Field[], raw: unknown) {
-  const values = raw === undefined ? {} : record(raw);
+function validateValue(shape: BodyShape, value: unknown, budget: { remaining: number }): unknown {
+  if (--budget.remaining < 0) throw Error("CUSTOM_REQUEST_SIZE_LIMIT");
+  if (shape.type === "object") return validateFields(shape.fields, value, budget);
+  if (shape.type === "array") {
+    if (!Array.isArray(value) || value.length < shape.minItems || value.length > shape.maxItems)
+      throw Error("CUSTOM_ARGUMENT_TYPE_INVALID");
+    // Visit every index, including holes. Never serialize a missing item as null.
+    return Array.from(value, (item) => validateValue(shape.items, item, budget));
+  }
+  if (
+    (shape.type === "string" &&
+      typeof value === "string" &&
+      value.length <= 4096 &&
+      !/[\p{Cc}]/u.test(value)) ||
+    (shape.type === "boolean" && typeof value === "boolean") ||
+    (shape.type === "integer" && Number.isSafeInteger(value)) ||
+    (shape.type === "number" && typeof value === "number" && Number.isFinite(value))
+  )
+    return value;
+  throw Error("CUSTOM_ARGUMENT_TYPE_INVALID");
+}
+
+function validateFields(
+  fields: readonly Field[],
+  raw: unknown,
+  budget = { remaining: 2048 }
+): Values {
+  const values = record(raw);
   if (Object.keys(values).some((key) => !fields.some((field) => field.name === key)))
     throw Error("CUSTOM_ARGUMENT_NOT_DECLARED");
-  const result: Record<string, string | number | boolean> = Object.create(null) as Record<
-    string,
-    string | number | boolean
-  >;
+  const result = Object.create(null) as Values;
   for (const field of fields) {
     if (!Object.hasOwn(values, field.name)) {
       if (field.required) throw Error("CUSTOM_ARGUMENT_REQUIRED");
       continue;
     }
-    const value = values[field.name];
-    if (
-      (field.type === "string" &&
-        (typeof value !== "string" || value.length > 4096 || /[\p{Cc}]/u.test(value))) ||
-      (field.type === "boolean" && typeof value !== "boolean") ||
-      (field.type === "integer" && !Number.isSafeInteger(value)) ||
-      (field.type === "number" && (typeof value !== "number" || !Number.isFinite(value)))
-    )
-      throw Error("CUSTOM_ARGUMENT_TYPE_INVALID");
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")
-      throw Error("CUSTOM_ARGUMENT_TYPE_INVALID");
-    result[field.name] = value;
+    result[field.name] = validateValue(field, values[field.name], budget);
   }
   return result;
 }
@@ -51,11 +69,11 @@ export function planCustomConnectorRequest(
     throw Error("CUSTOM_ARGUMENT_NOT_DECLARED");
   const path = validateFields(
     operation.parameters.filter((field) => field.location === "path"),
-    args.path
+    args.path === undefined ? {} : args.path
   );
   const query = validateFields(
     operation.parameters.filter((field) => field.location === "query"),
-    args.query
+    args.query === undefined ? {} : args.query
   );
   const route = operation.path.replace(/\{([^}]+)\}/gu, (_, name: string) => {
     if (!Object.hasOwn(path, name)) throw Error("CUSTOM_ARGUMENT_REQUIRED");

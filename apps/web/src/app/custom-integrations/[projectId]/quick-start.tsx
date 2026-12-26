@@ -1,17 +1,29 @@
 import { useState } from "react";
-import { githubTemplate, serviceTemplate, type Action, type Template } from "./quick-api";
+import {
+  githubTemplate,
+  gitlabTemplate,
+  serviceTemplate,
+  type Action,
+  type Template
+} from "./quick-api";
 import styles from "./builder.module.css";
 
 export function QuickStart({
+  initialGitLab,
   busy,
   preview,
   reset
 }: {
+  initialGitLab: boolean;
   busy: boolean;
   preview: (template: Template) => void;
   reset: () => void;
 }) {
-  const [kind, setKind] = useState<"github" | "api" | null>(null);
+  const [kind, setKind] = useState<"github" | "gitlab" | "api" | null>(
+    initialGitLab ? "gitlab" : null
+  );
+  const [gitlabId, setGitlabId] = useState("");
+  const [gitlabAccess, setGitlabAccess] = useState<"public" | "read" | "write">("public");
   const [directory, setDirectory] = useState("");
   const [repo, setRepo] = useState("");
   const [access, setAccess] = useState<"public" | "read" | "write">("public");
@@ -31,7 +43,7 @@ export function QuickStart({
   return (
     <section className={styles.quick} aria-label="Быстрая настройка">
       <div className={styles.choices}>
-        {(["github", "api"] as const).map((key) => (
+        {(["github", "gitlab", "api"] as const).map((key) => (
           <button
             type="button"
             key={key}
@@ -42,18 +54,56 @@ export function QuickStart({
               setKind(kind === key ? null : key);
             }}
           >
-            <strong>{key === "github" ? "GitHub" : "Свой сервис"}</strong>
+            <strong>
+              {key === "github" ? "GitHub" : key === "gitlab" ? "GitLab" : "Свой сервис"}
+            </strong>
             <span>
               {key === "github"
                 ? "Репозиторий, задачи, PR и сборки"
-                : "По адресу и действиям REST API"}
+                : key === "gitlab"
+                  ? "Проект, задачи, MR и сборки"
+                  : "По адресу и действиям REST API"}
             </span>
           </button>
         ))}
       </div>
       {kind && (
         <fieldset disabled={busy} className={styles.form} onChange={change}>
-          {kind === "github" ? (
+          {kind === "gitlab" ? (
+            <>
+              <label>
+                ID проекта GitLab.com
+                <input
+                  value={gitlabId}
+                  inputMode="numeric"
+                  placeholder="123456"
+                  maxLength={16}
+                  onChange={(e) => setGitlabId(e.target.value)}
+                />
+              </label>
+              <label>
+                Доступ к проекту GitLab
+                <select
+                  value={gitlabAccess}
+                  onChange={(e) => setGitlabAccess(e.target.value as typeof gitlabAccess)}
+                >
+                  <option value="public">Публичное чтение без ключа</option>
+                  <option value="read">Чтение с токеном</option>
+                  <option value="write">Чтение, изменение задач и комментарии с токеном</option>
+                </select>
+              </label>
+              <p>
+                Шаблон ограничен одним проектом GitLab.com. Доступ к задачам и сборкам зависит от
+                прав в проекте.
+              </p>
+              {gitlabAccess === "write" && (
+                <p>
+                  Список исполнителей заменяет прежний. Пустой список снимает назначения. Каждую
+                  запись нужно подтвердить отдельно.
+                </p>
+              )}
+            </>
+          ) : kind === "github" ? (
             <>
               <label>
                 Репозиторий GitHub
@@ -91,7 +141,8 @@ export function QuickStart({
                 <p>
                   Среди действий есть слияние PR, запуск сборки и публикация релиза. Выберите нужные
                   операции после проверки. Для пути файла доступен один сегмент, для содержимого
-                  нужен Base64.
+                  нужен Base64. При правке задачи переданные списки меток и исполнителей заменяют
+                  прежние. Пустой список их очищает.
                 </p>
               )}
             </>
@@ -137,9 +188,9 @@ export function QuickStart({
                 </label>
               )}
               <p>
-                Укажите имена полей через запятую. Например, name!, count:integer, active:boolean.
-                Знак ! отмечает обязательное поле. Поддерживаются строки, числа и логические
-                значения.
+                Перечислите поля через запятую, например name!, count:integer, active:boolean. Знак
+                ! отмечает обязательное поле. В JSON можно передать список, например{" "}
+                <code>tags:string[]</code>.
               </p>
               {actions.map((action, i) => (
                 <div className={styles.action} key={i}>
@@ -175,15 +226,33 @@ export function QuickStart({
                     />
                   </label>
                   {action.method !== "GET" && (
-                    <label>
-                      Поля JSON {i + 1}
-                      <input
-                        value={action.body ?? ""}
-                        maxLength={1024}
-                        placeholder="name!, active:boolean"
-                        onChange={(e) => update(i, { body: e.target.value })}
-                      />
-                    </label>
+                    <>
+                      <label>
+                        Поля JSON {i + 1}
+                        <textarea
+                          value={action.body ?? ""}
+                          rows={action.body?.trimStart().startsWith("{") ? 5 : 2}
+                          maxLength={16_384}
+                          spellCheck={false}
+                          autoComplete="off"
+                          placeholder="name!, tags:string[], active:boolean"
+                          onChange={(e) => update(i, { body: e.target.value })}
+                        />
+                      </label>
+                      <details>
+                        <summary>Как задать вложенные поля по примеру JSON</summary>
+                        <p>
+                          Вставьте в поле выше вымышленный пример вместо перечня полей. Оставьте в
+                          каждом списке один элемент.
+                        </p>
+                        <pre>{'{"items":[{"sku":"A1","count":2}]}'}</pre>
+                        <p>
+                          Браузер отправит на проверку только структуру, имена и типы полей. Все
+                          поля примера станут обязательными. Для выбора обязательных полей
+                          используйте OpenAPI.
+                        </p>
+                      </details>
+                    </>
                   )}
                   {actions.length > 1 && (
                     <button
@@ -224,7 +293,9 @@ export function QuickStart({
                 preview(
                   kind === "github"
                     ? githubTemplate(repo, access, directory)
-                    : serviceTemplate(id.trim(), url.trim(), actions, auth, header.trim())
+                    : kind === "gitlab"
+                      ? gitlabTemplate(gitlabId, gitlabAccess)
+                      : serviceTemplate(id.trim(), url.trim(), actions, auth, header.trim())
                 );
               } catch (err) {
                 setError(err instanceof Error ? err.message : "Проверьте параметры");

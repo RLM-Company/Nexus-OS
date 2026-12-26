@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { githubTemplate, serviceTemplate } from "./quick-api";
+import { githubTemplate, gitlabTemplate, serviceTemplate } from "./quick-api";
 
 type Spec = {
   paths: Record<
@@ -18,6 +18,46 @@ type Spec = {
 function parse(document: string) {
   return JSON.parse(document) as Spec;
 }
+describe("GitLab.com project profiles", () => {
+  it.each(["public", "read", "write"] as const)(
+    "pins %s routes and credentials to one project",
+    (access) => {
+      const template = gitlabTemplate(" 42 ", access);
+      expect(template.connectorId).toBe("gl-42");
+      expect(template.baseUrl).toBe("https://gitlab.com/api/v4/projects/42");
+      const doc = parse(template.document);
+      expect(doc.security).toEqual(access === "public" ? undefined : [{ access: [] }]);
+      const verbs = Object.values(doc.paths).flatMap((item) => Object.keys(item));
+      expect(verbs.filter((v) => v === "get")).toHaveLength(8);
+      expect(verbs.filter((v) => v !== "get").sort()).toEqual(
+        access === "write" ? ["post", "post", "put"] : []
+      );
+      if (access === "write") {
+        expect(
+          doc.paths["/issues"]!.post!.requestBody.content["application/json"].schema
+        ).toMatchObject({
+          properties: { assignee_ids: { type: "array", items: { type: "integer" } } },
+          required: ["title"]
+        });
+      }
+    }
+  );
+  it("only accepts canonical positive numeric project IDs", () => {
+    for (const id of [
+      "",
+      "0",
+      "01",
+      "-1",
+      "1.2",
+      "42?x=1",
+      "../42",
+      "42/members",
+      "team/name",
+      "9007199254740992"
+    ])
+      expect(() => gitlabTemplate(id, "public")).toThrow();
+  });
+});
 describe("GitHub repository profiles", () => {
   it.each(["public", "read", "write"] as const)(
     "limits %s actions to the selected repository",
@@ -38,6 +78,15 @@ describe("GitHub repository profiles", () => {
         expect(required("/pulls/{pull_number}/merge", "put")).toContain("sha");
         expect(required("/pulls", "post")).toContain("draft");
         expect(required("/contents/docs/guide/{file}", "put")).toContain("branch");
+        for (const action of [paths["/issues"]!.post!, paths["/issues/{issue_number}"]!.patch!]) {
+          expect(action.requestBody.content["application/json"].schema).toMatchObject({
+            properties: {
+              labels: { type: "array", items: { type: "string" } },
+              assignees: { type: "array", items: { type: "string" } }
+            }
+          });
+        }
+        expect(required("/issues", "post")).toEqual(["title"]);
       }
     }
   );
@@ -57,6 +106,95 @@ describe("GitHub repository profiles", () => {
 });
 describe("Custom API", () => {
   const url = "https://api.example.com/v1";
+  const example = (body: string) =>
+    serviceTemplate("crm", url, [{ method: "POST", path: "/orders", body }], "none").document;
+
+  it("only sends inferred structure and makes each example field mandatory", () => {
+    const doc = example(
+      '{"customer":{"name":"private-value"},"items":[{"sku":"private-item","qty":372,"tax":2.37}],"paid":true}'
+    );
+    expect(doc).not.toMatch(/private-|372|2\.37/);
+    expect(
+      parse(doc).paths["/orders"]!.post!.requestBody.content["application/json"].schema
+    ).toEqual({
+      type: "object",
+      additionalProperties: false,
+      required: ["customer", "items", "paid"],
+      properties: {
+        customer: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name"],
+          properties: { name: { type: "string" } }
+        },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["qty", "sku", "tax"],
+            properties: {
+              qty: { type: "integer" },
+              sku: { type: "string" },
+              tax: { type: "number" }
+            }
+          }
+        },
+        paid: { type: "boolean" }
+      }
+    });
+  });
+  it("rejects ambiguous examples and nested credentials without quoting the input", () => {
+    for (const raw of [
+      "{",
+      "{}",
+      '{"x":null}',
+      '{"items":[]}',
+      '{"a":[1,2]}',
+      '{"a":[[1]]}',
+      '{"a":{"__proto__":1}}',
+      '{"x":1e999}',
+      '{"id":99999999999999999999}',
+      '{"x":[{"api_key":"private-fixture"}]}',
+      '{"x":{"password":"private-fixture"}}',
+      '{"x":'.repeat(8) + "1" + "}".repeat(8)
+    ]) {
+      expect(() => example(raw)).toThrow(/^(?!.*private-fixture).+/);
+    }
+  });
+  it("supports typed JSON lists while keeping query parameters scalar", () => {
+    const action = { method: "POST", path: "/orders" };
+    const doc = parse(
+      serviceTemplate(
+        "crm",
+        url,
+        [{ ...action, body: "ids:integer[]!, labels:string[], weights:number[], flags:boolean[]" }],
+        "none"
+      ).document
+    );
+    expect(
+      doc.paths["/orders"]!.post!.requestBody.content["application/json"].schema
+    ).toMatchObject({
+      required: ["ids"],
+      properties: {
+        ids: { type: "array", items: { type: "integer" } },
+        labels: { type: "array", items: { type: "string" } },
+        weights: { type: "array", items: { type: "number" } },
+        flags: { type: "array", items: { type: "boolean" } }
+      }
+    });
+    for (const body of [
+      "ids[]",
+      "ids:integer[][]",
+      "ids:number![]",
+      "api_key:string[]",
+      "ids,ids:integer[]"
+    ])
+      expect(() => serviceTemplate("crm", url, [{ ...action, body }], "none")).toThrow();
+    expect(() =>
+      serviceTemplate("crm", url, [{ ...action, query: "ids:integer[]" }], "none")
+    ).toThrow(/JSON/);
+  });
   it("combines related methods and types without including credentials", () => {
     const doc = parse(
       serviceTemplate(

@@ -275,6 +275,96 @@ test("custom connector import previews locally, requires review and saves a scop
   ).toBeVisible();
 });
 
+test("custom API infers a nested request locally and sends only a schema for review", async ({
+  page
+}) => {
+  const requests: string[] = [];
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (req.method() !== "GET") requests.push(req.postData() ?? "");
+    if (path.endsWith("/custom-mode"))
+      return route.fulfill({ json: { grants: [], proposals: [], execution_enabled: false } });
+    if (path.endsWith("/custom-readiness"))
+      return route.fulfill({ json: { wiring: { http: false } } });
+    if (path.endsWith("/custom/preview"))
+      return route.fulfill({
+        json: {
+          connector_id: "orders",
+          base_url: "https://api.example.com",
+          draft_sha256: "a".repeat(64),
+          operations: [
+            {
+              id: "op_1",
+              method: "POST",
+              path: "/orders",
+              exact_auth: { kind: "none" },
+              parameters: [],
+              body: null
+            }
+          ],
+          skipped: [],
+          execution_enabled: false
+        }
+      });
+    return route.fulfill({ json: { items: [], available: false } });
+  });
+  await page.goto("/custom-integrations/quick-fixture");
+  const quick = page.getByRole("region", { name: "Быстрая настройка" });
+  await quick.getByRole("button", { name: /Свой сервис/ }).click();
+  await quick.getByLabel("Имя подключения").fill("orders");
+  await quick.getByLabel("Адрес API").fill("https://api.example.com");
+  await quick.getByLabel("Метод 1").selectOption("POST");
+  await quick.getByLabel("Путь 1").fill("/orders");
+  const body = quick.getByLabel("Поля JSON 1");
+  await body.fill('{"items":[]}');
+  await quick.getByText("Проверить действия").click();
+  await expect(quick.getByRole("alert")).toContainText("один пример");
+  expect(requests).toHaveLength(0);
+  await body.fill('{"items":[{"sku":"local-sample","quantity":1729}]}');
+  await quick.getByText("Проверить действия").click();
+  await expect(page.getByText(/Предпросмотр — orders/)).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).not.toMatch(/local-sample|1729/);
+  const doc = JSON.parse(JSON.parse(requests[0]!).document);
+  expect(
+    doc.paths["/orders"].post.requestBody.content["application/json"].schema.properties.items
+  ).toMatchObject({
+    type: "array",
+    items: {
+      type: "object",
+      required: ["quantity", "sku"],
+      properties: { sku: { type: "string" }, quantity: { type: "integer" } }
+    }
+  });
+  await body.fill('{"other":1}');
+  await expect(page.getByText(/Предпросмотр — orders/)).toHaveCount(0);
+});
+
+test("GitLab preset uses only the chosen project and starts read-only", async ({ page }) => {
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/custom-mode"))
+      return route.fulfill({ json: { grants: [], proposals: [], execution_enabled: false } });
+    if (path.endsWith("/custom-readiness"))
+      return route.fulfill({ json: { wiring: { http: false } } });
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: { items: [], available: false } });
+  });
+  await page.goto("/custom-integrations/quick-fixture?preset=gitlab&access=write&project=7");
+  const quick = page.getByRole("region", { name: "Быстрая настройка" });
+  const project = quick.getByLabel("ID проекта GitLab.com");
+  await expect(project).toHaveValue("");
+  await expect(quick.getByLabel("Доступ к проекту GitLab")).toHaveValue("public");
+  await project.fill("42/other");
+  await quick.getByText("Проверить действия").click();
+  await expect(quick.getByRole("alert")).toContainText("числовой ID");
+  await quick.getByLabel("Доступ к проекту GitLab").selectOption("write");
+  await expect(quick.getByText(/Список исполнителей заменяет/)).toBeVisible();
+  await quick.getByRole("button", { name: /GitHub/ }).click();
+  await expect(quick.getByLabel("Доступ к репозиторию")).toHaveValue("public");
+});
+
 test("quick connection checks the repository and keeps unavailable credentials out of the form", async ({
   page
 }) => {

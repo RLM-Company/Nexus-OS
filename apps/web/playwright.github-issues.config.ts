@@ -35,7 +35,7 @@ export default defineConfig({
     {
       command: production
         ? "pnpm --filter @cosmora/contracts build && pnpm build && pnpm exec next start -H 127.0.0.1 -p 3220"
-        : "pnpm exec next dev -H 127.0.0.1 -p 3220",
+        : "pnpm exec next dev --webpack -H 127.0.0.1 -p 3220",
       url: "http://127.0.0.1:3220",
       reuseExistingServer: false,
       timeout: production ? 180_000 : 60_000,

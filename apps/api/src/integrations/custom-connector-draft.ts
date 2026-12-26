@@ -4,6 +4,10 @@ import { isIP } from "node:net";
 type Obj = Record<string, unknown>;
 type Scalar = "string" | "integer" | "number" | "boolean";
 type Field = { name: string; type: Scalar; required: boolean };
+type ItemShape = { type: Scalar } | { type: "object"; fields: BodyField[] };
+export type BodyShape =
+  ItemShape | { type: "array"; items: ItemShape; minItems: number; maxItems: number };
+type BodyField = { name: string; required: boolean } & BodyShape;
 type Parameter = Field & { location: "path" | "query" };
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Auth = "api_key" | "bearer" | "basic" | "oauth2" | "unsupported";
@@ -174,42 +178,86 @@ function parameters(root: Obj, raw: unknown, swagger: boolean) {
   return result;
 }
 
-function bodyFields(root: Obj, raw: unknown): Field[] {
-  const schema = dereference(root, raw);
-  if (
-    schema.type !== "object" ||
-    schema.additionalProperties !== false ||
-    !isObject(schema.properties) ||
-    Object.keys(schema.properties).length > 64 ||
-    [
-      "allOf",
-      "oneOf",
-      "anyOf",
-      "not",
-      "patternProperties",
-      "dependentRequired",
-      "dependencies",
-      "minProperties",
-      "maxProperties"
-    ].some((key) => Object.hasOwn(schema, key))
-  )
+const annotations = new Set(["type", "title", "description", "example", "examples", "deprecated"]);
+function checkKeys(schema: Obj, allowed: string[]) {
+  if (Object.keys(schema).some((key) => !annotations.has(key) && !allowed.includes(key)))
     throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
-  const required = schema.required ?? [];
-  if (
-    !Array.isArray(required) ||
-    required.some(
-      (name) => typeof name !== "string" || !Object.hasOwn(schema.properties as Obj, name)
-    ) ||
-    new Set(required).size !== required.length
-  )
-    throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
-  return Object.entries(schema.properties)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([name, value]) => {
-      if (!fieldName.test(name) || forbiddenKey.has(name) || dangerousArgument.test(name))
+}
+
+function bodyFields(root: Obj, raw: unknown): BodyField[] {
+  // Count expanded occurrences, including shared local references. An input-size
+  // limit alone cannot bound the resulting tool definition.
+  let remaining = 256;
+  const visit = (input: unknown, depth: number): BodyShape => {
+    if (--remaining < 0 || depth > 6) throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+    const schema = dereference(root, input);
+    if (schema.type === "array") {
+      checkKeys(schema, ["items", "minItems", "maxItems"]);
+      const { minItems = 0, maxItems = 100 } = schema;
+      if (
+        typeof minItems !== "number" ||
+        typeof maxItems !== "number" ||
+        !Number.isInteger(minItems) ||
+        !Number.isInteger(maxItems) ||
+        minItems < 0 ||
+        maxItems > 100 ||
+        minItems > maxItems ||
+        !isObject(schema.items)
+      )
         throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
-      return { name, type: scalar(root, value), required: required.includes(name) };
-    });
+      const items = visit(schema.items, depth + 1);
+      if (items.type === "array") throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+      return { type: "array", items, minItems, maxItems };
+    }
+    if (schema.type !== "object") {
+      checkKeys(schema, []);
+      return { type: scalar(root, schema) };
+    }
+    checkKeys(schema, ["properties", "required", "additionalProperties"]);
+    const { properties, required = [] } = schema;
+    if (
+      schema.additionalProperties !== false ||
+      !isObject(properties) ||
+      Object.keys(properties).length > 64 ||
+      !Array.isArray(required) ||
+      required.some((name) => typeof name !== "string" || !Object.hasOwn(properties, name)) ||
+      new Set(required).size !== required.length
+    )
+      throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+    const fields = Object.entries(properties)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, value]) => {
+        if (!fieldName.test(name) || forbiddenKey.has(name) || dangerousArgument.test(name))
+          throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+        return { name, ...visit(value, depth + 1), required: required.includes(name) };
+      });
+    return { type: "object", fields };
+  };
+  const body = visit(raw, 0);
+  if (body.type !== "object") throw Error("CUSTOM_UNSUPPORTED_SCHEMA");
+  return body.fields;
+}
+
+/** Rebuild the same closed schema for agent proposals and portable packages.
+ * Never forward annotations, sample data or application-specific fields. */
+export function connectorObjectSchema(fields: readonly BodyField[]): Obj {
+  function project(shape: BodyShape): Obj {
+    if (shape.type === "object") return connectorObjectSchema(shape.fields);
+    if (shape.type === "array")
+      return {
+        type: "array",
+        items: project(shape.items),
+        minItems: shape.minItems,
+        maxItems: shape.maxItems
+      };
+    return { type: shape.type };
+  }
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: fields.filter((field) => field.required).map((field) => field.name),
+    properties: Object.fromEntries(fields.map((field) => [field.name, project(field)]))
+  };
 }
 
 function requestBody(root: Obj, path: Obj, operation: Obj, swagger: boolean) {

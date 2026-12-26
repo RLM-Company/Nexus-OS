@@ -67,7 +67,13 @@ async function json<T>(
   return (await response.json()) as T;
 }
 
-export function ConnectorBuilder({ projectId }: { projectId: string }) {
+export function ConnectorBuilder({
+  projectId,
+  initialGitLab = false
+}: {
+  projectId: string;
+  initialGitLab?: boolean;
+}) {
   const path = "/api/v1/projects/" + encodeURIComponent(projectId) + "/integrations/custom";
   const [items, setItems] = useState<Item[] | null>(null);
   const [http, setHttp] = useState<boolean | null>(null);
@@ -347,7 +353,12 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           сервере.
         </p>
       )}
-      <QuickStart busy={busy || !items} preview={quickPreview} reset={invalidate} />
+      <QuickStart
+        initialGitLab={initialGitLab}
+        busy={busy || !items}
+        preview={quickPreview}
+        reset={invalidate}
+      />
       <section className={styles.panel} aria-label="Каталог интеграций">
         <h2>Каталог интеграций</h2>
         <p>

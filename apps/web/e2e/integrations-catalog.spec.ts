@@ -120,10 +120,13 @@ test("catalog reflects account access for the selected project", async ({ page }
   });
   await expect(gmail.getByText("Подключён", { exact: true }).first()).toBeVisible();
   await expect(calendar).toContainText("OAuth требует настройки");
+  const gitlab = page.getByRole("link", { name: /Настроить GitLab/ });
+  await expect(gitlab).toHaveAttribute("href", "/custom-integrations/catalog-a?preset=gitlab");
   const project = page.getByRole("combobox", { name: "Проект для интеграций" });
   await project.click();
   await page.getByRole("option", { name: "catalog-b", exact: true }).click();
   await expect(gmail).toContainText("Доступ истёк или отозван");
+  await expect(gitlab).toHaveAttribute("href", "/custom-integrations/catalog-b?preset=gitlab");
   fail = true;
   await project.click();
   await page.getByRole("option", { name: "catalog-a", exact: true }).click();

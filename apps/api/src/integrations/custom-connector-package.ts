@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { compileCustomConnectorDraft } from "./custom-connector-draft.js";
+import { compileCustomConnectorDraft, connectorObjectSchema } from "./custom-connector-draft.js";
 import type { CustomConnectorDraft } from "./custom-connector-store.js";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
 
@@ -67,16 +67,7 @@ export function exportCustomConnectorPackage(draft: CustomConnectorDraft) {
               required: op.body.required,
               content: {
                 "application/json": {
-                  schema: {
-                    type: "object",
-                    additionalProperties: false,
-                    required: op.body.fields
-                      .filter((field) => field.required)
-                      .map((field) => field.name),
-                    properties: Object.fromEntries(
-                      op.body.fields.map((field) => [field.name, { type: field.type }])
-                    )
-                  }
+                  schema: connectorObjectSchema(op.body.fields)
                 }
               }
             }
