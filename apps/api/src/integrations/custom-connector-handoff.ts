@@ -34,20 +34,41 @@ export class CustomConnectorHandoff {
   ) {}
 
   private current(scope: CustomScope, generation: string, proposalId: string) {
-    const proposal = this.proposals.review(scope, generation, proposalId);
-    const binding = integrationArgumentHash([generation, proposal]);
-    if (proposal.mode === "stars") this.assertStars(scope, proposal.subject_id, binding);
-    return { proposal, binding };
+    const original = this.proposals.review(scope, generation, proposalId);
+    const binding = integrationArgumentHash([generation, original]);
+    if (original.mode === "stars") this.assertStars(scope, original.subject_id, binding);
+    const creation =
+      original.plan.method === "POST" && original.plan.body && !original.plan.url.includes("?")
+        ? this.proposals.issueRead(scope, generation, original.operation_id)
+        : undefined;
+    const proposal = creation ? { ...original, readback_operation_id: creation.id } : original;
+    return { proposal, binding, creation };
   }
 
   review(scope: CustomScope, generation: string, proposalId: string) {
     const { proposal, binding } = this.current(scope, generation, proposalId);
     if (!proposal.alternative_plan && !proposal.readback_operation_id) return proposal;
     const decision = this.execution.decision(scope, proposal.connector_id, proposalId, binding);
-    const snapshot = proposal.readback_operation_id
-      ? this.execution.snapshotStatus(scope, proposal.connector_id, proposalId, binding)
-      : null;
-    return { ...proposal, ...(decision ? { decision } : {}), ...(snapshot ? { snapshot } : {}) };
+    const snapshot =
+      proposal.readback_operation_id && proposal.plan.method !== "POST"
+        ? this.execution.snapshotStatus(scope, proposal.connector_id, proposalId, binding)
+        : null;
+    const readback =
+      proposal.readback_operation_id && decision
+        ? this.execution.readProgress(
+            scope,
+            proposal.connector_id,
+            proposalId,
+            { binding, variant: decision.variant },
+            proposal.readback_operation_id
+          ).last
+        : undefined;
+    return {
+      ...proposal,
+      ...(decision ? { decision } : {}),
+      ...(snapshot ? { snapshot } : {}),
+      ...(readback ? { readback } : {})
+    };
   }
 
   // Compile a separate, owner-approved GET from the original immutable choice.
@@ -59,11 +80,15 @@ export class CustomConnectorHandoff {
     grantGeneration: string,
     snapshot = false
   ) {
-    const { proposal, binding } = this.current(scope, generation, proposalId);
+    const { proposal, binding, creation } = this.current(scope, generation, proposalId);
     const id = proposal.connector_id;
     const operation = proposal.readback_operation_id;
     if (!operation) throw Error("CUSTOM_READBACK_UNAVAILABLE");
     const decision = this.execution.decision(scope, id, proposalId, binding, grantGeneration);
+    const number =
+      decision && "github_issue_number" in decision ? decision.github_issue_number : undefined;
+    if (creation && (snapshot || decision?.status !== "SUCCEEDED" || !number))
+      throw Error("CUSTOM_READBACK_NOT_READY");
     if (
       snapshot
         ? decision
@@ -76,7 +101,7 @@ export class CustomConnectorHandoff {
       : select(proposal, variant === "single" ? undefined : variant);
     // Both operations must still be allowed by the same grant. A read-only
     // connection cannot prepare a conditional mutation for another grant.
-    if (snapshot)
+    if (snapshot || creation)
       this.execution.plan(scope, id, {
         revision: proposal.revision,
         generation: grantGeneration,
@@ -84,21 +109,33 @@ export class CustomConnectorHandoff {
         arguments: chosen.args
       });
     const { path, query } = chosen.args as Record<string, unknown>;
-    const args = { ...(path ? { path } : {}), ...(query ? { query } : {}) };
+    const args = creation
+      ? { path: { issue_number: creation.numeric ? number : String(number) } }
+      : { ...(path ? { path } : {}), ...(query ? { query } : {}) };
     const call = {
       revision: proposal.revision,
       generation: grantGeneration,
       operation_id: operation,
       arguments: args
     };
-    const preview = this.execution.plan(scope, id, call);
+    const attempt = snapshot
+      ? 0
+      : this.execution.readProgress(
+          scope,
+          id,
+          proposalId,
+          { binding, variant },
+          operation,
+          grantGeneration
+        ).attempt;
+    const preview = this.execution.plan(scope, id, call, undefined, attempt);
     const body = chosen.plan.body;
     if (
       !body ||
-      !["PUT", "PATCH"].includes(chosen.plan.method) ||
+      !(creation ? chosen.plan.method === "POST" : ["PUT", "PATCH"].includes(chosen.plan.method)) ||
       preview.plan.method !== "GET" ||
       preview.plan.body !== undefined ||
-      preview.plan.url !== chosen.plan.url
+      preview.plan.url !== (creation ? chosen.plan.url + "/" + number : chosen.plan.url)
     )
       throw Error("CUSTOM_READBACK_UNAVAILABLE");
     return {
@@ -107,6 +144,7 @@ export class CustomConnectorHandoff {
       call,
       body,
       alternateBody: proposal.alternative_plan?.body,
+      attempt,
       variant,
       preview: {
         ...preview,
@@ -171,7 +209,10 @@ export class CustomConnectorHandoff {
         (typeof value === "string" && value.length <= 256 && !/[\p{Cc}]/u.test(value))
       );
     });
-    return { ...result, before: Object.fromEntries(fields.map((key) => [key, current[key]])) };
+    return {
+      ...result,
+      before: Object.fromEntries(fields.map((key) => [key, current[key]]))
+    };
   }
 
   previewReadback(
@@ -203,7 +244,12 @@ export class CustomConnectorHandoff {
         if (this.current(scope, generation, proposalId).binding !== read.binding)
           throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
       },
-      { variant: read.variant, binding: read.binding, verifyBody: read.body }
+      {
+        variant: read.variant,
+        binding: read.binding,
+        verifyBody: read.body,
+        readAttempt: read.attempt
+      }
     );
   }
 
@@ -250,7 +296,7 @@ export class CustomConnectorHandoff {
     assertContext();
     const preview = this.preview(scope, generation, proposalId, grantGeneration, variant);
     if (preview.reviewed_plan_sha256 !== reviewedDigest) throw Error("CUSTOM_PLAN_CHANGED");
-    const { proposal, binding } = this.current(scope, generation, proposalId);
+    const { proposal, binding, creation } = this.current(scope, generation, proposalId);
     const guard = () => {
       assertContext();
       if (this.current(scope, generation, proposalId).binding !== binding)
@@ -269,7 +315,7 @@ export class CustomConnectorHandoff {
       },
       guard,
       variant || proposal.readback_operation_id
-        ? { variant: variant ?? "single", binding }
+        ? { variant: variant ?? "single", binding, issueCreation: !!creation }
         : undefined
     );
   }

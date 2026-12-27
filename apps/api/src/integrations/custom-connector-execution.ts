@@ -8,6 +8,11 @@ import type { CustomConnectorGrantStore } from "./custom-connector-grant-store.j
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
 import { hasConnectorSocket } from "./custom-connector-isolation.js";
 import { executeIsolatedHttpsRequest, usableVersion } from "./custom-connector-https.js";
+import {
+  checkedIssueNumber,
+  compareGithubIssue,
+  githubMismatchFields
+} from "./custom-connector-github-issue.js";
 
 type Call = {
   revision: number;
@@ -18,8 +23,17 @@ type Call = {
   reviewed_plan_sha256: string;
 };
 type Choice = "primary" | "alternative" | "single";
-type Selection = { variant: Choice; binding: string; verifyBody?: string; snapshot?: boolean };
+type Selection = {
+  variant: Choice;
+  binding: string;
+  verifyBody?: string;
+  snapshot?: boolean;
+  issueCreation?: boolean;
+  readAttempt?: number;
+};
 const requestKey = (id: string, request: string) => "custom:" + id + ":" + request;
+const readKey = (key: string, attempt: number) =>
+  key + ":readback" + (attempt ? ":" + attempt : "");
 const selectionTag = (choice: Selection) => "proposal:" + choice.binding + ":" + choice.variant;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const conflict = (value: unknown) =>
@@ -30,7 +44,12 @@ const conflict = (value: unknown) =>
 
 // An echo can reveal a contradiction, but cannot prove a durable remote change.
 // Only report field names to the current session. Never store service content.
-export function compareReturnedFields(body: string, status: number, response: unknown) {
+export function compareReturnedFields(
+  body: string,
+  status: number,
+  response: unknown,
+  url?: string
+) {
   if (
     status === 202 ||
     status === 204 ||
@@ -43,7 +62,10 @@ export function compareReturnedFields(body: string, status: number, response: un
     return { state: "unavailable" as const };
   const expected = JSON.parse(body) as Record<string, unknown>;
   const actual = response as Record<string, unknown>;
+  const issue = url && compareGithubIssue(url, expected, status, actual);
+  if (issue) return issue;
   const fields = Object.keys(expected);
+  if (!fields.length) return { state: "unavailable" as const };
   const missing = fields.filter((key) => !Object.hasOwn(actual, key));
   const different = fields.filter(
     (key) => Object.hasOwn(actual, key) && !isDeepStrictEqual(expected[key], actual[key])
@@ -56,6 +78,49 @@ export function compareReturnedFields(body: string, status: number, response: un
         ? "partial"
         : "matching";
   return { state, missing, different };
+}
+
+type Check = ReturnType<typeof compareReturnedFields>;
+function readReceipt(status: number | null, url: string, checked: Check) {
+  const missing = "missing" in checked ? checked.missing : undefined;
+  const different = "different" in checked ? checked.different : undefined;
+  const missingNames = githubMismatchFields(url, missing);
+  const differentNames = githubMismatchFields(url, different);
+  return {
+    http_status: status,
+    external_effect_verified: false,
+    readback: {
+      state: checked.state,
+      missing: missing?.length ?? 0,
+      different: different?.length ?? 0
+    },
+    ...(missingNames &&
+    differentNames &&
+    missingNames.length === missing?.length &&
+    differentNames.length === different?.length
+      ? { github_fields: { missing: missingNames, different: differentNames } }
+      : {})
+  };
+}
+type ReadReceipt = ReturnType<typeof readReceipt>;
+function restoredCheck(receipt: ReadReceipt) {
+  return {
+    status: "EXECUTED" as const,
+    replayed: true,
+    receipt: {
+      http_status: receipt.http_status,
+      external_effect_verified: false,
+      readback: receipt.readback
+    },
+    ...(receipt.github_fields
+      ? {
+          response_comparison: {
+            state: receipt.readback.state,
+            ...receipt.github_fields
+          }
+        }
+      : {})
+  };
 }
 
 export class CustomConnectorExecution {
@@ -117,7 +182,106 @@ export class CustomConnectorExecution {
     const status = saved.status;
     if (status === "SUCCEEDED" && conflict(saved.result))
       return { variant, status: "VERSION_CONFLICT" as const };
-    return { variant, ...(this.approvalStatus(status, saved.confirmation_id) ?? { status }) };
+    const result = saved.result;
+    let github_issue_number: number | undefined;
+    if (
+      status === "SUCCEEDED" &&
+      result &&
+      typeof result === "object" &&
+      "sealed_issue" in result &&
+      typeof result.sealed_issue === "string" &&
+      "http_status" in result &&
+      result.http_status === 201
+    ) {
+      const current = this.grants.status(scope, id).grant;
+      const operation = current?.operations.find((op) => saved.intent.object_ids.includes(op));
+      if (current && operation && saved.intent.object_ids.includes("grant:" + current.generation)) {
+        try {
+          const value = this.grants
+            .recordVersion(
+              scope,
+              id,
+              current.revision,
+              current.generation,
+              operation,
+              selectionTag({ binding, variant }),
+              "github-issue-number"
+            )
+            .open(result.sealed_issue);
+          if (/^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value)))
+            github_issue_number = Number(value);
+        } catch {
+          // A revoked grant or unreadable handle never authorizes a new write or a guessed GET.
+        }
+      }
+    }
+    return {
+      variant,
+      ...(github_issue_number ? { github_issue_number } : {}),
+      ...(this.approvalStatus(status, saved.confirmation_id) ?? { status })
+    };
+  }
+
+  // Only unavailable reads advance. Concurrent previews see the same slot and
+  // an old approval can never execute a new attempt. The grant caps all calls.
+  readProgress(
+    scope: CustomScope,
+    id: string,
+    requestId: string,
+    choice: Selection,
+    operation: string,
+    grant?: string
+  ) {
+    const current = this.grants.status(scope, id).grant;
+    if (
+      !current ||
+      (grant && current.generation !== grant) ||
+      !current.operations.includes(operation)
+    ) {
+      if (grant) throw Error("CUSTOM_GRANT_CHANGED");
+      return { attempt: 0, last: undefined };
+    }
+    // Historical cards stay accessible after reconnect, but a new grant
+    // cannot inherit another account's receipt or permission to check it.
+    if (!grant) {
+      try {
+        this.grants.assertActive(scope, id, current.revision, current.generation, operation);
+      } catch {
+        return { attempt: 0, last: undefined };
+      }
+    }
+    let last: ReturnType<typeof restoredCheck> | undefined;
+    for (let attempt = 0; attempt <= current.max_calls; attempt++) {
+      const saved = this.policy.getOperation(
+        scope.projectId,
+        readKey(requestKey(id, requestId), attempt)
+      );
+      if (!saved) {
+        if (grant && current.calls_admitted >= current.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
+        return { attempt, last };
+      }
+      if (!grant && !saved.intent.object_ids.includes("grant:" + current.generation))
+        return { attempt: 0, last: undefined };
+      if (
+        saved.actor_id !== scope.ownerId ||
+        saved.project_id !== scope.projectId ||
+        ![selectionTag(choice), "grant:" + current.generation, operation].every((item) =>
+          saved.intent.object_ids.includes(item)
+        )
+      )
+        throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+      if (saved.status !== "SUCCEEDED") {
+        const approval = this.approvalStatus(saved.status, saved.confirmation_id);
+        if (grant && approval && current.calls_admitted >= current.max_calls)
+          throw Error("CUSTOM_GRANT_LIMIT");
+        return { attempt, last: approval ?? { status: saved.status } };
+      }
+      const receipt = saved.result as ReadReceipt | null;
+      if (!receipt?.readback) throw Error("CUSTOM_READBACK_UNAVAILABLE");
+      last = restoredCheck(receipt);
+      if (receipt.readback.state !== "unavailable") return { attempt, last };
+    }
+    throw Error("CUSTOM_GRANT_LIMIT");
   }
 
   private versionReceipt(
@@ -148,14 +312,20 @@ export class CustomConnectorExecution {
       typeof result.sealed_version === "string"
         ? result.sealed_version
         : undefined;
-    return { status: saved.status, envelope, confirmation_id: saved.confirmation_id };
+    return {
+      status: saved.status,
+      envelope,
+      confirmation_id: saved.confirmation_id
+    };
   }
 
   snapshotStatus(scope: CustomScope, id: string, requestId: string, binding: string) {
     const data = this.versionReceipt(scope, id, requestId, binding);
     if (!data) return null;
     return {
-      ...(this.approvalStatus(data.status, data.confirmation_id) ?? { status: data.status }),
+      ...(this.approvalStatus(data.status, data.confirmation_id) ?? {
+        status: data.status
+      }),
       version_available: !!data.envelope
     };
   }
@@ -185,7 +355,8 @@ export class CustomConnectorExecution {
     scope: CustomScope,
     id: string,
     call: Omit<Call, "request_id" | "reviewed_plan_sha256">,
-    decision?: { requestId: string; binding: string }
+    decision?: { requestId: string; binding: string },
+    readAttempt = 0
   ) {
     this.assertRunning(scope);
     const { saved } = this.grants.assertActive(
@@ -214,6 +385,7 @@ export class CustomConnectorExecution {
           call.revision,
           call.generation,
           plan,
+          ...(readAttempt ? ["readback-attempt", readAttempt] : []),
           ...(tag ? ["if-match", decision!.binding, tag] : [])
         ])
       ),
@@ -233,20 +405,22 @@ export class CustomConnectorExecution {
     const verify = requestedSelection?.verifyBody;
     const snapshot = requestedSelection?.snapshot;
     const write = !verify && !snapshot;
+    const attempt = requestedSelection?.readAttempt ?? 0;
     const reviewed = this.plan(
       scope,
       id,
       call,
       write && requestedSelection
         ? { requestId: call.request_id, binding: requestedSelection.binding }
-        : undefined
+        : undefined,
+      attempt
     );
     if (reviewed.reviewed_plan_sha256 !== call.reviewed_plan_sha256)
       throw Error("CUSTOM_PLAN_CHANGED");
     if ((verify || snapshot) && (reviewed.plan.method !== "GET" || reviewed.plan.body))
       throw Error("CUSTOM_READBACK_UNAVAILABLE");
     const baseKey = requestKey(id, call.request_id);
-    const key = baseKey + (verify ? ":readback" : snapshot ? ":snapshot" : "");
+    const key = verify ? readKey(baseKey, attempt) : baseKey + (snapshot ? ":snapshot" : "");
     const ifMatch = write
       ? this.writeVersion(scope, id, call, requestedSelection?.binding)
       : undefined;
@@ -315,8 +489,12 @@ export class CustomConnectorExecution {
           credential,
           assertActive: guard,
           signal: controller.signal
+        }).catch((error: unknown) => {
+          if (!verify) throw error;
+          return null;
         });
         guard();
+        if (!result) return readReceipt(null, reviewed.plan.url, { state: "unavailable" });
         if (snapshot && requestedSelection) {
           const tag =
             result.status === 200 &&
@@ -347,25 +525,50 @@ export class CustomConnectorExecution {
           };
         }
         if (ifMatch && result.status === 412)
-          return { http_status: 412, version_conflict: true, external_effect_verified: false };
-        if (verify) {
-          const checked = compareReturnedFields(verify, result.status, result.body);
-          comparison = checked;
           return {
-            http_status: result.status,
-            external_effect_verified: false,
-            readback: {
-              state: checked.state,
-              missing: "missing" in checked ? (checked.missing?.length ?? 0) : 0,
-              different: "different" in checked ? (checked.different?.length ?? 0) : 0
-            }
+            http_status: 412,
+            version_conflict: true,
+            external_effect_verified: false
           };
+        if (verify) {
+          const checked = compareReturnedFields(
+            verify,
+            result.status,
+            result.body,
+            reviewed.plan.url
+          );
+          comparison = checked;
+          return readReceipt(result.status, reviewed.plan.url, checked);
         }
         transient = result.body;
         if (reviewed.plan.body && ["POST", "PATCH", "PUT"].includes(reviewed.plan.method))
-          comparison = compareReturnedFields(reviewed.plan.body, result.status, result.body);
+          comparison = compareReturnedFields(
+            reviewed.plan.body,
+            result.status,
+            result.body,
+            reviewed.plan.url
+          );
+        const number =
+          selection?.issueCreation && reviewed.plan.method === "POST"
+            ? checkedIssueNumber(reviewed.plan.url, result.status, result.body)
+            : undefined;
         return {
           http_status: result.status,
+          ...(number && selection
+            ? {
+                sealed_issue: this.grants
+                  .recordVersion(
+                    scope,
+                    id,
+                    call.revision,
+                    call.generation,
+                    call.operation_id,
+                    selectionTag(selection),
+                    "github-issue-number"
+                  )
+                  .seal(String(number))
+              }
+            : {}),
           response_sha256: hash(JSON.stringify(result.body)),
           external_effect_verified: false
         };
@@ -429,7 +632,10 @@ export class CustomConnectorExecution {
     try {
       const outcome = await job;
       guard();
-      const common = { status: outcome.status, operation_id: outcome.verdict.operation_id };
+      const common = {
+        status: outcome.status,
+        operation_id: outcome.verdict.operation_id
+      };
       if (outcome.status === "WAITING_CONFIRMATION")
         return {
           ...common,
@@ -451,17 +657,31 @@ export class CustomConnectorExecution {
         };
       }
       if (ifMatch && conflict(outcome.result))
-        return { ...common, status: "VERSION_CONFLICT" as const, replayed: outcome.replayed };
+        return {
+          ...common,
+          status: "VERSION_CONFLICT" as const,
+          replayed: outcome.replayed
+        };
       if (verify)
         return {
           ...common,
-          receipt: outcome.result,
+          ...restoredCheck(outcome.result as ReadReceipt),
           replayed: outcome.replayed,
           ...(comparison ? { response_comparison: comparison } : {})
         };
+      const receipt = outcome.result;
+      const created = requestedSelection?.issueCreation
+        ? this.decision(scope, id, call.request_id, requestedSelection.binding, call.generation)
+        : null;
       return {
         ...common,
-        receipt: outcome.result,
+        ...(created && "github_issue_number" in created && created.github_issue_number
+          ? { github_issue_number: created.github_issue_number }
+          : {}),
+        receipt:
+          receipt && typeof receipt === "object" && "sealed_issue" in receipt
+            ? Object.fromEntries(Object.entries(receipt).filter(([key]) => key !== "sealed_issue"))
+            : receipt,
         replayed: outcome.replayed,
         ...(outcome.replayed
           ? { response_available: false }

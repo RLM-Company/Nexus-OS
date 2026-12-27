@@ -332,7 +332,11 @@ export class CustomConnectorGrantStore {
         )
         .run(generation).changes;
       if (changed !== 1) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
-      return { refreshToken: token.value, profileSha256: row.oauth_profile_sha256, saved };
+      return {
+        refreshToken: token.value,
+        profileSha256: row.oauth_profile_sha256,
+        saved
+      };
     });
   }
 
@@ -368,7 +372,10 @@ export class CustomConnectorGrantStore {
       const refresh =
         row.oauth_refresh_remaining > 0
           ? this.cipher.seal(
-              { ...credentialScope, purpose: "oauth-refresh:" + generation + ":" + profileSha256 },
+              {
+                ...credentialScope,
+                purpose: "oauth-refresh:" + generation + ":" + profileSha256
+              },
               { kind: "bearer", value: grant.refreshToken }
             )
           : null;
@@ -404,7 +411,8 @@ export class CustomConnectorGrantStore {
     revision: number,
     generation: string,
     operation: string,
-    fingerprint: string
+    fingerprint: string,
+    purpose: "record-version" | "github-issue-number" = "record-version"
   ) {
     const { saved } = this.assertActive(scope, id, revision, generation, operation);
     const context = {
@@ -413,7 +421,7 @@ export class CustomConnectorGrantStore {
       revision,
       draftSha256: saved.draft.draft_sha256,
       baseUrl: saved.draft.base_url,
-      purpose: "record-version:" + generation + ":" + fingerprint
+      purpose: purpose + ":" + generation + ":" + fingerprint
     };
     return {
       seal: (value: string) => this.cipher.seal(context, { kind: "bearer", value }),

@@ -37,8 +37,10 @@ type Snapshot = {
 };
 export type Review = {
   readback_operation_id?: string;
+  readback?: Readback;
   snapshot?: Snapshot;
   decision?: {
+    github_issue_number?: number;
     variant: Variant | "single";
     status:
       | "WAITING_CONFIRMATION"
@@ -70,6 +72,7 @@ type Preview = {
   proposal_generation: string;
 };
 type Outcome = {
+  github_issue_number?: number;
   response_comparison?: {
     state: "different" | "partial" | "matching" | "unavailable";
     missing?: string[];
@@ -82,6 +85,35 @@ type Outcome = {
   response?: unknown;
   replayed?: boolean;
 };
+type Readback = Outcome & {
+  receipt?: {
+    readback?: {
+      state: "matching" | "different" | "partial" | "unavailable";
+      missing: number;
+      different: number;
+    };
+  };
+};
+
+// Only the approved repository and the validated issue number identify the target.
+function githubIssue(plan: RequestPlan | undefined, created?: number) {
+  if (!plan || (plan.method !== "POST" && plan.method !== "PATCH")) return null;
+  const match =
+    /^https:\/\/api\.github\.com\/repos\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_.-]{1,100})\/issues(?:\/([1-9]\d*))?$/u.exec(
+      plan.url
+    );
+  if (!match || match[2] === "." || match[2] === "..") return null;
+  const create = plan.method === "POST";
+  if (create ? match[3] : !match[3]) return null;
+  const number = create ? created : Number(match[3]);
+  if (!number || !Number.isSafeInteger(number) || number < 1) return null;
+  return {
+    number,
+    api: create ? plan.url + "/" + number : plan.url,
+    href: "https://github.com/" + match[1] + "/" + match[2] + "/issues/" + number
+  };
+}
+
 async function api<T>(url: string, signal: AbortSignal, data?: unknown): Promise<T> {
   const response = await fetch(url, {
     signal,
@@ -506,22 +538,22 @@ export function ProposalHandoff({
   const [readPlan, setReadPlan] = useState<Preview | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(proposal.snapshot ?? null);
   const [snapshotPlan, setSnapshotPlan] = useState<Preview | null>(null);
-  const [readResult, setReadResult] = useState<
-    | (Outcome & {
-        receipt?: {
-          readback?: {
-            state: "matching" | "different" | "partial" | "unavailable";
-            missing: number;
-            different: number;
-          };
-        };
-      })
-    | null
-  >(null);
+  const [readResult, setReadResult] = useState<Readback | null>(proposal.readback ?? null);
   const [locked, setLocked] = useState(Boolean(proposal.decision));
   const selection = variant ? { variant } : {};
   const [preview, setPreview] = useState<Preview | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(proposal.decision ?? null);
+  const chosen = variant === "alternative" ? proposal.alternative_plan : proposal.plan;
+  const issue = githubIssue(chosen, outcome?.github_issue_number);
+  const readUrl = chosen?.method === "POST" ? issue?.api : chosen?.url;
+  const fields = (keys?: string[]) =>
+    keys
+      ?.map((key) => {
+        if (issue && key === "assignees") return "исполнители";
+        if (issue && key === "labels") return "метки";
+        return key;
+      })
+      .join(", ");
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -672,6 +704,10 @@ export function ProposalHandoff({
         setNotice("Нет доступа к чтению этой записи. Изменение повторно не отправлено.");
         return;
       }
+      if (grant.calls_admitted >= grant.max_calls) {
+        setNotice("Лимит запросов подключения исчерпан. Сверка не запущена.");
+        return;
+      }
       const next = await api<Preview>(path + "/readback-preview", signal, {
         grant_generation: grant.generation
       });
@@ -679,7 +715,8 @@ export function ProposalHandoff({
       if (
         next.plan.method !== "GET" ||
         next.plan.body !== undefined ||
-        next.plan.url !== proposal.plan?.url ||
+        !readUrl ||
+        next.plan.url !== readUrl ||
         next.request_id !== proposal.proposal_id ||
         next.proposal_generation !== generation ||
         next.grant_generation !== grant.generation ||
@@ -688,37 +725,43 @@ export function ProposalHandoff({
         setNotice("Адрес или вариант изменился. Откройте предложение заново.");
         return;
       }
+      if (retryRead) setReadResult(null);
       setReadPlan(next);
     });
   }
   function checkRecord() {
     if (!readPlan) return;
     void run(async (signal) => {
-      const checked = await api<NonNullable<typeof readResult>>(path + "/readback", signal, {
+      const checked = await api<Readback>(path + "/readback", signal, {
         grant_generation: readPlan.grant_generation,
         reviewed_plan_sha256: readPlan.reviewed_plan_sha256
-      });
+      }).catch(() => ({ status: "FAILED" }));
       signal.throwIfAborted();
       setReadResult(checked);
     });
   }
   const terminal = outcome && !["WAITING_CONFIRMATION", "READY"].includes(outcome.status);
   const readSummary = readResult?.receipt?.readback;
+  const retryRead = readResult?.status === "FAILED" || readSummary?.state === "unavailable";
   const canCheck =
     proposal.readback_operation_id &&
+    readUrl &&
     ["SUCCEEDED", "EXECUTED", "RECOVERY_REQUIRED", "FAILED", "RESERVED"].includes(
       outcome?.status ?? ""
     );
   const comparison = outcome?.response_comparison;
-  const chosen = variant === "alternative" ? proposal.alternative_plan : proposal.plan;
   const needsVersion = !!snapshot && !snapshot.version_available;
+  const canProtect = proposal.readback_operation_id && chosen?.method !== "POST";
+  const showIssue = issue && terminal && !["DENIED", "PAUSED"].includes(outcome?.status ?? "");
   const versionConflict = outcome?.status === "VERSION_CONFLICT";
   return (
     <section className={styles.panel} aria-label="Подтверждённое исполнение предложения">
       <h3>
-        {proposal.alternative_plan
-          ? "Два варианта изменения"
-          : "Передать предложение на исполнение"}
+        {showIssue
+          ? "Результат операции в GitHub"
+          : proposal.alternative_plan
+            ? "Два варианта изменения"
+            : "Передать предложение на исполнение"}
       </h3>
       {proposal.alternative_plan && proposal.plan && (
         <ProposalComparison
@@ -734,15 +777,16 @@ export function ProposalHandoff({
           }}
         />
       )}
-      {proposal.alternative_plan ? (
-        <p>Для отправки нужен доступ к этой операции и подтверждение владельца.</p>
-      ) : (
-        <p>
-          Отдельно выдайте внешний доступ к этой операции. Здесь будет использован исходный ID
-          предложения: обновление страницы не создаёт новую внешнюю операцию.
-        </p>
-      )}
-      {proposal.readback_operation_id && !terminal && (!locked || snapshot?.version_available) && (
+      {!showIssue &&
+        (proposal.alternative_plan ? (
+          <p>Для отправки нужен доступ к этой операции и подтверждение владельца.</p>
+        ) : (
+          <p>
+            Отдельно выдайте внешний доступ к этой операции. Здесь будет использован исходный ID
+            предложения: обновление страницы не создаёт новую внешнюю операцию.
+          </p>
+        ))}
+      {canProtect && !terminal && (!locked || snapshot?.version_available) && (
         <section className={styles.form} aria-label="Защита от перезаписи">
           {snapshot?.version_available ? (
             <>
@@ -820,20 +864,22 @@ export function ProposalHandoff({
           предложение.
         </p>
       )}
-      <button
-        type="button"
-        disabled={
-          busy ||
-          !!terminal ||
-          needsVersion ||
-          (!!snapshotPlan && !snapshot) ||
-          (!!proposal.alternative_plan && !variant)
-        }
-        onClick={prepare}
-      >
-        Проверить внешний план
-      </button>
-      {preview && !versionConflict && (
+      {!showIssue && (
+        <button
+          type="button"
+          disabled={
+            busy ||
+            !!terminal ||
+            needsVersion ||
+            (!!snapshotPlan && !snapshot) ||
+            (!!proposal.alternative_plan && !variant)
+          }
+          onClick={prepare}
+        >
+          Проверить внешний план
+        </button>
+      )}
+      {preview && !versionConflict && !showIssue && (
         <>
           <pre>{JSON.stringify(preview.plan, null, 2)}</pre>
           <label>
@@ -874,7 +920,14 @@ export function ProposalHandoff({
       {outcome?.status === "READY" && (
         <p role="status">Владелец подтвердил выбор. Сверьте план перед отправкой.</p>
       )}
-      {outcome?.status === "SUCCEEDED" && !readSummary && (
+      {issue && showIssue && (
+        <p role="status">
+          <a href={issue.href} target="_blank" rel="noopener noreferrer">
+            Открыть задачу #{issue.number} на GitHub
+          </a>
+        </p>
+      )}
+      {outcome?.status === "SUCCEEDED" && !readResult && (
         <p role="status">
           Запрос уже отправлен. Проверьте результат в сервисе. Повторной отправки не будет.
         </p>
@@ -895,99 +948,106 @@ export function ProposalHandoff({
               {
                 matching: "Поля в ответе совпали",
                 different: "Сервис вернул другие значения",
-                partial: "Сервис вернул часть полей",
+                partial: "Ответ сервиса совпал с запросом частично",
                 unavailable: "Сверить изменения по ответу не удалось"
               }[comparison.state]
             }
           </strong>
           {!!comparison.different?.length && (
-            <p>Расхождения по полям {comparison.different.join(", ")}.</p>
+            <p>Расхождения по полям {fields(comparison.different)}.</p>
           )}
           {!!comparison.missing?.length && (
-            <p>В ответе отсутствуют поля {comparison.missing.join(", ")}.</p>
+            <p>В ответе отсутствуют поля {fields(comparison.missing)}.</p>
           )}
           <p>
-            Сохранение на стороне сервиса не подтверждено. Проверьте запись перед повторной
-            отправкой.
+            {canCheck
+              ? "Сверьте сохранённые поля отдельным запросом. Повторной записи не будет."
+              : "Сохранение на стороне сервиса не подтверждено. Проверьте запись в сервисе."}
           </p>
         </div>
       )}
       {canCheck && (
         <section aria-label="Сверка с сервисом" className={styles.form}>
-          {!readPlan ? (
-            <button type="button" disabled={busy} onClick={prepareReadback}>
-              Сверить сохранённые поля
-            </button>
-          ) : (
+          {!readPlan &&
+            (!readResult || ["READY", "WAITING_CONFIRMATION"].includes(readResult.status)) && (
+              <button type="button" disabled={busy} onClick={prepareReadback}>
+                {readResult ? "Открыть план чтения" : "Сверить сохранённые поля"}
+              </button>
+            )}
+          {readPlan && (
             <>
               <strong>Проверка без повторной записи</strong>
               <code className={styles.target}>GET {readPlan.plan.url}</code>
-              {(!readResult || readResult.status === "WAITING_CONFIRMATION") && (
+              {(!readResult || ["READY", "WAITING_CONFIRMATION"].includes(readResult.status)) && (
                 <button type="button" disabled={busy} onClick={checkRecord}>
                   {readResult ? "Продолжить сверку" : "Запросить подтверждение чтения"}
                 </button>
               )}
-              {readResult?.status === "WAITING_CONFIRMATION" && (
+            </>
+          )}
+          {readResult?.status === "READY" && (
+            <p role="status">Чтение подтверждено. Проверьте адрес перед продолжением.</p>
+          )}
+          {readResult?.status === "WAITING_CONFIRMATION" && (
+            <p>
+              Подтвердите чтение в{" "}
+              <Link
+                href={
+                  "/control-center?project=" +
+                  encodeURIComponent(projectId) +
+                  "#confirmation-" +
+                  encodeURIComponent(readResult.confirmation_id ?? "")
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                центре управления
+              </Link>
+              . Номер запроса {readResult.confirmation_id}.
+            </p>
+          )}
+          {readSummary ? (
+            <div role="status">
+              {readResult?.replayed && (
+                <p>Показана последняя сверка. Новый запрос не отправлялся.</p>
+              )}
+              <strong>
+                {
+                  {
+                    matching: "Все поля совпадают с записью в сервисе",
+                    different: "Значения в сервисе отличаются",
+                    partial: "Запись подтверждена частично",
+                    unavailable: "Сервис не вернул данные для сравнения"
+                  }[readSummary.state]
+                }
+              </strong>
+              {!!readSummary.different && (
                 <p>
-                  Подтвердите чтение в{" "}
-                  <Link
-                    href={
-                      "/control-center?project=" +
-                      encodeURIComponent(projectId) +
-                      "#confirmation-" +
-                      encodeURIComponent(readResult.confirmation_id ?? "")
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    центре управления
-                  </Link>
-                  . Номер запроса {readResult.confirmation_id}.
+                  Различаются поля —{" "}
+                  {fields(readResult?.response_comparison?.different) ?? readSummary.different}.
                 </p>
               )}
-              {readSummary ? (
-                <div role="status">
-                  {readResult?.replayed && (
-                    <p>Показана последняя сверка. Новый запрос не отправлялся.</p>
-                  )}
-                  <strong>
-                    {
-                      {
-                        matching: "Все поля совпадают с записью в сервисе",
-                        different: "Значения в сервисе отличаются",
-                        partial: "Запись подтверждена частично",
-                        unavailable: "Сервис не вернул данные для сравнения"
-                      }[readSummary.state]
-                    }
-                  </strong>
-                  {!!readSummary.different && (
-                    <p>
-                      Различаются поля —{" "}
-                      {readResult?.response_comparison?.different?.join(", ") ??
-                        readSummary.different}
-                      .
-                    </p>
-                  )}
-                  {!!readSummary.missing && (
-                    <p>
-                      Отсутствуют поля —{" "}
-                      {readResult?.response_comparison?.missing?.join(", ") ?? readSummary.missing}.
-                    </p>
-                  )}
-                </div>
-              ) : (
-                readResult &&
-                readResult.status !== "WAITING_CONFIRMATION" && (
-                  <p role="status">
-                    Не удалось подтвердить состояние записи. Проверьте её в сервисе.
-                  </p>
-                )
+              {!!readSummary.missing && (
+                <p>
+                  Отсутствуют поля —{" "}
+                  {fields(readResult?.response_comparison?.missing) ?? readSummary.missing}.
+                </p>
               )}
-            </>
+            </div>
+          ) : (
+            readResult &&
+            !["READY", "WAITING_CONFIRMATION"].includes(readResult.status) && (
+              <p role="status">Не удалось прочитать запись. Изменение повторно не отправлено.</p>
+            )
+          )}
+          {retryRead && (
+            <button type="button" disabled={busy} onClick={prepareReadback}>
+              Повторить только чтение
+            </button>
           )}
         </section>
       )}
-      {outcome && terminal && outcome.status !== "SUCCEEDED" && !versionConflict && (
+      {outcome && terminal && outcome.status !== "SUCCEEDED" && !versionConflict && !issue && (
         <details open={!proposal.alternative_plan}>
           <summary>Данные операции</summary>
           <pre>{JSON.stringify(outcome, null, 2)}</pre>

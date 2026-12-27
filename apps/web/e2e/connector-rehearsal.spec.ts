@@ -1,6 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import type { GeneralChatMessageAcceptedResponse } from "@cosmora/contracts";
+
+async function createChat(page: Page, request: APIRequestContext, message: string) {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  const project = randomUUID();
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Тестовый проект", client_project_id: project }
+  });
+  expect(created.status()).toBe(201);
+  const chat = await request.post("/api/v1/chats", {
+    data: { initial_message: message, client_message_id: randomUUID(), project_id: project }
+  });
+  expect(chat.status()).toBe(201);
+  const first = (await chat.json()) as GeneralChatMessageAcceptedResponse;
+  await request.get(first.stream_url);
+  return { project, first };
+}
 
 for (const guarded of [false, true])
   test(
@@ -8,23 +25,7 @@ for (const guarded of [false, true])
       ? "chat locks a reviewed record version and refuses a stale write after reload"
       : "chat compares two plans without a write, invalidates stale consent and sends only the selected variant",
     async ({ page, request }) => {
-      await page.setViewportSize({ width: 1440, height: 1100 });
-      await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
-      const project = randomUUID();
-      const created = await request.post("/api/v1/projects/empty", {
-        data: { title: "Тестовый склад", client_project_id: project }
-      });
-      expect(created.status()).toBe(201);
-      const chat = await request.post("/api/v1/chats", {
-        data: {
-          initial_message: "Сравни два варианта заказа A1",
-          client_message_id: randomUUID(),
-          project_id: project
-        }
-      });
-      expect(chat.status()).toBe(201);
-      const first = (await chat.json()) as GeneralChatMessageAcceptedResponse;
-      await request.get(first.stream_url);
+      const { project, first } = await createChat(page, request, "Сравни два варианта заказа A1");
       const base = "/api/v1/projects/" + project + "/integrations/custom";
       const generation = randomUUID(),
         grant = randomUUID();
@@ -319,5 +320,207 @@ for (const guarded of [false, true])
       await expect(panel.getByText(/Отсутствуют поля — assignee/)).toBeVisible();
       expect(checks).toBe(2);
       expect(dispatch).toBe(2);
+    }
+  );
+
+for (const method of ["POST", "PATCH"])
+  test(
+    "GitHub issue " + method + " retries only GET and restores a partial assignment",
+    async ({ page, request }) => {
+      const { project, first } = await createChat(page, request, "Проверь назначение исполнителя");
+      const base = "/api/v1/projects/" + project + "/integrations/custom";
+      const entry = {
+        mode: "chat",
+        connector_id: "github",
+        proposal_id: first.run_id,
+        subject_id: "",
+        generation: randomUUID(),
+        operation_id: "write-issue",
+        variant_count: 1
+      };
+      const detail = base + "-mode/proposals/" + entry.generation + "/" + first.run_id;
+      const issues = "https://api.github.com/repos/acme/demo/issues";
+      const create = method === "POST";
+      const target = issues + "/37";
+      const plan = {
+        method,
+        url: create ? issues : target,
+        body: JSON.stringify({ title: "Исправить поиск", assignees: ["anna"] })
+      };
+      const grant = randomUUID();
+      const preview = {
+        request_id: first.run_id,
+        proposal_generation: entry.generation,
+        grant_generation: grant
+      };
+      const number = create ? { github_issue_number: 37 } : {};
+      const partial = {
+        status: "EXECUTED",
+        receipt: {
+          readback: { state: "partial", missing: create ? 0 : 1, different: create ? 1 : 0 }
+        },
+        response_comparison: {
+          state: "partial",
+          different: create ? ["assignees"] : [],
+          missing: create ? [] : ["assignees"]
+        }
+      };
+      const failed = create
+        ? { status: "FAILED" }
+        : {
+            status: "EXECUTED",
+            receipt: { readback: { state: "unavailable", missing: 0, different: 0 } }
+          };
+      let writes = 0,
+        checks = 0,
+        previews = 0;
+      const digest = () => String(previews).repeat(64);
+      await page.route("**" + base + "**", async (route) => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname;
+        const send = (json: object) => route.fulfill({ json });
+        if (path === base + "-mode") return send({ grants: [], proposals: [entry] });
+        if (path === detail)
+          return send({
+            ...entry,
+            revision: 1,
+            execution_authorized: false,
+            readback_operation_id: "read-issue",
+            plan,
+            ...(writes === 2
+              ? { decision: { variant: "single", status: "SUCCEEDED", ...number } }
+              : {}),
+            ...(checks === 1
+              ? {
+                  readback: create
+                    ? { status: "WAITING_CONFIRMATION", confirmation_id: "read-2" }
+                    : { status: "READY" }
+                }
+              : {}),
+            ...(checks === 2
+              ? { readback: failed }
+              : checks === 4
+                ? { readback: { ...partial, replayed: true } }
+                : {})
+          });
+        if (path === base + "/github/grant")
+          return send({
+            grant: { generation: grant, revision: 1, operations: ["write-issue", "read-issue"] }
+          });
+        if (path === detail + "/execution-preview")
+          return send({ ...preview, plan, reviewed_plan_sha256: "a".repeat(64) });
+        if (path === detail + "/execute") {
+          writes++;
+          return send(
+            writes === 1
+              ? { status: "WAITING_CONFIRMATION", confirmation_id: "write" }
+              : {
+                  status: "EXECUTED",
+                  ...number,
+                  response: { html_url: "https://wrong.example/untrusted" },
+                  response_comparison: { state: "partial", missing: ["assignees"], different: [] }
+                }
+          );
+        }
+        if (path === detail + "/readback-preview") {
+          expect(req.postDataJSON()).toEqual({ grant_generation: grant });
+          if (checks !== 1) previews++;
+          return send({
+            ...preview,
+            variant: "single",
+            reviewed_plan_sha256: digest(),
+            plan: { method: "GET", url: previews === 1 ? issues + "/38" : target }
+          });
+        }
+        if (path === detail + "/readback") {
+          expect(req.postDataJSON()).toEqual({
+            grant_generation: grant,
+            reviewed_plan_sha256: digest()
+          });
+          checks++;
+          return send(
+            checks % 2 === 1
+              ? { status: "WAITING_CONFIRMATION", confirmation_id: "read-" + previews }
+              : checks === 2
+                ? failed
+                : partial
+          );
+        }
+        return route.fulfill({ status: 404, json: {} });
+      });
+
+      await page.goto("/?chat=" + first.chat.id);
+      const open = page.getByText("Проверить предложение · github", { exact: true });
+      const panel = page.getByRole("region", { name: "Подтверждённое исполнение предложения" });
+      const click = (name: string) => panel.getByRole("button", { name, exact: true }).click();
+      const link = panel.getByRole("link", { name: "Открыть задачу #37 на GitHub" });
+      await open.click();
+      await expect(panel.getByRole("button", { name: "Защитить от перезаписи" })).toHaveCount(
+        create ? 0 : 1
+      );
+      await click("Проверить внешний план");
+      const consent = panel.getByLabel(/Проверил точный план/);
+      await consent.check();
+      await click("Запросить подтверждение операции");
+      await expect(panel.getByText(/Ожидается подтверждение/)).toBeVisible();
+      await consent.check();
+      await click("Продолжить после подтверждения");
+      await expect(link).toHaveAttribute("href", "https://github.com/acme/demo/issues/37");
+      await expect(panel.getByText(/отсутствуют поля исполнители/)).toBeVisible();
+      await click("Сверить сохранённые поля");
+      await expect(panel.getByText(/Адрес или вариант изменился/)).toBeVisible();
+      expect(checks).toBe(0);
+      for (const action of ["Сверить сохранённые поля", "Повторить только чтение"]) {
+        await click(action);
+        await expect(panel.getByText("GET " + target)).toBeVisible();
+        await click("Запросить подтверждение чтения");
+        await expect(panel.getByRole("link", { name: "центре управления" })).toHaveAttribute(
+          "href",
+          "/control-center?project=" + project + "#confirmation-read-" + previews
+        );
+        if (checks === 1) {
+          await page.reload();
+          await open.click();
+          if (create)
+            await expect(panel.getByRole("link", { name: "центре управления" })).toHaveAttribute(
+              "href",
+              "/control-center?project=" + project + "#confirmation-read-2"
+            );
+          else await expect(panel.getByText(/Чтение подтверждено/)).toBeVisible();
+          await click("Открыть план чтения");
+          await expect(panel.getByText("GET " + target)).toBeVisible();
+          expect(checks).toBe(1);
+        }
+        await click("Продолжить сверку");
+        const result =
+          action === "Повторить только чтение"
+            ? panel.getByText(/(Различаются|Отсутствуют) поля — исполнители/)
+            : panel.getByRole("button", { name: "Повторить только чтение" });
+        await expect(result).toBeVisible();
+        await page.reload();
+        await open.click();
+        await expect(result).toBeVisible();
+        await expect(link).toHaveAttribute("href", "https://github.com/acme/demo/issues/37");
+        await expect(panel.getByRole("button", { name: "Проверить внешний план" })).toHaveCount(0);
+      }
+      await expect(panel.getByText("Запись подтверждена частично")).toBeVisible();
+      await expect(panel.getByText(/Показана последняя сверка/)).toBeVisible();
+      expect({ writes, checks, previews }).toEqual({ writes: 2, checks: 4, previews: 3 });
+      const capture = process.env.KOSMORA_CAPTURE_GITHUB;
+      if (create && capture) {
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 1100 });
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+          });
+          await expect
+            .poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth))
+            .toBeLessThanOrEqual(1);
+          await panel.screenshot({
+            path: width === 1440 ? capture : capture.replace(/\.png$/u, "-narrow.png"),
+            animations: "disabled"
+          });
+        }
+      }
     }
   );

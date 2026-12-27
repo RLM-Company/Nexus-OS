@@ -9,6 +9,7 @@ import {
 } from "../integration-request-key.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
 import { connectorObjectSchema } from "./custom-connector-draft.js";
+import { githubCreationRead } from "./custom-connector-github-issue.js";
 import type { ProjectServiceTool } from "./chat-tools.js";
 
 export type CustomMode = "chat" | "project_chat" | "work" | "koscode" | "stars" | "automation";
@@ -332,6 +333,13 @@ export class CustomConnectorModeStore {
           }
         };
       });
+  }
+
+  // Derived after computing the proposal digest. This must not change an
+  // existing approval or the digest a Stars critic reviewed.
+  issueRead(scope: CustomScope, generation: string, operationId: string) {
+    const { saved } = this.active(scope, generation, operationId);
+    return githubCreationRead(saved.draft, operationId);
   }
 
   review(scope: CustomScope, generation: string, proposalId: string) {
