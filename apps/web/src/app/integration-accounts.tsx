@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { readTemplate } from "./integration-directory";
 import styles from "./integration-tools.module.css";
 export type AccountView = {
   oauth_available: boolean;
@@ -19,7 +20,7 @@ export function IntegrationAccounts({
   onChange
 }: {
   project: string;
-  services: { id: string; app: string; account?: AccountView }[];
+  services: { id: string; app: string; configured?: boolean; account?: AccountView }[];
   stopped: boolean;
   onChange: () => Promise<boolean>;
 }) {
@@ -212,10 +213,15 @@ export function IntegrationAccounts({
                   ? "Обновление доступа. После прерывания переподключите аккаунт."
                   : service.account?.state === "reauth_required"
                     ? "Требуется повторный вход"
-                    : service.account?.oauth_available
-                      ? "Аккаунт не подключён"
-                      : "OAuth не настроен администратором"}
+                    : service.configured
+                      ? "Доступ задан на сервере"
+                      : readTemplate(service.id)?.server
+                        ? "Настраивает администратор проекта"
+                        : service.account?.oauth_available
+                          ? "Аккаунт не подключён"
+                          : "OAuth не настроен администратором"}
             </small>
+            {readTemplate(service.id) && <small>{readTemplate(service.id)?.access}</small>}
           </div>
           <div className={styles.actions}>
             {service.account?.state === "connected" && (
@@ -230,18 +236,20 @@ export function IntegrationAccounts({
                 Использовать в чате проекта
               </label>
             )}
-            <button
-              type="button"
-              disabled={busy || stopped || !service.account?.oauth_available}
-              onClick={() => void action(service.id, "connect")}
-            >
-              {service.account?.write_enabled
-                ? "Оставить только чтение"
-                : service.account?.can_disconnect
-                  ? "Переподключить"
-                  : "Подключить"}{" "}
-              {service.app}
-            </button>
+            {!readTemplate(service.id)?.server && (
+              <button
+                type="button"
+                disabled={busy || stopped || !service.account?.oauth_available}
+                onClick={() => void action(service.id, "connect")}
+              >
+                {service.account?.write_enabled
+                  ? "Оставить только чтение"
+                  : service.account?.can_disconnect
+                    ? "Переподключить"
+                    : "Подключить"}{" "}
+                {service.app}
+              </button>
+            )}
             {service.account?.write_available && !service.account.write_enabled && (
               <button
                 type="button"

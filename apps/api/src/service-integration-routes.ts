@@ -26,6 +26,10 @@ export function registerServiceIntegrationRoutes(
   const stopped = (project: string, owner: string) =>
     !dependencies.ownerActive(owner) || Boolean(stop?.getBlockingStop(project, owner));
   const enabled = Boolean(registry && projects && stop);
+  // Volatile evidence only. Never persist credentials, arguments or response content.
+  const successfulReads = new Map<string, string>();
+  const readKey = (link: ServiceConnection) =>
+    integrationArgumentHash([link.ownerId, link.projectId, link.service, link.revision]);
   accounts?.setExecutionGuard(
     (scope) =>
       enabled &&
@@ -103,6 +107,13 @@ export function registerServiceIntegrationRoutes(
       input: { revision: connection.revision, arguments: args, chat }
     });
     if (!current()) throw Error("SERVICE_CONNECTION_CHANGED");
+    if (outcome.status === "EXECUTED" && !outcome.replayed) {
+      const key = readKey(connection);
+      successfulReads.delete(key);
+      if (successfulReads.size >= 2048)
+        successfulReads.delete(successfulReads.keys().next().value as string);
+      successfulReads.set(key, new Date().toISOString());
+    }
     return outcome;
   };
   const params = Type.Object({ projectId: Type.String({ minLength: 1, maxLength: 128 }) });
@@ -114,24 +125,30 @@ export function registerServiceIntegrationRoutes(
       return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
     return {
       stopped: stopped(project, identity.owner_id),
-      services: SERVICE_CONNECTORS.map((service) => ({
-        id: service.id,
-        app: service.app,
-        configured: enabled && Boolean(connectionFor(identity.owner_id, project, service.id)),
-        ...(accounts
-          ? {
-              account: accounts.state({
-                ownerId: identity.owner_id,
-                projectId: project,
-                service: service.id as ServiceId
-              })
-            }
-          : {}),
-        operations: service.operations.map((operation) => ({
-          id: operation.id,
-          kind: operation.kind
-        }))
-      }))
+      services: SERVICE_CONNECTORS.map((service) => {
+        const connection = enabled
+          ? connectionFor(identity.owner_id, project, service.id)
+          : undefined;
+        return {
+          id: service.id,
+          app: service.app,
+          configured: Boolean(connection),
+          last_success_at: connection ? (successfulReads.get(readKey(connection)) ?? null) : null,
+          ...(accounts
+            ? {
+                account: accounts.state({
+                  ownerId: identity.owner_id,
+                  projectId: project,
+                  service: service.id as ServiceId
+                })
+              }
+            : {}),
+          operations: service.operations.map((operation) => ({
+            id: operation.id,
+            kind: operation.kind
+          }))
+        };
+      })
     };
   });
   app.post<{
@@ -222,15 +239,17 @@ export function registerServiceIntegrationRoutes(
         if (!connection) return [];
         return service.operations.map((operation) => {
           const names =
-            operation.id === "read"
-              ? ["id"]
-              : service.id === "outlook-calendar"
-                ? []
-                : service.id === "outlook-mail"
-                  ? ["query"]
-                  : service.id === "google-calendar"
-                    ? ["query", "time_min", "time_max", "cursor"]
-                    : ["query", "cursor"];
+            service.id === "google-tasks" || service.id === "microsoft-teams"
+              ? []
+              : operation.id === "read"
+                ? ["id"]
+                : service.id === "outlook-calendar"
+                  ? []
+                  : service.id === "outlook-mail"
+                    ? ["query"]
+                    : service.id === "google-calendar"
+                      ? ["query", "time_min", "time_max", "cursor"]
+                      : ["query", "cursor"];
           const required =
             operation.id === "read" ? ["id"] : operation.id === "search" ? ["query"] : [];
           return {

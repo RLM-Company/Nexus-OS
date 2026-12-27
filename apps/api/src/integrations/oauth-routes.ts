@@ -4,6 +4,7 @@ import type { McpRouteDependencies } from "../mcp-routes.js";
 import { SERVICE_CONNECTORS, type ServiceId } from "../service-integrations.js";
 import type { ServiceAccounts } from "./oauth-runtime.js";
 import { registerServiceWriteRoutes } from "./service-write-routes.js";
+import { serviceProvider } from "./oauth-providers.js";
 export function registerServiceOAuthRoutes(
   app: FastifyInstance,
   accounts: ServiceAccounts | undefined,
@@ -28,6 +29,7 @@ export function registerServiceOAuthRoutes(
   };
   const service = (id: string): ServiceId => {
     if (!SERVICE_CONNECTORS.some((item) => item.id === id)) throw Error("SERVICE_NOT_FOUND");
+    if (!serviceProvider(id as ServiceId)) throw Error("SERVICE_OAUTH_UNAVAILABLE");
     return id as ServiceId;
   };
   app.register((routes) => {

@@ -35,15 +35,23 @@ const presets = {
     pkce: false
   }
 } as const;
-export const serviceProvider = (service: ServiceId): OAuthProvider["id"] =>
-  service === "gmail" || service === "google-calendar"
+export const serviceProvider = (service: ServiceId): OAuthProvider["id"] | undefined =>
+  service === "gmail" || service === "google-calendar" || service === "google-tasks"
     ? "google"
-    : service === "outlook-mail" || service === "outlook-calendar"
+    : service === "outlook-mail" || service === "outlook-calendar" || service === "microsoft-teams"
       ? "microsoft"
-      : service;
+      : service === "slack" || service === "notion"
+        ? service
+        : undefined;
 const requiredScopes = (service: ServiceId): string[] =>
   ({
     gmail: ["https://www.googleapis.com/auth/gmail.readonly"],
+    "google-tasks": ["https://www.googleapis.com/auth/tasks.readonly"],
+    "microsoft-teams": ["Team.ReadBasic.All"],
+    linear: [],
+    "github-projects": [],
+    dropbox: [],
+    "telegram-bot": [],
     "google-calendar": ["https://www.googleapis.com/auth/calendar.readonly"],
     "outlook-mail": ["Mail.Read"],
     "outlook-calendar": ["Calendars.Read"],
@@ -113,6 +121,7 @@ export function authorizationUrl(
   verifier: string,
   write = false
 ) {
+  if (serviceProvider(service) !== provider.id) throw Error("SERVICE_OAUTH_UNAVAILABLE");
   const target = new URL(provider.authorize);
   target.search = new URLSearchParams({
     client_id: provider.clientId,
@@ -147,6 +156,7 @@ export async function exchangeOAuth(
   previous?: OAuthGrant,
   write = previous?.scope.some((scope) => scope === serviceWriteScope(service)) ?? false
 ): Promise<OAuthGrant> {
+  if (serviceProvider(service) !== provider.id) throw Error("SERVICE_OAUTH_UNAVAILABLE");
   const refreshing = "refreshToken" in fields;
   const values: Record<string, string> = refreshing
     ? { grant_type: "refresh_token", refresh_token: fields.refreshToken }

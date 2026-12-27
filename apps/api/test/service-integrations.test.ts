@@ -212,8 +212,16 @@ it("isolates configured services by project, follows policy and journals replay/
       issuedAt: new Date().toISOString()
     });
     const request = { ...payload, request_id: randomUUID() };
+    const last = async () =>
+      (await app.inject({ url: root }))
+        .json<{ services: { id: string; last_success_at: string | null }[] }>()
+        .services.find((s) => s.id === "gmail")?.last_success_at;
+    expect(await last()).toBeNull();
     expect((await post(request)).json()).toMatchObject({ status: "EXECUTED", replayed: false });
+    const observed = await last();
+    expect(observed).toMatch(/^\d{4}-/u);
     expect((await post(request)).json()).toMatchObject({ status: "EXECUTED", replayed: true });
+    expect(await last()).toEqual(observed);
     expect(calls).toBe(1);
     expect(
       (await post({ ...request, arguments: { query: "changed" } })).json<{ status: string }>()

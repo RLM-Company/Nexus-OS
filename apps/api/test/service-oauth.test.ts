@@ -84,6 +84,8 @@ async function fixture() {
 it.each([
   ["gmail", "google", "https://www.googleapis.com/auth/gmail.readonly"],
   ["google-calendar", "google", "https://www.googleapis.com/auth/calendar.readonly"],
+  ["google-tasks", "google", "https://www.googleapis.com/auth/tasks.readonly"],
+  ["microsoft-teams", "microsoft", "Team.ReadBasic.All"],
   ["outlook-mail", "microsoft", "Mail.Read"],
   ["outlook-calendar", "microsoft", "Calendars.Read"],
   ["slack", "slack", "search:read"],
@@ -252,6 +254,75 @@ it("encrypts grants for one owner/project/service, fences stale tickets and excl
     f.db.close();
   }
 });
+it.each([
+  ["google-tasks", "google", "https://www.googleapis.com/auth/tasks.readonly", "lists"],
+  ["microsoft-teams", "microsoft", "Team.ReadBasic.All", "teams"]
+] as const)(
+  "connects %s with minimal consent and invalidates a captured reader on disconnect",
+  async (service, id, permission, operation) => {
+    const f = await fixture();
+    const scope = { ...f.scope, service };
+    let calls = 0;
+    const runtime = new ServiceAccounts(f.store, providers, origin, (target) => {
+      calls++;
+      if (target === provider(id).token)
+        return Promise.resolve(
+          Response.json({
+            access_token: grant.accessToken,
+            refresh_token: grant.refreshToken,
+            token_type: "Bearer",
+            expires_in: 3600,
+            scope: permission
+          })
+        );
+      if (!(target instanceof URL)) throw Error("unexpected target");
+      expect(target.hostname).toBe(
+        id === "google" ? "tasks.googleapis.com" : "graph.microsoft.com"
+      );
+      return Promise.resolve(
+        Response.json(id === "google" ? { kind: "tasks#taskLists", items: [] } : { value: [] })
+      );
+    });
+    try {
+      expect(() => runtime.begin(identity, f.project.id, service, true)).toThrow(
+        "SERVICE_OAUTH_UNAVAILABLE"
+      );
+      const start = runtime.begin(identity, f.project.id, service);
+      const url = new URL(start.authorization_url);
+      expect(url.searchParams.get("scope")).toBe(
+        permission + (id === "microsoft" ? " offline_access" : "")
+      );
+      expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+      expect(runtime.callback(identity, id, { state: start.state, code: "fixture" })).toContain(
+        "integration_code=fixture"
+      );
+      await runtime.finish(identity, f.project.id, {
+        state: start.state,
+        proof: start.proof,
+        code: "fixture"
+      });
+      expect(runtime.state(scope)).toMatchObject({
+        state: "connected",
+        chat_enabled: false,
+        write_available: false
+      });
+      const captured = runtime.connection(scope)!;
+      expect(await captured.execute(operation, {})).toMatchObject({
+        service,
+        operation,
+        data: { items: [] }
+      });
+      f.store.setChat(scope, true);
+      expect(runtime.state(scope).chat_enabled).toBe(true);
+      runtime.disconnect(scope);
+      expect(runtime.state(scope)).toMatchObject({ state: "disconnected", chat_enabled: false });
+      await expect(captured.execute(operation, {})).rejects.toThrow();
+      expect(calls).toBe(2);
+    } finally {
+      f.db.close();
+    }
+  }
+);
 it("binds consent to session/tab/project, consumes the code once and prevents a disconnected callback reviving access", async () => {
   const f = await fixture();
   let calls = 0;
