@@ -16,6 +16,7 @@ const rev = Type.Integer({ minimum: 1, maximum: 16 });
 type Params = { projectId: string; connectorId: string };
 type Plan = { revision: number; generation: string; operation_id: string; arguments: unknown };
 type Grant = {
+  check_account?: boolean;
   revision: number;
   draft_sha256: string;
   operations: string[];
@@ -75,7 +76,7 @@ export function registerCustomConnectorExecutionRoutes(
     const owned = scope(req, reply, false);
     if (!owned) return;
     try {
-      return grants.status(owned, req.params.connectorId);
+      return execution.connection(owned, req.params.connectorId);
     } catch (value) {
       return error(reply, value);
     }
@@ -92,6 +93,7 @@ export function registerCustomConnectorExecutionRoutes(
             draft_sha256: sha,
             operations: Type.Array(op, { minItems: 1, maxItems: 32, uniqueItems: true }),
             credential: Type.Unknown(),
+            check_account: Type.Optional(Type.Boolean()),
             lifetime_seconds: Type.Integer({ minimum: 60, maximum: 86400 }),
             max_calls: Type.Integer({ minimum: 1, maximum: 100 })
           },
@@ -110,7 +112,9 @@ export function registerCustomConnectorExecutionRoutes(
         deps.assertSessionCurrent?.(req);
         const result = grants.connect(owned, req.params.connectorId, req.body);
         oauth?.cancel(owned, req.params.connectorId);
-        return result;
+        return req.body.check_account
+          ? execution.connection(owned, req.params.connectorId)
+          : result;
       } catch (value) {
         return error(reply, value);
       }
@@ -130,6 +134,41 @@ export function registerCustomConnectorExecutionRoutes(
         oauth?.cancel(owned, req.params.connectorId);
         execution.abort(owned, req.params.connectorId, req.body.generation);
         return result;
+      } catch (value) {
+        return error(reply, value);
+      }
+    }
+  );
+  app.post<{ Params: Params; Body: { revision: number; generation: string; provider: string } }>(
+    base + "/grant/account",
+    {
+      bodyLimit: 1024,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            revision: rev,
+            generation: uuid,
+            provider: Type.Union([Type.Literal("GitHub"), Type.Literal("GitLab")])
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    async (req, reply) => {
+      const owned = scope(req, reply, true);
+      if (!owned) return;
+      if (!deps.stop || deps.stop.getBlockingStop(owned.projectId, owned.ownerId))
+        return reply.code(409).send({ error: { code: "CUSTOM_EXECUTION_STOPPED" } });
+      try {
+        return await execution.verifyAccount(
+          owned,
+          req.params.connectorId,
+          req.body.revision,
+          req.body.generation,
+          req.body.provider,
+          () => deps.assertSessionCurrent?.(req)
+        );
       } catch (value) {
         return error(reply, value);
       }

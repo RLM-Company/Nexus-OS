@@ -86,7 +86,13 @@ export class CustomConnectorHandoff {
     if (!operation) throw Error("CUSTOM_READBACK_UNAVAILABLE");
     const decision = this.execution.decision(scope, id, proposalId, binding, grantGeneration);
     const number =
-      decision && "github_issue_number" in decision ? decision.github_issue_number : undefined;
+      creation?.parameter === "issue_iid"
+        ? decision && "gitlab_issue_iid" in decision
+          ? decision.gitlab_issue_iid
+          : undefined
+        : decision && "github_issue_number" in decision
+          ? decision.github_issue_number
+          : undefined;
     if (creation && (snapshot || decision?.status !== "SUCCEEDED" || !number))
       throw Error("CUSTOM_READBACK_NOT_READY");
     if (
@@ -110,7 +116,7 @@ export class CustomConnectorHandoff {
       });
     const { path, query } = chosen.args as Record<string, unknown>;
     const args = creation
-      ? { path: { issue_number: creation.numeric ? number : String(number) } }
+      ? { path: { [creation.parameter]: creation.numeric ? number : String(number) } }
       : { ...(path ? { path } : {}), ...(query ? { query } : {}) };
     const call = {
       revision: proposal.revision,

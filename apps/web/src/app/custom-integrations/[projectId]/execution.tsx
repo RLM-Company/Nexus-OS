@@ -17,6 +17,7 @@ type Draft = {
   operations: { id: string; method: string; path: string; exact_auth: unknown }[];
 };
 type Grant = {
+  check_account?: boolean;
   generation: string;
   revision: number;
   operations: string[];
@@ -28,7 +29,32 @@ type Grant = {
   oauth_refresh_state?: "disabled" | "ready" | "refreshing" | "reauth_required";
   oauth_refresh_remaining?: number;
 };
-type Status = { connected: boolean; grant: Grant | null };
+type Account = { provider: "GitHub" | "GitLab"; login: string; id: number };
+type AccountCheck = {
+  provider: Account["provider"];
+  status: string;
+  confirmation_id?: string;
+  account?: Account;
+};
+type Status = { connected: boolean; grant: Grant | null; account_check?: AccountCheck };
+function accountEndpoint(base: string) {
+  if (
+    /^https:\/\/api\.github\.com\/repos\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/u.test(
+      base
+    )
+  )
+    return { provider: "GitHub", url: "https://api.github.com/user" };
+  if (/^https:\/\/gitlab\.com\/api\/v4\/projects\/[1-9]\d{0,15}$/u.test(base))
+    return { provider: "GitLab", url: "https://gitlab.com/api/v4/user" };
+  return null;
+}
+function VerifiedAccount({ account }: { account: Account }) {
+  return (
+    <p role="status">
+      Аккаунт проверен · {account.provider} <strong>@{account.login}</strong> · ID {account.id}
+    </p>
+  );
+}
 type Snapshot = {
   status: string;
   version_available?: boolean;
@@ -40,6 +66,8 @@ export type Review = {
   readback?: Readback;
   snapshot?: Snapshot;
   decision?: {
+    account?: Account;
+    gitlab_issue_iid?: number;
     github_issue_number?: number;
     variant: Variant | "single";
     status:
@@ -62,6 +90,7 @@ export type Review = {
   execution_authorized: false;
 };
 type Preview = {
+  account?: Account;
   snapshot?: boolean;
   protected_write?: boolean;
   variant?: Variant | "single";
@@ -72,6 +101,7 @@ type Preview = {
   proposal_generation: string;
 };
 type Outcome = {
+  gitlab_issue_iid?: number;
   github_issue_number?: number;
   response_comparison?: {
     state: "different" | "partial" | "matching" | "unavailable";
@@ -96,6 +126,28 @@ type Readback = Outcome & {
 };
 
 // Only the approved repository and the validated issue number identify the target.
+function gitlabIssue(plan: RequestPlan | undefined, created?: number) {
+  if (!plan || !["POST", "PUT"].includes(plan.method)) return null;
+  const match =
+    /^https:\/\/gitlab\.com\/api\/v4\/projects\/([1-9]\d*)\/issues(?:\/([1-9]\d*))?$/u.exec(
+      plan.url
+    );
+  if (
+    !match ||
+    !Number.isSafeInteger(Number(match[1])) ||
+    (plan.method === "POST" ? !!match[2] : !match[2])
+  )
+    return null;
+  const number = plan.method === "POST" ? created : Number(match[2]);
+  if (!number || !Number.isSafeInteger(number) || number < 1) return null;
+  return {
+    provider: "GitLab",
+    number,
+    project: match[1],
+    api: plan.method === "POST" ? plan.url + "/" + number : plan.url,
+    href: null
+  };
+}
 function githubIssue(plan: RequestPlan | undefined, created?: number) {
   if (!plan || (plan.method !== "POST" && plan.method !== "PATCH")) return null;
   const match =
@@ -110,6 +162,8 @@ function githubIssue(plan: RequestPlan | undefined, created?: number) {
   return {
     number,
     api: create ? plan.url + "/" + number : plan.url,
+    provider: "GitHub",
+    project: match[1] + "/" + match[2],
     href: "https://github.com/" + match[1] + "/" + match[2] + "/issues/" + number
   };
 }
@@ -173,6 +227,9 @@ export function ConnectorGrant({
   const [calls, setCalls] = useState(1);
   const [consent, setConsent] = useState(false);
   const [refreshAllowed, setRefreshAllowed] = useState(false);
+  const [checkAccount, setCheckAccount] = useState(false);
+  const endpoint = accountEndpoint(saved.draft.base_url);
+  const check = status?.account_check;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -247,6 +304,7 @@ export function ConnectorGrant({
     setCredential("");
     void run(async (signal) => {
       const fields = {
+        ...(checkAccount && endpoint && auth.kind === "bearer" ? { check_account: true } : {}),
         revision: saved.revision,
         draft_sha256: saved.draft.draft_sha256,
         operations,
@@ -277,6 +335,7 @@ export function ConnectorGrant({
       const value = await api<Status>(path, signal, { ...fields, credential: secret });
       signal.throwIfAborted();
       setStatus(value);
+      setCheckAccount(false);
       setNotice("Доступ выдан. Для каждого вызова требуется отдельное подтверждение.");
     });
   }
@@ -309,6 +368,63 @@ export function ConnectorGrant({
             {status.grant.max_calls} вызовов.{" "}
             {status.connected ? "Активно" : "Исчерпано или истекло"}.
           </p>
+          {endpoint &&
+            status.grant.check_account &&
+            check &&
+            endpoint.provider === check.provider && (
+              <section aria-label="Проверка аккаунта" className={styles.form}>
+                {check.status === "VERIFIED" && check.account ? (
+                  <VerifiedAccount account={check.account} />
+                ) : ["UNVERIFIED", "WAITING_CONFIRMATION", "READY"].includes(check.status) ? (
+                  <>
+                    <p>
+                      Проверка аккаунта · GET {endpoint.url}. До подтверждения личности запись
+                      заблокирована.
+                    </p>
+                    {check.confirmation_id && (
+                      <Link
+                        href={
+                          "/control-center?project=" +
+                          encodeURIComponent(projectId) +
+                          "#confirmation-" +
+                          encodeURIComponent(check.confirmation_id)
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Подтвердить чтение профиля
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy || !status.connected}
+                      onClick={() => {
+                        const grant = status.grant;
+                        if (!grant) return;
+                        void run(async (signal) => {
+                          await api(path + "/account", signal, {
+                            generation: grant.generation,
+                            revision: grant.revision,
+                            provider: check.provider
+                          });
+                          const fresh = await api<Status>(path, signal);
+                          signal.throwIfAborted();
+                          setStatus(fresh);
+                        });
+                      }}
+                    >
+                      {check.status === "UNVERIFIED"
+                        ? "Запросить проверку аккаунта"
+                        : "Продолжить проверку аккаунта"}
+                    </button>
+                  </>
+                ) : (
+                  <p role="status">
+                    Аккаунт не подтверждён. Для новой проверки подключите его заново.
+                  </p>
+                )}
+              </section>
+            )}
           {status.grant.oauth_refresh_state === "ready" && (
             <p>
               Обновление при подтверждённом вызове разрешено. Осталось попыток:{" "}
@@ -357,6 +473,7 @@ export function ConnectorGrant({
                 setConsent(false);
                 setCredential("");
                 setRefreshAllowed(false);
+                setCheckAccount(false);
               }}
             >
               <option value="">Выберите</option>
@@ -439,11 +556,27 @@ export function ConnectorGrant({
               </label>
             </>
           )}
+          {auth?.kind === "bearer" && endpoint && (
+            <label>
+              <input
+                type="checkbox"
+                checked={checkAccount}
+                onChange={(event) => {
+                  setCheckAccount(event.target.checked);
+                  setConsent(false);
+                }}
+              />
+              Проверить аккаунт {endpoint.provider} перед записью. Разрешаю отдельное чтение профиля
+              по адресу {endpoint.url} после подтверждения. Сохранятся только логин и ID. Проверка
+              занимает один вызов. Для проверки и записи нужны минимум два вызова, для сверки
+              результата — три.
+            </label>
+          )}
           <label>
             Лимит попыток{" "}
             <input
               type="number"
-              min={1}
+              min={checkAccount ? 2 : 1}
               max={100}
               value={calls}
               onChange={(event) => {
@@ -469,7 +602,7 @@ export function ConnectorGrant({
               !consent ||
               (auth.kind !== "none" && auth.kind !== "oauth2" && !credential) ||
               !Number.isInteger(calls) ||
-              calls < 1 ||
+              calls < (checkAccount ? 2 : 1) ||
               calls > 100
             }
             onClick={connect}
@@ -544,13 +677,22 @@ export function ProposalHandoff({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(proposal.decision ?? null);
   const chosen = variant === "alternative" ? proposal.alternative_plan : proposal.plan;
-  const issue = githubIssue(chosen, outcome?.github_issue_number);
+  const service = chosen?.url.startsWith("https://api.github.com/repos/")
+    ? "GitHub"
+    : chosen?.url.startsWith("https://gitlab.com/api/v4/projects/")
+      ? "GitLab"
+      : null;
+  const account = preview?.account ?? proposal.decision?.account;
+  const issue =
+    githubIssue(chosen, outcome?.github_issue_number) ??
+    gitlabIssue(chosen, outcome?.gitlab_issue_iid);
   const readUrl = chosen?.method === "POST" ? issue?.api : chosen?.url;
   const fields = (keys?: string[]) =>
     keys
       ?.map((key) => {
-        if (issue && key === "assignees") return "исполнители";
-        if (issue && key === "labels") return "метки";
+        if (issue && ["assignees", "assignee_ids"].includes(key)) return "исполнители";
+        if (issue && ["labels", "add_labels", "remove_labels"].includes(key)) return "метки";
+        if (issue && key === "state_event") return "статус";
         return key;
       })
       .join(", ");
@@ -604,6 +746,12 @@ export function ProposalHandoff({
         return setNotice(
           "Нет действующего доступа к этой операции. Проверьте подключение в интеграциях."
         );
+      if (
+        grant.check_account &&
+        proposal.plan?.method !== "GET" &&
+        status.account_check?.status !== "VERIFIED"
+      )
+        return setNotice("Сначала завершите проверку аккаунта в настройках подключения.");
       const value = await api<Preview>(path + "/execution-preview", signal, {
         ...selection,
         grant_generation: grant.generation
@@ -611,6 +759,11 @@ export function ProposalHandoff({
       signal.throwIfAborted();
       const expected = variant === "alternative" ? proposal.alternative_plan : proposal.plan;
       if (
+        (grant.check_account &&
+          proposal.plan?.method !== "GET" &&
+          (!value.account ||
+            value.account.id !== status.account_check?.account?.id ||
+            value.account.provider !== status.account_check?.provider)) ||
         value.request_id !== proposal.proposal_id ||
         value.proposal_generation !== generation ||
         value.grant_generation !== grant.generation ||
@@ -758,11 +911,16 @@ export function ProposalHandoff({
     <section className={styles.panel} aria-label="Подтверждённое исполнение предложения">
       <h3>
         {showIssue
-          ? "Результат операции в GitHub"
+          ? "Результат операции в " + issue.provider
           : proposal.alternative_plan
             ? "Два варианта изменения"
             : "Передать предложение на исполнение"}
       </h3>
+      {account ? (
+        <VerifiedAccount account={account} />
+      ) : (
+        service && preview && <p>Аккаунт {service} не проверен.</p>
+      )}
       {proposal.alternative_plan && proposal.plan && (
         <ProposalComparison
           first={proposal.plan}
@@ -922,9 +1080,15 @@ export function ProposalHandoff({
       )}
       {issue && showIssue && (
         <p role="status">
-          <a href={issue.href} target="_blank" rel="noopener noreferrer">
-            Открыть задачу #{issue.number} на GitHub
-          </a>
+          {issue.href ? (
+            <a href={issue.href} target="_blank" rel="noopener noreferrer">
+              Открыть задачу #{issue.number} на GitHub
+            </a>
+          ) : (
+            <>
+              Проект GitLab {issue.project} · задача #{issue.number}
+            </>
+          )}
         </p>
       )}
       {outcome?.status === "SUCCEEDED" && !readResult && (

@@ -2,6 +2,12 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PolicyStore } from "@cosmora/db";
 import { GuardedToolRuntime } from "@cosmora/tool-runtime";
+import { accountOperation, providerAccount, parseAccount } from "./custom-connector-account.js";
+import {
+  checkedGitlabIid,
+  compareGitlabIssue,
+  gitlabMismatchFields
+} from "./custom-connector-gitlab-issue.js";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
 import type { CustomScope } from "./custom-connector-store.js";
 import type { CustomConnectorGrantStore } from "./custom-connector-grant-store.js";
@@ -36,6 +42,7 @@ const readKey = (key: string, attempt: number) =>
   key + ":readback" + (attempt ? ":" + attempt : "");
 const selectionTag = (choice: Selection) => "proposal:" + choice.binding + ":" + choice.variant;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const accountKey = (id: string, generation: string) => "custom-account:" + id + ":" + generation;
 const conflict = (value: unknown) =>
   !!value &&
   typeof value === "object" &&
@@ -62,7 +69,10 @@ export function compareReturnedFields(
     return { state: "unavailable" as const };
   const expected = JSON.parse(body) as Record<string, unknown>;
   const actual = response as Record<string, unknown>;
-  const issue = url && compareGithubIssue(url, expected, status, actual);
+  const issue =
+    url &&
+    (compareGithubIssue(url, expected, status, actual) ??
+      compareGitlabIssue(url, expected, status, actual));
   if (issue) return issue;
   const fields = Object.keys(expected);
   if (!fields.length) return { state: "unavailable" as const };
@@ -84,8 +94,9 @@ type Check = ReturnType<typeof compareReturnedFields>;
 function readReceipt(status: number | null, url: string, checked: Check) {
   const missing = "missing" in checked ? checked.missing : undefined;
   const different = "different" in checked ? checked.different : undefined;
-  const missingNames = githubMismatchFields(url, missing);
-  const differentNames = githubMismatchFields(url, different);
+  const missingNames = githubMismatchFields(url, missing) ?? gitlabMismatchFields(url, missing);
+  const differentNames =
+    githubMismatchFields(url, different) ?? gitlabMismatchFields(url, different);
   return {
     http_status: status,
     external_effect_verified: false,
@@ -98,12 +109,15 @@ function readReceipt(status: number | null, url: string, checked: Check) {
     differentNames &&
     missingNames.length === missing?.length &&
     differentNames.length === different?.length
-      ? { github_fields: { missing: missingNames, different: differentNames } }
+      ? { issue_fields: { missing: missingNames, different: differentNames } }
       : {})
   };
 }
-type ReadReceipt = ReturnType<typeof readReceipt>;
+type ReadReceipt = ReturnType<typeof readReceipt> & {
+  github_fields?: { missing: string[]; different: string[] };
+};
 function restoredCheck(receipt: ReadReceipt) {
+  const fields = receipt.issue_fields ?? receipt.github_fields;
   return {
     status: "EXECUTED" as const,
     replayed: true,
@@ -112,11 +126,11 @@ function restoredCheck(receipt: ReadReceipt) {
       external_effect_verified: false,
       readback: receipt.readback
     },
-    ...(receipt.github_fields
+    ...(fields
       ? {
           response_comparison: {
             state: receipt.readback.state,
-            ...receipt.github_fields
+            ...fields
           }
         }
       : {})
@@ -182,8 +196,15 @@ export class CustomConnectorExecution {
     const status = saved.status;
     if (status === "SUCCEEDED" && conflict(saved.result))
       return { variant, status: "VERSION_CONFLICT" as const };
+    const active = this.grants.status(scope, id).grant;
+    const connection =
+      active?.check_account && saved.intent.object_ids.includes("grant:" + active.generation)
+        ? this.connection(scope, id)
+        : null;
+    const check = connection?.account_check;
     const result = saved.result;
     let github_issue_number: number | undefined;
+    let gitlab_issue_iid: number | undefined;
     if (
       status === "SUCCEEDED" &&
       result &&
@@ -194,6 +215,7 @@ export class CustomConnectorExecution {
       result.http_status === 201
     ) {
       const current = this.grants.status(scope, id).grant;
+      const gitlab = "issue_provider" in result && result.issue_provider === "GitLab";
       const operation = current?.operations.find((op) => saved.intent.object_ids.includes(op));
       if (current && operation && saved.intent.object_ids.includes("grant:" + current.generation)) {
         try {
@@ -205,11 +227,13 @@ export class CustomConnectorExecution {
               current.generation,
               operation,
               selectionTag({ binding, variant }),
-              "github-issue-number"
+              gitlab ? "gitlab-issue-iid" : "github-issue-number"
             )
             .open(result.sealed_issue);
-          if (/^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value)))
-            github_issue_number = Number(value);
+          if (/^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))) {
+            if (gitlab) gitlab_issue_iid = Number(value);
+            else github_issue_number = Number(value);
+          }
         } catch {
           // A revoked grant or unreadable handle never authorizes a new write or a guessed GET.
         }
@@ -217,7 +241,9 @@ export class CustomConnectorExecution {
     }
     return {
       variant,
+      ...(check && "account" in check ? { account: check.account } : {}),
       ...(github_issue_number ? { github_issue_number } : {}),
+      ...(gitlab_issue_iid ? { gitlab_issue_iid } : {}),
       ...(this.approvalStatus(status, saved.confirmation_id) ?? { status })
     };
   }
@@ -351,6 +377,106 @@ export class CustomConnectorExecution {
     if (this.stopped(scope)) throw Error("CUSTOM_EXECUTION_STOPPED");
   }
 
+  // Only the owner sees this projection. Never include a profile in the
+  // model's tool list, draft, policy input or the stored operation result.
+  accountStatus(scope: CustomScope, id: string, generation: string, revision: number) {
+    const { saved, row } = this.grants.assertActive(
+      scope,
+      id,
+      revision,
+      generation,
+      accountOperation
+    );
+    const endpoint = providerAccount(saved.draft.base_url)!;
+    const operation = this.policy.getOperation(scope.projectId, accountKey(id, generation));
+    if (!operation)
+      return { ...endpoint, status: row.calls_admitted >= row.max_calls ? "LIMIT" : "UNVERIFIED" };
+    if (
+      operation.actor_id !== scope.ownerId ||
+      operation.project_id !== scope.projectId ||
+      ![accountOperation, "grant:" + generation, "custom:" + id].every((tag) =>
+        operation.intent.object_ids.includes(tag)
+      )
+    )
+      throw Error("CUSTOM_GRANT_CHANGED");
+    const pending = this.approvalStatus(operation.status, operation.confirmation_id);
+    if (pending) return { ...endpoint, ...pending };
+    const receipt = operation.result;
+    if (
+      operation.status === "SUCCEEDED" &&
+      receipt &&
+      typeof receipt === "object" &&
+      "sealed_account" in receipt &&
+      typeof receipt.sealed_account === "string"
+    ) {
+      try {
+        const encoded = this.grants
+          .recordVersion(
+            scope,
+            id,
+            revision,
+            generation,
+            accountOperation,
+            endpoint.provider,
+            "verified-account"
+          )
+          .open(receipt.sealed_account);
+        const account = parseAccount(
+          endpoint.provider,
+          JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"))
+        );
+        if (account) return { ...endpoint, status: "VERIFIED", account };
+      } catch {
+        // A corrupt or rotated envelope cannot authorize a mutation.
+      }
+    }
+    return { ...endpoint, status: "UNAVAILABLE" };
+  }
+
+  connection(
+    scope: CustomScope,
+    id: string
+  ): ReturnType<CustomConnectorGrantStore["status"]> & {
+    account_check?: ReturnType<CustomConnectorExecution["accountStatus"]>;
+  } {
+    const value = this.grants.status(scope, id);
+    const grant = value.grant;
+    if (!grant?.check_account) return value;
+    try {
+      return {
+        ...value,
+        account_check: this.accountStatus(scope, id, grant.generation, grant.revision)
+      };
+    } catch {
+      return value;
+    }
+  }
+
+  verifyAccount(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    provider: string,
+    assertContext: () => void
+  ) {
+    assertContext();
+    const { row } = this.grants.assertActive(scope, id, revision, generation, accountOperation);
+    const current = this.accountStatus(scope, id, generation, revision);
+    if (current.provider !== provider) throw Error("CUSTOM_ACCOUNT_CHANGED");
+    if (!["UNVERIFIED", "WAITING_CONFIRMATION", "READY"].includes(current.status)) return current;
+    if (row.calls_admitted >= row.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
+    const call = {
+      revision,
+      generation,
+      operation_id: accountOperation,
+      arguments: {},
+      request_id: generation
+    };
+    const { reviewed_plan_sha256 } = this.plan(scope, id, call);
+    return this.invoke(scope, id, { ...call, reviewed_plan_sha256 }, assertContext);
+  }
+
   plan(
     scope: CustomScope,
     id: string,
@@ -359,23 +485,39 @@ export class CustomConnectorExecution {
     readAttempt = 0
   ) {
     this.assertRunning(scope);
-    const { saved } = this.grants.assertActive(
+    const { saved, row } = this.grants.assertActive(
       scope,
       id,
       call.revision,
       call.generation,
       call.operation_id
     );
-    const plan = planCustomConnectorRequest(
-      saved.draft,
-      call.operation_id,
-      canonicalIntegrationArguments(call.arguments)
-    );
+    const identity =
+      call.operation_id === accountOperation ? providerAccount(saved.draft.base_url) : null;
+    const plan: ReturnType<typeof planCustomConnectorRequest> = identity
+      ? {
+          operation_id: accountOperation,
+          method: "GET",
+          url: identity.url,
+          confirmation_required: true
+        }
+      : planCustomConnectorRequest(
+          saved.draft,
+          call.operation_id,
+          canonicalIntegrationArguments(call.arguments)
+        );
+    const check =
+      !identity && row.account_check === 1
+        ? this.accountStatus(scope, id, call.generation, call.revision)
+        : null;
+    const account = check && "account" in check ? check.account : undefined;
+    if (check && !account && plan.method !== "GET") throw Error("CUSTOM_ACCOUNT_REQUIRED");
     const tag = decision
       ? this.writeVersion(scope, id, { ...call, request_id: decision.requestId }, decision.binding)
       : undefined;
     return {
       plan,
+      ...(account ? { account } : {}),
       ...(tag ? { protected_write: true } : {}),
       reviewed_plan_sha256: hash(
         JSON.stringify([
@@ -385,6 +527,9 @@ export class CustomConnectorExecution {
           call.revision,
           call.generation,
           plan,
+          ...(account && plan.method !== "GET"
+            ? ["verified-account", account.provider, account.id]
+            : []),
           ...(readAttempt ? ["readback-attempt", readAttempt] : []),
           ...(tag ? ["if-match", decision!.binding, tag] : [])
         ])
@@ -404,7 +549,8 @@ export class CustomConnectorExecution {
     assertContext();
     const verify = requestedSelection?.verifyBody;
     const snapshot = requestedSelection?.snapshot;
-    const write = !verify && !snapshot;
+    const account = call.operation_id === accountOperation;
+    const write = !verify && !snapshot && !account;
     const attempt = requestedSelection?.readAttempt ?? 0;
     const reviewed = this.plan(
       scope,
@@ -420,7 +566,11 @@ export class CustomConnectorExecution {
     if ((verify || snapshot) && (reviewed.plan.method !== "GET" || reviewed.plan.body))
       throw Error("CUSTOM_READBACK_UNAVAILABLE");
     const baseKey = requestKey(id, call.request_id);
-    const key = verify ? readKey(baseKey, attempt) : baseKey + (snapshot ? ":snapshot" : "");
+    const key = account
+      ? accountKey(id, call.generation)
+      : verify
+        ? readKey(baseKey, attempt)
+        : baseKey + (snapshot ? ":snapshot" : "");
     const ifMatch = write
       ? this.writeVersion(scope, id, call, requestedSelection?.binding)
       : undefined;
@@ -467,7 +617,8 @@ export class CustomConnectorExecution {
       ],
       execute: async () => {
         guard();
-        await this.refresh?.(scope, id, call.revision, call.generation, call.operation_id, guard);
+        if (!account)
+          await this.refresh?.(scope, id, call.revision, call.generation, call.operation_id, guard);
         guard();
         const credential = this.grants.admit(
           scope,
@@ -479,21 +630,44 @@ export class CustomConnectorExecution {
         const result = await this.transport({
           ...(ifMatch ? { ifMatch } : {}),
           plan: reviewed.plan,
-          approvedBaseUrl: this.grants.assertActive(
-            scope,
-            id,
-            call.revision,
-            call.generation,
-            call.operation_id
-          ).saved.draft.base_url,
+          approvedBaseUrl: account
+            ? new URL(reviewed.plan.url).origin
+            : this.grants.assertActive(scope, id, call.revision, call.generation, call.operation_id)
+                .saved.draft.base_url,
           credential,
           assertActive: guard,
           signal: controller.signal
         }).catch((error: unknown) => {
-          if (!verify) throw error;
+          if (!verify && !account) throw error;
           return null;
         });
         guard();
+        if (account) {
+          const provider = providerAccount(
+            this.grants.assertActive(scope, id, call.revision, call.generation, accountOperation)
+              .saved.draft.base_url
+          )!.provider;
+          const profile = result?.status === 200 ? parseAccount(provider, result.body) : null;
+          if (!profile) return { verified: false };
+          const minimal = {
+            [provider === "GitHub" ? "login" : "username"]: profile.login,
+            id: profile.id
+          };
+          const encoded = Buffer.from(JSON.stringify(minimal)).toString("base64url");
+          return {
+            sealed_account: this.grants
+              .recordVersion(
+                scope,
+                id,
+                call.revision,
+                call.generation,
+                accountOperation,
+                provider,
+                "verified-account"
+              )
+              .seal(encoded)
+          };
+        }
         if (!result) return readReceipt(null, reviewed.plan.url, { state: "unavailable" });
         if (snapshot && requestedSelection) {
           const tag =
@@ -548,14 +722,20 @@ export class CustomConnectorExecution {
             result.body,
             reviewed.plan.url
           );
-        const number =
+        const iid =
           selection?.issueCreation && reviewed.plan.method === "POST"
-            ? checkedIssueNumber(reviewed.plan.url, result.status, result.body)
+            ? checkedGitlabIid(reviewed.plan.url, result.status, result.body)
             : undefined;
+        const number =
+          iid ??
+          (selection?.issueCreation && reviewed.plan.method === "POST"
+            ? checkedIssueNumber(reviewed.plan.url, result.status, result.body)
+            : undefined);
         return {
           http_status: result.status,
           ...(number && selection
             ? {
+                ...(iid ? { issue_provider: "GitLab" } : {}),
                 sealed_issue: this.grants
                   .recordVersion(
                     scope,
@@ -564,7 +744,7 @@ export class CustomConnectorExecution {
                     call.generation,
                     call.operation_id,
                     selectionTag(selection),
-                    "github-issue-number"
+                    iid ? "gitlab-issue-iid" : "github-issue-number"
                   )
                   .seal(String(number))
               }
@@ -587,13 +767,15 @@ export class CustomConnectorExecution {
         ...(ifMatch ? ["if-match"] : [])
       ],
       purpose:
-        (snapshot
-          ? "Сохранить версию записи до изменения · "
-          : verify
-            ? "Сверить сохранённые поля, только чтение · "
-            : ifMatch
-              ? "Изменить только проверенную версию · "
-              : "Execute reviewed custom integration ") +
+        (account
+          ? "Проверить аккаунт · GET " + reviewed.plan.url + " · только логин и ID · "
+          : snapshot
+            ? "Сохранить версию записи до изменения · "
+            : verify
+              ? "Сверить сохранённые поля, только чтение · "
+              : ifMatch
+                ? "Изменить только проверенную версию · "
+                : "Execute reviewed custom integration ") +
         id +
         " " +
         reviewed.plan.method +
@@ -632,6 +814,7 @@ export class CustomConnectorExecution {
     try {
       const outcome = await job;
       guard();
+      if (account) return this.accountStatus(scope, id, call.generation, call.revision);
       const common = {
         status: outcome.status,
         operation_id: outcome.verdict.operation_id
@@ -675,6 +858,9 @@ export class CustomConnectorExecution {
         : null;
       return {
         ...common,
+        ...(created && "gitlab_issue_iid" in created && created.gitlab_issue_iid
+          ? { gitlab_issue_iid: created.gitlab_issue_iid }
+          : {}),
         ...(created && "github_issue_number" in created && created.github_issue_number
           ? { github_issue_number: created.github_issue_number }
           : {}),

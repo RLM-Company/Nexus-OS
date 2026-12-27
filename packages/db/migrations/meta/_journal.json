@@ -953,6 +953,13 @@
       "when": 1796649600049,
       "tag": "0139_stars_watch",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "6",
+      "when": 1796649600050,
+      "tag": "0140_connector_account_check",
+      "breakpoints": true
     }
   ]
 }

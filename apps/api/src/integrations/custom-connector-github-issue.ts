@@ -33,7 +33,7 @@ export function githubCreationRead(draft: CustomConnectorDraft, operationId: str
     (parameter.type !== "string" && parameter.type !== "integer")
   )
     return;
-  return { id: read.id, numeric: parameter.type === "integer" };
+  return { id: read.id, numeric: parameter.type === "integer", parameter: "issue_number" as const };
 }
 
 export function checkedIssueNumber(url: string, status: number, response: unknown) {

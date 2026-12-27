@@ -323,15 +323,24 @@ for (const guarded of [false, true])
     }
   );
 
-for (const method of ["POST", "PATCH"])
+for (const [provider, method] of [
+  ["GitHub", "POST"],
+  ["GitHub", "PATCH"],
+  ["GitLab", "POST"],
+  ["GitLab", "PUT"]
+] as const)
   test(
-    "GitHub issue " + method + " retries only GET and restores a partial assignment",
+    provider + " issue " + method + " retries only GET and restores a partial assignment",
     async ({ page, request }) => {
       const { project, first } = await createChat(page, request, "Проверь назначение исполнителя");
       const base = "/api/v1/projects/" + project + "/integrations/custom";
+      const gitlab = provider === "GitLab";
+      const name = provider.toLowerCase();
+      const assignment = gitlab ? "assignee_ids" : "assignees";
+      const account = { provider, id: 81, login: "sample-user" };
       const entry = {
         mode: "chat",
-        connector_id: "github",
+        connector_id: name,
         proposal_id: first.run_id,
         subject_id: "",
         generation: randomUUID(),
@@ -339,13 +348,15 @@ for (const method of ["POST", "PATCH"])
         variant_count: 1
       };
       const detail = base + "-mode/proposals/" + entry.generation + "/" + first.run_id;
-      const issues = "https://api.github.com/repos/acme/demo/issues";
+      const issues = gitlab
+        ? "https://gitlab.com/api/v4/projects/724/issues"
+        : "https://api.github.com/repos/acme/demo/issues";
       const create = method === "POST";
       const target = issues + "/37";
       const plan = {
         method,
         url: create ? issues : target,
-        body: JSON.stringify({ title: "Исправить поиск", assignees: ["anna"] })
+        body: JSON.stringify({ title: "Исправить поиск", [assignment]: gitlab ? [72] : ["anna"] })
       };
       const grant = randomUUID();
       const preview = {
@@ -353,7 +364,11 @@ for (const method of ["POST", "PATCH"])
         proposal_generation: entry.generation,
         grant_generation: grant
       };
-      const number = create ? { github_issue_number: 37 } : {};
+      const number = create
+        ? gitlab
+          ? { gitlab_issue_iid: 37 }
+          : { github_issue_number: 37 }
+        : {};
       const partial = {
         status: "EXECUTED",
         receipt: {
@@ -361,8 +376,8 @@ for (const method of ["POST", "PATCH"])
         },
         response_comparison: {
           state: "partial",
-          different: create ? ["assignees"] : [],
-          missing: create ? [] : ["assignees"]
+          different: create ? [assignment] : [],
+          missing: create ? [] : [assignment]
         }
       };
       const failed = create
@@ -388,7 +403,7 @@ for (const method of ["POST", "PATCH"])
             readback_operation_id: "read-issue",
             plan,
             ...(writes === 2
-              ? { decision: { variant: "single", status: "SUCCEEDED", ...number } }
+              ? { decision: { variant: "single", status: "SUCCEEDED", ...number, account } }
               : {}),
             ...(checks === 1
               ? {
@@ -403,12 +418,18 @@ for (const method of ["POST", "PATCH"])
                 ? { readback: { ...partial, replayed: true } }
                 : {})
           });
-        if (path === base + "/github/grant")
+        if (path === base + "/" + name + "/grant")
           return send({
-            grant: { generation: grant, revision: 1, operations: ["write-issue", "read-issue"] }
+            grant: {
+              check_account: true,
+              generation: grant,
+              revision: 1,
+              operations: ["write-issue", "read-issue"]
+            },
+            account_check: { status: "VERIFIED", provider, account }
           });
         if (path === detail + "/execution-preview")
-          return send({ ...preview, plan, reviewed_plan_sha256: "a".repeat(64) });
+          return send({ ...preview, plan, account, reviewed_plan_sha256: "a".repeat(64) });
         if (path === detail + "/execute") {
           writes++;
           return send(
@@ -418,7 +439,7 @@ for (const method of ["POST", "PATCH"])
                   status: "EXECUTED",
                   ...number,
                   response: { html_url: "https://wrong.example/untrusted" },
-                  response_comparison: { state: "partial", missing: ["assignees"], different: [] }
+                  response_comparison: { state: "partial", missing: [assignment], different: [] }
                 }
           );
         }
@@ -450,10 +471,15 @@ for (const method of ["POST", "PATCH"])
       });
 
       await page.goto("/?chat=" + first.chat.id);
-      const open = page.getByText("Проверить предложение · github", { exact: true });
+      const open = page.getByText("Проверить предложение · " + name, { exact: true });
       const panel = page.getByRole("region", { name: "Подтверждённое исполнение предложения" });
       const click = (name: string) => panel.getByRole("button", { name, exact: true }).click();
       const link = panel.getByRole("link", { name: "Открыть задачу #37 на GitHub" });
+      const assertTarget = async () => {
+        await expect(panel.getByText("@sample-user")).toBeVisible();
+        if (gitlab) await expect(panel.getByText("Проект GitLab 724 · задача #37")).toBeVisible();
+        else await expect(link).toHaveAttribute("href", "https://github.com/acme/demo/issues/37");
+      };
       await open.click();
       await expect(panel.getByRole("button", { name: "Защитить от перезаписи" })).toHaveCount(
         create ? 0 : 1
@@ -465,7 +491,7 @@ for (const method of ["POST", "PATCH"])
       await expect(panel.getByText(/Ожидается подтверждение/)).toBeVisible();
       await consent.check();
       await click("Продолжить после подтверждения");
-      await expect(link).toHaveAttribute("href", "https://github.com/acme/demo/issues/37");
+      await assertTarget();
       await expect(panel.getByText(/отсутствуют поля исполнители/)).toBeVisible();
       await click("Сверить сохранённые поля");
       await expect(panel.getByText(/Адрес или вариант изменился/)).toBeVisible();
@@ -500,13 +526,15 @@ for (const method of ["POST", "PATCH"])
         await page.reload();
         await open.click();
         await expect(result).toBeVisible();
-        await expect(link).toHaveAttribute("href", "https://github.com/acme/demo/issues/37");
+        await assertTarget();
         await expect(panel.getByRole("button", { name: "Проверить внешний план" })).toHaveCount(0);
       }
       await expect(panel.getByText("Запись подтверждена частично")).toBeVisible();
       await expect(panel.getByText(/Показана последняя сверка/)).toBeVisible();
       expect({ writes, checks, previews }).toEqual({ writes: 2, checks: 4, previews: 3 });
-      const capture = process.env.KOSMORA_CAPTURE_GITHUB;
+      const capture = gitlab
+        ? process.env.KOSMORA_CAPTURE_GITLAB
+        : process.env.KOSMORA_CAPTURE_GITHUB;
       if (create && capture) {
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: 1100 });

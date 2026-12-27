@@ -476,6 +476,121 @@ test("custom API infers a nested request locally and sends only a schema for rev
   await expect(page.getByText(/Предпросмотр — orders/)).toHaveCount(0);
 });
 
+test("owner opts in to a fixed GitLab account check and can resume or revoke it", async ({
+  page
+}) => {
+  const project = "identity-fixture";
+  const base = "/api/v1/projects/" + project + "/integrations/custom";
+  const connector = base + "/gl-724";
+  const draft = {
+    connector_id: "gl-724",
+    base_url: "https://gitlab.com/api/v4/projects/724",
+    draft_sha256: "a".repeat(64),
+    operations: [
+      {
+        id: "op_" + "b".repeat(24),
+        method: "POST",
+        path: "/issues",
+        parameters: [],
+        body: null,
+        exact_auth: { kind: "bearer" }
+      }
+    ],
+    skipped: []
+  };
+  const generation = "f0000003-0000-4000-8000-000000000003";
+  let connected = false,
+    checks = 0;
+  const status = () =>
+    connected
+      ? {
+          connected: true,
+          grant: {
+            check_account: true,
+            generation,
+            operations: [draft.operations[0]!.id],
+            revision: 1,
+            calls_admitted: checks === 2 ? 1 : 0,
+            max_calls: 3
+          },
+          account_check: {
+            provider: "GitLab",
+            status: ["UNVERIFIED", "WAITING_CONFIRMATION", "VERIFIED"][checks],
+            ...(checks === 1 ? { confirmation_id: "check-1" } : {}),
+            ...(checks === 2
+              ? { account: { provider: "GitLab", login: "sample-user", id: 81 } }
+              : {})
+          }
+        }
+      : { connected: false, grant: null };
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname;
+    const send = (json: object) => route.fulfill({ json });
+    if (path.endsWith("custom-readiness")) return send({ wiring: { http: true } });
+    if (path === base + "-mode") return send({ grants: [], proposals: [] });
+    if (path === base)
+      return send({ items: [{ connector_id: "gl-724", revision: 1, state: "draft" }] });
+    if (path === connector) return send({ revision: 1, state: "draft", draft });
+    if (path === connector + "/grant") {
+      if (req.method() === "POST") {
+        expect(req.postDataJSON()).toMatchObject({ check_account: true, max_calls: 3 });
+        connected = true;
+      }
+      return send(status());
+    }
+    if (path === connector + "/grant/account") {
+      expect(req.headers()["x-kosmora-integration-consent"]).toBe("explicit");
+      expect(req.postDataJSON()).toEqual({ revision: 1, generation, provider: "GitLab" });
+      checks++;
+      return send({ ok: true });
+    }
+    if (path === connector + "/grant/revoke") {
+      connected = false;
+      return send({ connected: false });
+    }
+    return send({ available: false, items: [] });
+  });
+  const open = () =>
+    page
+      .getByRole("region", { name: "Библиотека интеграций" })
+      .getByRole("button", { name: "Открыть", exact: true })
+      .click();
+  await page.goto("/custom-integrations/" + project);
+  await open();
+  const grant = page.getByRole("region", { name: "Доступ к внешнему API" });
+  await grant.getByLabel("Операция API").selectOption(draft.operations[0]!.id);
+  const opt = grant.getByLabel(/Проверить аккаунт GitLab/);
+  await expect(opt).not.toBeChecked();
+  await grant.getByLabel(/Ключ или токен/).fill("synthetic-value");
+  await grant.getByLabel(/Разрешаю указанный доступ/).check();
+  await opt.check();
+  await expect(grant.getByLabel(/Разрешаю указанный доступ/)).not.toBeChecked();
+  await grant.getByLabel(/Лимит попыток/).fill("3");
+  await grant.getByLabel(/Разрешаю указанный доступ/).check();
+  await grant.getByRole("button", { name: "Выдать ограниченный доступ" }).click();
+  const account = grant.getByRole("region", { name: "Проверка аккаунта" });
+  await expect(account).toContainText("https://gitlab.com/api/v4/user");
+  expect(checks).toBe(0);
+  await account.getByRole("button", { name: "Запросить проверку аккаунта" }).click();
+  await expect(account.getByRole("link")).toHaveAttribute(
+    "href",
+    "/control-center?project=" + project + "#confirmation-check-1"
+  );
+  await page.reload();
+  await open();
+  await account.getByRole("button", { name: "Продолжить проверку аккаунта" }).click();
+  await expect(account).toContainText("@sample-user");
+  await expect(account).toContainText("ID 81");
+  await expect(grant).not.toContainText("synthetic-value");
+  expect(checks).toBe(2);
+  if (process.env.KOSMORA_CAPTURE_ACCOUNT)
+    await account.screenshot({ path: process.env.KOSMORA_CAPTURE_ACCOUNT });
+  page.once("dialog", (dialog) => dialog.accept());
+  await grant.getByRole("button", { name: "Отозвать внешний доступ" }).click();
+  await expect(account).toHaveCount(0);
+});
+
 test("GitLab preset uses only the chosen project and starts read-only", async ({ page }) => {
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
