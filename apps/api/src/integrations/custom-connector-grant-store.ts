@@ -430,6 +430,7 @@ export class CustomConnectorGrantStore {
       | "record-version"
       | "github-issue-number"
       | "gitlab-issue-iid"
+      | "created-record-id"
       | "verified-account" = "record-version"
   ) {
     const { saved } = this.assertActive(scope, id, revision, generation, operation);

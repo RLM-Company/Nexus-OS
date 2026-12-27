@@ -39,7 +39,7 @@ export class CustomConnectorHandoff {
     if (original.mode === "stars") this.assertStars(scope, original.subject_id, binding);
     const creation =
       original.plan.method === "POST" && original.plan.body && !original.plan.url.includes("?")
-        ? this.proposals.issueRead(scope, generation, original.operation_id)
+        ? this.proposals.creationRead(scope, generation, original.operation_id)
         : undefined;
     const proposal = creation ? { ...original, readback_operation_id: creation.id } : original;
     return { proposal, binding, creation };
@@ -53,13 +53,19 @@ export class CustomConnectorHandoff {
       proposal.readback_operation_id && proposal.plan.method !== "POST"
         ? this.execution.snapshotStatus(scope, proposal.connector_id, proposalId, binding)
         : null;
+    const selectedBody =
+      decision?.variant === "alternative" ? proposal.alternative_plan?.body : proposal.plan.body;
     const readback =
       proposal.readback_operation_id && decision
         ? this.execution.readProgress(
             scope,
             proposal.connector_id,
             proposalId,
-            { binding, variant: decision.variant },
+            {
+              binding,
+              variant: decision.variant,
+              ...(selectedBody ? { verifyBody: selectedBody } : {})
+            },
             proposal.readback_operation_id
           ).last
         : undefined;
@@ -85,15 +91,21 @@ export class CustomConnectorHandoff {
     const operation = proposal.readback_operation_id;
     if (!operation) throw Error("CUSTOM_READBACK_UNAVAILABLE");
     const decision = this.execution.decision(scope, id, proposalId, binding, grantGeneration);
+    const record =
+      creation?.parameter === "id" && decision && "created_record_id" in decision
+        ? decision.created_record_id
+        : undefined;
     const number =
-      creation?.parameter === "issue_iid"
-        ? decision && "gitlab_issue_iid" in decision
-          ? decision.gitlab_issue_iid
-          : undefined
-        : decision && "github_issue_number" in decision
-          ? decision.github_issue_number
-          : undefined;
-    if (creation && (snapshot || decision?.status !== "SUCCEEDED" || !number))
+      creation?.parameter === "id"
+        ? record
+        : creation?.parameter === "issue_iid"
+          ? decision && "gitlab_issue_iid" in decision
+            ? decision.gitlab_issue_iid
+            : undefined
+          : decision && "github_issue_number" in decision
+            ? decision.github_issue_number
+            : undefined;
+    if (creation && (snapshot || decision?.status !== "SUCCEEDED" || number === undefined))
       throw Error("CUSTOM_READBACK_NOT_READY");
     if (
       snapshot
@@ -152,6 +164,7 @@ export class CustomConnectorHandoff {
       alternateBody: proposal.alternative_plan?.body,
       attempt,
       variant,
+      record,
       preview: {
         ...preview,
         request_id: proposalId,
@@ -254,6 +267,7 @@ export class CustomConnectorHandoff {
         variant: read.variant,
         binding: read.binding,
         verifyBody: read.body,
+        ...(read.record !== undefined ? { expectedRecord: read.record } : {}),
         readAttempt: read.attempt
       }
     );
@@ -321,7 +335,13 @@ export class CustomConnectorHandoff {
       },
       guard,
       variant || proposal.readback_operation_id
-        ? { variant: variant ?? "single", binding, issueCreation: !!creation }
+        ? {
+            variant: variant ?? "single",
+            binding,
+            ...(creation?.parameter === "id"
+              ? { recordCreation: { numeric: creation.numeric } }
+              : { issueCreation: !!creation })
+          }
         : undefined
     );
   }

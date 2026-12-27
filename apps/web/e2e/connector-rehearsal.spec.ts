@@ -327,17 +327,25 @@ for (const [provider, method] of [
   ["GitHub", "POST"],
   ["GitHub", "PATCH"],
   ["GitLab", "POST"],
-  ["GitLab", "PUT"]
+  ["GitLab", "PUT"],
+  ["Orders", "POST"],
+  ["Unknown", "POST"]
 ] as const)
   test(
-    provider + " issue " + method + " retries only GET and restores a partial assignment",
+    provider +
+      " " +
+      method +
+      (provider === "Unknown"
+        ? " does not guess a record ID"
+        : " retries only GET and restores a partial assignment"),
     async ({ page, request }) => {
       const { project, first } = await createChat(page, request, "Проверь назначение исполнителя");
       const base = "/api/v1/projects/" + project + "/integrations/custom";
       const gitlab = provider === "GitLab";
+      const generic = provider === "Orders" || provider === "Unknown";
       const name = provider.toLowerCase();
-      const assignment = gitlab ? "assignee_ids" : "assignees";
-      const account = { provider, id: 81, login: "sample-user" };
+      const assignment = generic ? "assignee" : gitlab ? "assignee_ids" : "assignees";
+      const account = generic ? undefined : { provider, id: 81, login: "sample-user" };
       const entry = {
         mode: "chat",
         connector_id: name,
@@ -348,11 +356,13 @@ for (const [provider, method] of [
         variant_count: 1
       };
       const detail = base + "-mode/proposals/" + entry.generation + "/" + first.run_id;
-      const issues = gitlab
-        ? "https://gitlab.com/api/v4/projects/724/issues"
-        : "https://api.github.com/repos/acme/demo/issues";
+      const issues = generic
+        ? "https://api.example.com/v1/orders"
+        : gitlab
+          ? "https://gitlab.com/api/v4/projects/724/issues"
+          : "https://api.github.com/repos/acme/demo/issues";
       const create = method === "POST";
-      const target = issues + "/37";
+      const target = issues + (generic ? "/ORD-37" : "/37");
       const plan = {
         method,
         url: create ? issues : target,
@@ -364,20 +374,28 @@ for (const [provider, method] of [
         proposal_generation: entry.generation,
         grant_generation: grant
       };
-      const number = create
-        ? gitlab
-          ? { gitlab_issue_iid: 37 }
-          : { github_issue_number: 37 }
-        : {};
+      const number = generic
+        ? provider === "Orders"
+          ? { created_record_id: "ORD-37" }
+          : {}
+        : create
+          ? gitlab
+            ? { gitlab_issue_iid: 37 }
+            : { github_issue_number: 37 }
+          : {};
       const partial = {
         status: "EXECUTED",
         receipt: {
-          readback: { state: "partial", missing: create ? 0 : 1, different: create ? 1 : 0 }
+          readback: {
+            state: "partial",
+            missing: create && !generic ? 0 : 1,
+            different: create && !generic ? 1 : 0
+          }
         },
         response_comparison: {
           state: "partial",
-          different: create ? [assignment] : [],
-          missing: create ? [] : [assignment]
+          different: create && !generic ? [assignment] : [],
+          missing: create && !generic ? [] : [assignment]
         }
       };
       const failed = create
@@ -421,12 +439,12 @@ for (const [provider, method] of [
         if (path === base + "/" + name + "/grant")
           return send({
             grant: {
-              check_account: true,
+              check_account: !generic,
               generation: grant,
               revision: 1,
               operations: ["write-issue", "read-issue"]
             },
-            account_check: { status: "VERIFIED", provider, account }
+            account_check: generic ? undefined : { status: "VERIFIED", provider, account }
           });
         if (path === detail + "/execution-preview")
           return send({ ...preview, plan, account, reviewed_plan_sha256: "a".repeat(64) });
@@ -476,6 +494,11 @@ for (const [provider, method] of [
       const click = (name: string) => panel.getByRole("button", { name, exact: true }).click();
       const link = panel.getByRole("link", { name: "Открыть задачу #37 на GitHub" });
       const assertTarget = async () => {
+        if (generic) {
+          await expect(panel.getByText("ID записи · ORD-37")).toBeVisible();
+          await expect(panel.getByText(/wrong\.example/)).toHaveCount(0);
+          return;
+        }
         await expect(panel.getByText("@sample-user")).toBeVisible();
         if (gitlab) await expect(panel.getByText("Проект GitLab 724 · задача #37")).toBeVisible();
         else await expect(link).toHaveAttribute("href", "https://github.com/acme/demo/issues/37");
@@ -491,8 +514,21 @@ for (const [provider, method] of [
       await expect(panel.getByText(/Ожидается подтверждение/)).toBeVisible();
       await consent.check();
       await click("Продолжить после подтверждения");
+      if (provider === "Unknown") {
+        await expect(panel.getByText(/Нет проверенного номера/)).toBeVisible();
+        await page.reload();
+        await open.click();
+        await expect(panel.getByText(/Нет проверенного номера/)).toBeVisible();
+        await expect(
+          panel.getByRole("button", { name: /Сверить|Повторить|Проверить внешний план/ })
+        ).toHaveCount(0);
+        expect({ writes, checks, previews }).toEqual({ writes: 2, checks: 0, previews: 0 });
+        return;
+      }
       await assertTarget();
-      await expect(panel.getByText(/отсутствуют поля исполнители/)).toBeVisible();
+      await expect(
+        panel.getByText(generic ? /отсутствуют поля assignee/ : /отсутствуют поля исполнители/)
+      ).toBeVisible();
       await click("Сверить сохранённые поля");
       await expect(panel.getByText(/Адрес или вариант изменился/)).toBeVisible();
       expect(checks).toBe(0);
@@ -520,7 +556,11 @@ for (const [provider, method] of [
         await click("Продолжить сверку");
         const result =
           action === "Повторить только чтение"
-            ? panel.getByText(/(Различаются|Отсутствуют) поля — исполнители/)
+            ? panel.getByText(
+                generic
+                  ? /Отсутствуют поля — assignee/
+                  : /(Различаются|Отсутствуют) поля — исполнители/
+              )
             : panel.getByRole("button", { name: "Повторить только чтение" });
         await expect(result).toBeVisible();
         await page.reload();
@@ -532,9 +572,11 @@ for (const [provider, method] of [
       await expect(panel.getByText("Запись подтверждена частично")).toBeVisible();
       await expect(panel.getByText(/Показана последняя сверка/)).toBeVisible();
       expect({ writes, checks, previews }).toEqual({ writes: 2, checks: 4, previews: 3 });
-      const capture = gitlab
-        ? process.env.KOSMORA_CAPTURE_GITLAB
-        : process.env.KOSMORA_CAPTURE_GITHUB;
+      const capture = generic
+        ? process.env.KOSMORA_CAPTURE_ORDER
+        : gitlab
+          ? process.env.KOSMORA_CAPTURE_GITLAB
+          : process.env.KOSMORA_CAPTURE_GITHUB;
       if (create && capture) {
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: 1100 });

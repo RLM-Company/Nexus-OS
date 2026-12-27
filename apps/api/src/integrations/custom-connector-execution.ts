@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { CapabilityGrant } from "@cosmora/contracts";
 import type { PolicyStore } from "@cosmora/db";
 import { GuardedToolRuntime } from "@cosmora/tool-runtime";
 import { accountOperation, providerAccount, parseAccount } from "./custom-connector-account.js";
+import { createdRecordId, recordId, sameRecord } from "./custom-connector-created-record.js";
 import {
   checkedGitlabIid,
   compareGitlabIssue,
@@ -20,6 +22,26 @@ import {
   githubMismatchFields
 } from "./custom-connector-github-issue.js";
 
+// An explicit per-operation grant bounds private API use. It cannot
+// establish extra policy conditions, file scopes or other scoped powers.
+export function supportsConnectorScope(caps: CapabilityGrant[]) {
+  const required = ["integration.private.use", "external.communicate", "workspace.write"];
+  return (
+    caps.length === required.length &&
+    required.every((id) =>
+      caps.some(
+        (entry) =>
+          entry.capability_id === id &&
+          !entry.scope.length &&
+          !entry.conditions.length &&
+          (entry.mode === "AUTONOMOUS" ||
+            entry.mode === "FULL" ||
+            (id === "integration.private.use" && entry.mode === "SCOPED"))
+      )
+    )
+  );
+}
+
 type Call = {
   revision: number;
   generation: string;
@@ -35,6 +57,8 @@ type Selection = {
   verifyBody?: string;
   snapshot?: boolean;
   issueCreation?: boolean;
+  recordCreation?: { numeric: boolean };
+  expectedRecord?: string | number;
   readAttempt?: number;
 };
 const requestKey = (id: string, request: string) => "custom:" + id + ":" + request;
@@ -91,14 +115,28 @@ export function compareReturnedFields(
 }
 
 type Check = ReturnType<typeof compareReturnedFields>;
-function readReceipt(status: number | null, url: string, checked: Check) {
+function readReceipt(status: number | null, url: string, checked: Check, verifiedBody?: string) {
   const missing = "missing" in checked ? checked.missing : undefined;
   const different = "different" in checked ? checked.different : undefined;
   const missingNames = githubMismatchFields(url, missing) ?? gitlabMismatchFields(url, missing);
   const differentNames =
     githubMismatchFields(url, different) ?? gitlabMismatchFields(url, different);
+  // Generic field names may contain private information. Persist only
+  // positions in the immutable selected request, never names or values.
+  const keys =
+    !missingNames && verifiedBody && (missing?.length || different?.length)
+      ? Object.keys(JSON.parse(verifiedBody) as Record<string, unknown>).sort()
+      : undefined;
   return {
     http_status: status,
+    ...(keys
+      ? {
+          field_positions: {
+            missing: (missing ?? []).map((key) => keys.indexOf(key)),
+            different: (different ?? []).map((key) => keys.indexOf(key))
+          }
+        }
+      : {}),
     external_effect_verified: false,
     readback: {
       state: checked.state,
@@ -116,8 +154,25 @@ function readReceipt(status: number | null, url: string, checked: Check) {
 type ReadReceipt = ReturnType<typeof readReceipt> & {
   github_fields?: { missing: string[]; different: string[] };
 };
-function restoredCheck(receipt: ReadReceipt) {
-  const fields = receipt.issue_fields ?? receipt.github_fields;
+function restoredCheck(receipt: ReadReceipt, verifiedBody?: string) {
+  const positions = receipt.field_positions;
+  const keys =
+    positions && verifiedBody
+      ? Object.keys(JSON.parse(verifiedBody) as Record<string, unknown>).sort()
+      : [];
+  const fields =
+    receipt.issue_fields ??
+    receipt.github_fields ??
+    (positions &&
+    keys.length &&
+    [...positions.missing, ...positions.different].every(
+      (i) => Number.isSafeInteger(i) && i >= 0 && i < keys.length
+    )
+      ? {
+          missing: positions.missing.map((i) => keys[i]!),
+          different: positions.different.map((i) => keys[i]!)
+        }
+      : undefined);
   return {
     status: "EXECUTED" as const,
     replayed: true,
@@ -205,19 +260,26 @@ export class CustomConnectorExecution {
     const result = saved.result;
     let github_issue_number: number | undefined;
     let gitlab_issue_iid: number | undefined;
+    let created_record_id: number | string | undefined;
     if (
       status === "SUCCEEDED" &&
       result &&
       typeof result === "object" &&
-      "sealed_issue" in result &&
-      typeof result.sealed_issue === "string" &&
+      ("sealed_issue" in result || "sealed_record" in result) &&
       "http_status" in result &&
       result.http_status === 201
     ) {
-      const current = this.grants.status(scope, id).grant;
+      const current = active;
+      const generic = "sealed_record" in result;
+      const envelope = generic ? result.sealed_record : result.sealed_issue;
       const gitlab = "issue_provider" in result && result.issue_provider === "GitLab";
       const operation = current?.operations.find((op) => saved.intent.object_ids.includes(op));
-      if (current && operation && saved.intent.object_ids.includes("grant:" + current.generation)) {
+      if (
+        typeof envelope === "string" &&
+        current &&
+        operation &&
+        saved.intent.object_ids.includes("grant:" + current.generation)
+      ) {
         try {
           const value = this.grants
             .recordVersion(
@@ -227,10 +289,14 @@ export class CustomConnectorExecution {
               current.generation,
               operation,
               selectionTag({ binding, variant }),
-              gitlab ? "gitlab-issue-iid" : "github-issue-number"
+              generic ? "created-record-id" : gitlab ? "gitlab-issue-iid" : "github-issue-number"
             )
-            .open(result.sealed_issue);
-          if (/^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))) {
+            .open(envelope);
+          if (generic) {
+            created_record_id = recordId(
+              JSON.parse(Buffer.from(value, "base64url").toString("utf8"))
+            );
+          } else if (/^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))) {
             if (gitlab) gitlab_issue_iid = Number(value);
             else github_issue_number = Number(value);
           }
@@ -244,6 +310,7 @@ export class CustomConnectorExecution {
       ...(check && "account" in check ? { account: check.account } : {}),
       ...(github_issue_number ? { github_issue_number } : {}),
       ...(gitlab_issue_iid ? { gitlab_issue_iid } : {}),
+      ...(created_record_id !== undefined ? { created_record_id } : {}),
       ...(this.approvalStatus(status, saved.confirmation_id) ?? { status })
     };
   }
@@ -304,7 +371,7 @@ export class CustomConnectorExecution {
       }
       const receipt = saved.result as ReadReceipt | null;
       if (!receipt?.readback) throw Error("CUSTOM_READBACK_UNAVAILABLE");
-      last = restoredCheck(receipt);
+      last = restoredCheck(receipt, choice.verifyBody);
       if (receipt.readback.state !== "unavailable") return { attempt, last };
     }
     throw Error("CUSTOM_GRANT_LIMIT");
@@ -610,6 +677,8 @@ export class CustomConnectorExecution {
       id: "integration.custom-http.call",
       requiresConfirmation: true,
       bindInputToIntent: true,
+      validateScopedExecution: (_input, verdict) =>
+        supportsConnectorScope(verdict.evaluated_capabilities),
       resolveCapabilities: () => [
         "integration.private.use",
         "external.communicate",
@@ -705,6 +774,11 @@ export class CustomConnectorExecution {
             external_effect_verified: false
           };
         if (verify) {
+          const record = requestedSelection?.expectedRecord;
+          if (record !== undefined && !sameRecord(result.status, result.body, record)) {
+            comparison = { state: "unavailable" };
+            return readReceipt(result.status, reviewed.plan.url, comparison);
+          }
           const checked = compareReturnedFields(
             verify,
             result.status,
@@ -712,7 +786,7 @@ export class CustomConnectorExecution {
             reviewed.plan.url
           );
           comparison = checked;
-          return readReceipt(result.status, reviewed.plan.url, checked);
+          return readReceipt(result.status, reviewed.plan.url, checked, verify);
         }
         transient = result.body;
         if (reviewed.plan.body && ["POST", "PATCH", "PUT"].includes(reviewed.plan.method))
@@ -722,6 +796,15 @@ export class CustomConnectorExecution {
             result.body,
             reviewed.plan.url
           );
+        const record =
+          selection?.recordCreation && reviewed.plan.method === "POST" && reviewed.plan.body
+            ? createdRecordId(
+                result.status,
+                result.body,
+                selection.recordCreation.numeric,
+                reviewed.plan.body
+              )
+            : undefined;
         const iid =
           selection?.issueCreation && reviewed.plan.method === "POST"
             ? checkedGitlabIid(reviewed.plan.url, result.status, result.body)
@@ -733,6 +816,21 @@ export class CustomConnectorExecution {
             : undefined);
         return {
           http_status: result.status,
+          ...(record !== undefined && selection
+            ? {
+                sealed_record: this.grants
+                  .recordVersion(
+                    scope,
+                    id,
+                    call.revision,
+                    call.generation,
+                    call.operation_id,
+                    selectionTag(selection),
+                    "created-record-id"
+                  )
+                  .seal(Buffer.from(JSON.stringify(record)).toString("base64url"))
+              }
+            : {}),
           ...(number && selection
             ? {
                 ...(iid ? { issue_provider: "GitLab" } : {}),
@@ -848,16 +946,20 @@ export class CustomConnectorExecution {
       if (verify)
         return {
           ...common,
-          ...restoredCheck(outcome.result as ReadReceipt),
+          ...restoredCheck(outcome.result as ReadReceipt, verify),
           replayed: outcome.replayed,
           ...(comparison ? { response_comparison: comparison } : {})
         };
       const receipt = outcome.result;
-      const created = requestedSelection?.issueCreation
-        ? this.decision(scope, id, call.request_id, requestedSelection.binding, call.generation)
-        : null;
+      const created =
+        requestedSelection?.issueCreation || requestedSelection?.recordCreation
+          ? this.decision(scope, id, call.request_id, requestedSelection.binding, call.generation)
+          : null;
       return {
         ...common,
+        ...(created && "created_record_id" in created && created.created_record_id !== undefined
+          ? { created_record_id: created.created_record_id }
+          : {}),
         ...(created && "gitlab_issue_iid" in created && created.gitlab_issue_iid
           ? { gitlab_issue_iid: created.gitlab_issue_iid }
           : {}),
@@ -865,8 +967,14 @@ export class CustomConnectorExecution {
           ? { github_issue_number: created.github_issue_number }
           : {}),
         receipt:
-          receipt && typeof receipt === "object" && "sealed_issue" in receipt
-            ? Object.fromEntries(Object.entries(receipt).filter(([key]) => key !== "sealed_issue"))
+          receipt &&
+          typeof receipt === "object" &&
+          ("sealed_issue" in receipt || "sealed_record" in receipt)
+            ? Object.fromEntries(
+                Object.entries(receipt).filter(
+                  ([key]) => key !== "sealed_issue" && key !== "sealed_record"
+                )
+              )
             : receipt,
         replayed: outcome.replayed,
         ...(outcome.replayed

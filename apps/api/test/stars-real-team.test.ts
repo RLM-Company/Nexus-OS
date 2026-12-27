@@ -27,6 +27,10 @@ import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
 import { createStarsProposalGuard } from "../src/integrations/custom-connector-stars-guard.js";
 import { CustomConnectorModeStore } from "../src/integrations/custom-connector-mode-store.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
+import { CustomConnectorGrantStore } from "../src/integrations/custom-connector-grant-store.js";
+import { CustomCredentialCipher } from "../src/integrations/custom-connector-credentials.js";
+import { CustomConnectorHandoff } from "../src/integrations/custom-connector-handoff.js";
+import { CustomConnectorExecution } from "../src/integrations/custom-connector-execution.js";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { integrationArgumentHash } from "../src/integration-request-key.js";
 import { validateAgentDelegation } from "@cosmora/policy-engine";
@@ -135,27 +139,30 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const scope = { projectId: projA, ownerId: owner };
     const connectors = new CustomConnectorStore(db.sqlite);
     const customModes = new CustomConnectorModeStore(db.sqlite, connectors);
+    const requestBody = {
+      required: true,
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["quantity"],
+            properties: { quantity: { type: "integer" } }
+          }
+        }
+      }
+    };
     const source = {
       connectorId: "orders",
       baseUrl: "https://api.example.com",
       document: JSON.stringify({
         openapi: "3.0.3",
         paths: {
-          "/orders/A1": {
-            patch: {
-              requestBody: {
-                required: true,
-                content: {
-                  "application/json": {
-                    schema: {
-                      type: "object",
-                      additionalProperties: false,
-                      required: ["quantity"],
-                      properties: { quantity: { type: "integer" } }
-                    }
-                  }
-                }
-              }
+          "/orders/A1": { patch: { requestBody } },
+          "/orders": { post: { requestBody } },
+          "/orders/{id}": {
+            get: {
+              parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }]
             }
           }
         }
@@ -163,13 +170,13 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     };
     const draft = compileCustomConnectorDraft(source);
     connectors.save(scope, source, 0, draft.draft_sha256);
-    const allowProposal = (workId: string) =>
+    const allowProposal = (workId: string, method = "PATCH") =>
       customModes.configure(scope, "orders", {
         mode: "stars",
         subject_id: workId,
         revision: 1,
         draft_sha256: draft.draft_sha256,
-        operations: [draft.operations[0]!.id],
+        operations: [draft.operations.find((op) => op.method === method)!.id],
         expected_generation: null,
         lifetime_seconds: 600
       });
@@ -753,7 +760,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         .find((node) => node.status === "running")
         ?.attempts.at(-1)?.work_id;
       expect(child).toBeTruthy();
-      if (step === 0) allowProposal(child!);
+      if (step === 0) allowProposal(child!, "POST");
       await coordinator.execute(child!, owner);
       coordinator.dag.reconcileAll();
     }
@@ -785,6 +792,91 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       { plan: { body: '{"quantity":5}' }, alternative_plan: { body: '{"quantity":8}' } }
     ]);
     expect(missionCalls).not.toContain("case-owner");
+    // The critic approved the unmodified proposal. Only the owner can select
+    // one branch and independently approve its read-back on the same grant.
+    const grants = new CustomConnectorGrantStore(
+      db.sqlite,
+      connectors,
+      new CustomCredentialCipher(Buffer.alloc(32, 3))
+    );
+    const grant = grants.connect(scope, "orders", {
+      revision: 1,
+      draft_sha256: draft.draft_sha256,
+      operations: draft.operations.filter((op) => op.method !== "PATCH").map((op) => op.id),
+      credential: null,
+      lifetime_seconds: 600,
+      max_calls: 3
+    }).grant!;
+    const external: string[] = [];
+    const exec = new CustomConnectorExecution(
+      grants,
+      policy,
+      () => false,
+      async (input) => {
+        input.assertActive();
+        external.push(input.plan.method + " " + input.plan.url);
+        if (input.plan.method === "POST") {
+          expect(input.plan.body).toBe('{"quantity":8}');
+          return { status: 201, body: { id: "ORD-37", url: "https://wrong.example/untrusted" } };
+        }
+        return {
+          status: 200,
+          body: { id: external.length === 2 ? "ORD-38" : "ORD-37", quantity: 8 }
+        };
+      }
+    );
+    const bridge = new CustomConnectorHandoff(customModes, exec, guardProposal);
+    const orderKey = [
+      scope,
+      authorized.generation,
+      authorized.proposal_id,
+      grant.generation
+    ] as const;
+    const approveExternal = (value: unknown) => {
+      expect(value).toMatchObject({ status: "WAITING_CONFIRMATION" });
+      const { confirmation_id } = value as { confirmation_id: string };
+      const challenge = policy.getConfirmation(confirmation_id)!;
+      expect(
+        policy.decideConfirmation({
+          confirmationId: confirmation_id,
+          challengeNonce: challenge.challenge_nonce,
+          decision: "approve",
+          decidedBy: owner,
+          approvalMethod: "session",
+          decidedAt: new Date().toISOString()
+        }).status
+      ).toBe("APPROVED");
+    };
+    const selected = bridge.preview(...orderKey, "alternative");
+    const sendOrder = () =>
+      bridge.invoke(...orderKey, selected.reviewed_plan_sha256, () => {}, "alternative");
+    approveExternal(await sendOrder());
+    expect(external).toEqual([]);
+    const sent = await sendOrder();
+    expect(sent).toMatchObject({ created_record_id: "ORD-37" });
+    expect(JSON.stringify(sent)).not.toContain("sealed_record");
+    const stored = JSON.stringify(
+      policy.getOperation(projA, "custom:orders:" + authorized.proposal_id)
+    );
+    expect(stored).toContain("sealed_record");
+    expect(stored).not.toContain("ORD-37");
+    expect(bridge.review(scope, authorized.generation, authorized.proposal_id)).toMatchObject({
+      decision: { variant: "alternative", created_record_id: "ORD-37" }
+    });
+    const getOrder = "GET https://api.example.com/orders/ORD-37";
+    for (const state of ["unavailable", "matching"]) {
+      const preview = bridge.previewReadback(...orderKey);
+      const check = () => bridge.verify(...orderKey, preview.reviewed_plan_sha256, () => {});
+      approveExternal(await check());
+      expect(await check()).toMatchObject({ response_comparison: { state } });
+    }
+    expect(await sendOrder()).toMatchObject({ replayed: true, created_record_id: "ORD-37" });
+    expect(external).toEqual(["POST https://api.example.com/orders", getOrder, getOrder]);
+    grants.revoke(scope, "orders", grant.generation);
+    const revoked = bridge.review(scope, authorized.generation, authorized.proposal_id);
+    expect(revoked).toMatchObject({ decision: { variant: "alternative" } });
+    expect(revoked).not.toHaveProperty("decision.created_record_id");
+    expect(() => bridge.previewReadback(...orderKey)).toThrow();
     const receiptUrl = first.base + "/execution/accept";
     const receipt = await post(app, receiptUrl, { expected_version: final.version });
     expect(receipt.statusCode, receipt.body).toBe(200);

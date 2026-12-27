@@ -333,7 +333,8 @@ it("hides expired snapshot confirmation IDs on refresh and resubmission", async 
 it.each(readbackScenarios)(
   "reconciles an order through an independent approved GET (%s)",
   async (scenario) => {
-    const { post, choice, approve, calls, read, revoke, admitted } = await orderFixture(scenario);
+    const { post, review, choice, approve, calls, read, revoke, admitted } =
+      await orderFixture(scenario);
     if (scenario === "write-only") expect((await post("/snapshot-preview")).statusCode).toBe(409);
     const { reviewed_plan_sha256 } = (await post("/execution-preview", choice)).json<{
       reviewed_plan_sha256: string;
@@ -380,9 +381,17 @@ it.each(readbackScenarios)(
       receipt: { readback: { state } }
     });
     expect(confirmed.body).not.toContain("case-owner");
+    if (scenario === "ignored") {
+      expect((await review()).json()).toMatchObject({
+        readback: { response_comparison: { state: "partial", missing: ["assignee"] } }
+      });
+    }
     expect((await check()).json()).toMatchObject({
       status: "EXECUTED",
       replayed: true,
+      ...(scenario === "ignored"
+        ? { response_comparison: { state: "partial", missing: ["assignee"] } }
+        : {}),
       receipt: { readback: { state } }
     });
     expect((await send()).json()).toMatchObject({

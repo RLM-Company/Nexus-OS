@@ -68,6 +68,7 @@ export type Review = {
   decision?: {
     account?: Account;
     gitlab_issue_iid?: number;
+    created_record_id?: number | string;
     github_issue_number?: number;
     variant: Variant | "single";
     status:
@@ -101,6 +102,7 @@ type Preview = {
   proposal_generation: string;
 };
 type Outcome = {
+  created_record_id?: number | string;
   gitlab_issue_iid?: number;
   github_issue_number?: number;
   response_comparison?: {
@@ -686,7 +688,19 @@ export function ProposalHandoff({
   const issue =
     githubIssue(chosen, outcome?.github_issue_number) ??
     gitlabIssue(chosen, outcome?.gitlab_issue_iid);
-  const readUrl = chosen?.method === "POST" ? issue?.api : chosen?.url;
+  const recordId = outcome?.created_record_id;
+  const hasRecord =
+    chosen?.method === "POST" &&
+    !service &&
+    !!proposal.readback_operation_id &&
+    ((typeof recordId === "number" && Number.isSafeInteger(recordId) && recordId >= 0) ||
+      (typeof recordId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(recordId)));
+  const readUrl =
+    chosen?.method === "POST"
+      ? hasRecord
+        ? chosen.url + "/" + String(recordId)
+        : issue?.api
+      : chosen?.url;
   const fields = (keys?: string[]) =>
     keys
       ?.map((key) => {
@@ -906,15 +920,24 @@ export function ProposalHandoff({
   const needsVersion = !!snapshot && !snapshot.version_available;
   const canProtect = proposal.readback_operation_id && chosen?.method !== "POST";
   const showIssue = issue && terminal && !["DENIED", "PAUSED"].includes(outcome?.status ?? "");
+  const showRecord = hasRecord && ["SUCCEEDED", "EXECUTED"].includes(outcome?.status ?? "");
+  const noRecord =
+    chosen?.method === "POST" &&
+    proposal.readback_operation_id &&
+    !readUrl &&
+    ["SUCCEEDED", "EXECUTED"].includes(outcome?.status ?? "");
+  const showResult = showIssue || showRecord || noRecord;
   const versionConflict = outcome?.status === "VERSION_CONFLICT";
   return (
     <section className={styles.panel} aria-label="Подтверждённое исполнение предложения">
       <h3>
-        {showIssue
-          ? "Результат операции в " + issue.provider
-          : proposal.alternative_plan
-            ? "Два варианта изменения"
-            : "Передать предложение на исполнение"}
+        {showRecord || noRecord
+          ? "Результат операции"
+          : showIssue
+            ? "Результат операции в " + issue.provider
+            : proposal.alternative_plan
+              ? "Два варианта изменения"
+              : "Передать предложение на исполнение"}
       </h3>
       {account ? (
         <VerifiedAccount account={account} />
@@ -935,7 +958,7 @@ export function ProposalHandoff({
           }}
         />
       )}
-      {!showIssue &&
+      {!showResult &&
         (proposal.alternative_plan ? (
           <p>Для отправки нужен доступ к этой операции и подтверждение владельца.</p>
         ) : (
@@ -1022,7 +1045,7 @@ export function ProposalHandoff({
           предложение.
         </p>
       )}
-      {!showIssue && (
+      {!showResult && (
         <button
           type="button"
           disabled={
@@ -1037,7 +1060,7 @@ export function ProposalHandoff({
           Проверить внешний план
         </button>
       )}
-      {preview && !versionConflict && !showIssue && (
+      {preview && !versionConflict && !showResult && (
         <>
           <pre>{JSON.stringify(preview.plan, null, 2)}</pre>
           <label>
@@ -1091,7 +1114,14 @@ export function ProposalHandoff({
           )}
         </p>
       )}
-      {outcome?.status === "SUCCEEDED" && !readResult && (
+      {showRecord && <p className={styles.target}>ID записи · {recordId}</p>}
+      {noRecord && (
+        <p role="alert">
+          Нет проверенного номера для сверки. Проверьте запись в сервисе вручную. Повторной отправки
+          не будет.
+        </p>
+      )}
+      {!noRecord && outcome?.status === "SUCCEEDED" && !readResult && (
         <p role="status">
           Запрос уже отправлен. Проверьте результат в сервисе. Повторной отправки не будет.
         </p>
@@ -1211,12 +1241,17 @@ export function ProposalHandoff({
           )}
         </section>
       )}
-      {outcome && terminal && outcome.status !== "SUCCEEDED" && !versionConflict && !issue && (
-        <details open={!proposal.alternative_plan}>
-          <summary>Данные операции</summary>
-          <pre>{JSON.stringify(outcome, null, 2)}</pre>
-        </details>
-      )}
+      {outcome &&
+        terminal &&
+        outcome.status !== "SUCCEEDED" &&
+        !versionConflict &&
+        !issue &&
+        !showResult && (
+          <details open={!proposal.alternative_plan}>
+            <summary>Данные операции</summary>
+            <pre>{JSON.stringify(outcome, null, 2)}</pre>
+          </details>
+        )}
       <p role="status">{notice}</p>
     </section>
   );
