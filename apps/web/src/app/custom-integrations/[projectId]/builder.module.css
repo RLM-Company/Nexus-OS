@@ -1,6 +1,33 @@
 .operationCount {
   display: inline-block;
 }
+.orderPanel {
+  border-color: color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 1rem;
+  line-height: 1.5;
+}
+.orderPanel :is(h2, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.orderPanel code {
+  display: block;
+  padding-block: 0.4rem;
+  font: 0.875rem/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.orderPanel progress {
+  accent-color: #7885e9;
+  width: 100%;
+}
+.orderActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.orderActions button {
+  max-width: 100%;
+}
 .picker,
 .actionOption {
   min-width: 0;

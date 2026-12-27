@@ -1,0 +1,353 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import type { Draft } from "./compatibility";
+import { verifiedOrder, type ReadyFile } from "./order-download";
+import styles from "./builder.module.css";
+
+type FileEntry = ReadyFile & {
+  received: number;
+  order_id: string | null;
+  line_count: number | null;
+  total_kopecks: number | null;
+};
+type Feed = {
+  feed_id: string;
+  revision: number;
+  expires_at: number;
+  expired: boolean;
+  stopped: boolean;
+};
+type Inbox = { feed: Feed | null; files: FileEntry[] };
+async function call<T>(
+  path: string,
+  signal: AbortSignal,
+  method = "GET",
+  body?: unknown
+): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    signal,
+    redirect: "error",
+    cache: "no-store",
+    headers: {
+      ...(method !== "GET" ? { "x-kosmora-integration-consent": "explicit" } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {})
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  if (!response.ok) throw Error(String(response.status));
+  const value = (await response.json()) as T;
+  signal.throwIfAborted();
+  return value;
+}
+function Secret({ secret, clear }: { secret: string; clear: () => void }) {
+  const [reveal, setReveal] = useState(false);
+  const [message, setMessage] = useState("");
+  return (
+    <div className={styles.picker}>
+      <label>
+        Ключ магазина
+        <input
+          type={reveal ? "text" : "password"}
+          autoComplete="off"
+          readOnly
+          value={secret}
+          spellCheck={false}
+        />
+      </label>
+      <p>
+        Скопируйте ключ на стороне магазина. Через минуту он исчезнет. Если потеряете ключ,
+        потребуется новый канал.
+      </p>
+      <div className={styles.orderActions}>
+        <button type="button" onClick={() => setReveal(!reveal)}>
+          {reveal ? "Скрыть" : "Показать"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const manual = () => setMessage("Откройте и скопируйте ключ вручную.");
+            if (!navigator.clipboard) return manual();
+            void navigator.clipboard
+              .writeText(secret)
+              .then(() => setMessage("Ключ скопирован."), manual);
+          }}
+        >
+          Скопировать ключ
+        </button>
+        <button type="button" onClick={clear}>
+          Ключ сохранён
+        </button>
+      </div>
+      {message && <p role="status">{message}</p>}
+    </div>
+  );
+}
+export function OrderInboxPanel({
+  projectId,
+  draft,
+  revision
+}: {
+  projectId: string;
+  draft: Draft;
+  revision: number;
+}) {
+  const base =
+    "/api/v1/projects/" +
+    encodeURIComponent(projectId) +
+    "/integrations/custom/" +
+    encodeURIComponent(draft.connector_id) +
+    "/order-inbox";
+  const list = base + "?revision=" + revision;
+  const [inbox, setInbox] = useState<Inbox | null>(null);
+  const [credential, setCredential] = useState<{ feed_id: string; secret: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [checked, setChecked] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  const feed = inbox?.feed;
+  const receiver = feed
+    ? window.location.origin + "/api/v1/integrations/order-events/" + feed.feed_id
+    : "";
+  const reload = async (signal: AbortSignal) => {
+    const state = await call<Inbox>(list, signal);
+    setInbox(state);
+    setCredential((prev) => (prev?.feed_id === state.feed?.feed_id ? prev : null));
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void call<Inbox>(list, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setInbox(result);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setError("Для доступа к входящим заказам войдите с MFA и обновите список.");
+      });
+    return () => {
+      controller.abort();
+      active.current?.abort();
+    };
+  }, [list]);
+  useEffect(() => {
+    if (!credential) return;
+    const timer = setTimeout(() => setCredential(null), 60000);
+    const hide = () => setCredential(null);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pagehide", hide);
+    };
+  }, [credential]);
+  async function run(action: (signal: AbortSignal) => Promise<void>) {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setChecked(false);
+    try {
+      await action(controller.signal);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      const status = cause instanceof Error ? cause.message : "";
+      if (status === "401" || status === "403" || status === "404") {
+        setCredential(null);
+        setInbox(null);
+      }
+      setError(
+        status === "401" || status === "403"
+          ? "Проверьте вход с MFA и обновите список."
+          : status === "ORDER_DOWNLOAD"
+            ? "Файл не прошёл проверку источника, размера, типа или контрольной суммы. Скачивание отменено."
+            : status === "409" || status === "404"
+              ? "Подключение изменилось или приём остановлен. Обновите список."
+              : "Не удалось подтвердить результат. Обновите список перед следующим действием."
+      );
+    } finally {
+      active.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  function enable() {
+    if (!checked || !inbox || feed) return;
+    void run(async (signal) => {
+      // If the creation response is lost, require a read before offering another write.
+      setInbox(null);
+      const created = await call<Feed & { secret: string }>(base, signal, "POST", {
+        revision,
+        draft_sha256: draft.draft_sha256
+      });
+      setInbox({
+        feed: {
+          feed_id: created.feed_id,
+          revision,
+          expires_at: created.expires_at,
+          expired: false,
+          stopped: false
+        },
+        files: []
+      });
+      setCredential({ feed_id: created.feed_id, secret: created.secret });
+    });
+  }
+  function download(file: FileEntry) {
+    if (!feed || feed.feed_id !== file.feed_id) return;
+    void run(async (signal) => {
+      const response = await fetch(
+        base + "/" + feed.feed_id + "/files/" + encodeURIComponent(file.file_id),
+        { signal, cache: "no-store", redirect: "error" }
+      );
+      const data = await verifiedOrder(response, draft.base_url, file);
+      signal.throwIfAborted();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(data);
+      link.download = "order-" + file.file_id + ".json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      setNotice("Источник, размер, тип и SHA-256 совпали. Файл передан браузеру.");
+    });
+  }
+  return (
+    <section className={styles.panel + " " + styles.orderPanel} aria-label="Входящие заказы">
+      <h2>Входящие заказы</h2>
+      <p>Магазин · {draft.base_url}</p>
+      {inbox && !feed && (
+        <>
+          <p>
+            Принимайте подписанные файлы JSON до 256 КиБ. Магазин сможет передавать заказы в этот
+            проект в течение суток. Доступа к другим данным он не получит.
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={busy}
+              onChange={(e) => setChecked(e.target.checked)}
+            />
+            Разрешаю приём заказов на 24 часа
+          </label>
+          <button
+            type="button"
+            className={styles.primary}
+            onClick={enable}
+            disabled={busy || !checked}
+          >
+            Создать канал
+          </button>
+        </>
+      )}
+      {inbox && feed && (
+        <>
+          <p>
+            {feed.expired
+              ? "Время приёма истекло."
+              : feed.stopped
+                ? "Приём приостановлен."
+                : "Приём до " + new Date(feed.expires_at).toLocaleString("ru-RU")}
+          </p>
+          <details open={!!credential}>
+            <summary>Адрес для магазина</summary>
+            <code>{receiver}</code>
+          </details>
+          {credential && credential.feed_id === feed.feed_id && (
+            <Secret secret={credential.secret} clear={() => setCredential(null)} />
+          )}
+          {inbox.files.length === 0 && <p>Пока нет заказов. После отправки обновите список.</p>}
+          {inbox.files.map((file) => (
+            <div key={file.file_id} className={styles.picker}>
+              {file.state === "ready" && file.total_kopecks !== null ? (
+                <>
+                  <strong>
+                    Заказ {file.order_id} ·{" "}
+                    {(file.total_kopecks / 100).toLocaleString("ru-RU", {
+                      style: "currency",
+                      currency: "RUB"
+                    })}
+                  </strong>
+                  <p>
+                    Позиций — {file.line_count}. Проверено {file.size_bytes} байт.
+                  </p>
+                  <details>
+                    <summary>Контрольная сумма SHA-256</summary>
+                    <code>{file.sha256}</code>
+                  </details>
+                  <button type="button" disabled={busy} onClick={() => download(file)}>
+                    Скачать JSON
+                  </button>
+                </>
+              ) : file.state === "cancelled" ? (
+                <span>Передача отменена · {file.file_id.slice(0, 8)}</span>
+              ) : (
+                <>
+                  <strong>
+                    Получено {file.received} из {file.size_bytes} байт
+                  </strong>
+                  <progress
+                    aria-label="Загрузка заказа"
+                    max={file.size_bytes}
+                    value={file.received}
+                  />
+                  <p>Магазин может продолжить передачу с сохранённой позиции.</p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (!window.confirm("Отменить передачу и удалить полученную часть заказа?"))
+                        return;
+                      void run(async (signal) => {
+                        await call(
+                          base + "/" + feed.feed_id + "/files/" + encodeURIComponent(file.file_id),
+                          signal,
+                          "DELETE"
+                        );
+                        await reload(signal);
+                      });
+                    }}
+                  >
+                    Отменить передачу
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+          <p>
+            Перед отзывом канала или заменой подключения скачайте заказы. Эти действия удалят файлы
+            из канала.
+          </p>
+        </>
+      )}
+      <div className={styles.orderActions}>
+        <button
+          type="button"
+          disabled={busy || (!inbox && !error)}
+          onClick={() => void run(reload)}
+        >
+          Обновить заказы
+        </button>
+        {feed && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm("Отозвать канал и удалить все его файлы, включая незавершённые?"))
+                return;
+              setCredential(null);
+              void run(async (signal) => {
+                await call(base + "/" + feed.feed_id, signal, "DELETE");
+                setInbox({ feed: null, files: [] });
+                setNotice("Канал отозван, файлы удалены.");
+              });
+            }}
+          >
+            Отозвать канал
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </section>
+  );
+}

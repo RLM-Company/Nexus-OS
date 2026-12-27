@@ -1,4 +1,9 @@
 import type { CustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
+import {
+  orderReceiver,
+  registerOrderRoutes
+} from "./integrations/custom-connector-orders-routes.js";
+import type { OrderInbox } from "./integrations/custom-connector-orders.js";
 import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
@@ -324,6 +329,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  orderInbox?: OrderInbox;
   customConnectorCatalog?: CustomConnectorCatalog;
   customConnectorBuilder?: CustomConnectorBuilder;
   customConnectorModeStore?: CustomConnectorModeStore;
@@ -875,6 +881,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       return;
     if (request.method === "POST" && dependencies.payStore && path === "/api/v1/pay/relay") return;
     // Signed inbound webhook deliveries authenticate with HMAC inside the route.
+    if (dependencies.orderInbox && request.method === "POST" && orderReceiver.test(request.url))
+      return;
     if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
       return;
     if (
@@ -1048,6 +1056,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       draft_library: Boolean(dependencies.customConnectorStore),
       ai_builder: Boolean(dependencies.customConnectorBuilder),
       proposal_modes: Boolean(dependencies.customConnectorModeStore),
+      ...(dependencies.orderInbox ? { order_inbox: true } : {}),
       http: Boolean(dependencies.customConnectorRuntime),
       oauth: Boolean(dependencies.customConnectorRuntime?.oauth),
       mcp: Boolean(dependencies.customMcpRuntime),
@@ -1081,6 +1090,19 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     if (dependencies.config.nodeEnv === "production")
       assertCustomOwnerSession(identityFor(request), dependencies.identityStore);
   };
+  if (dependencies.orderInbox)
+    registerOrderRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
+      },
+      dependencies.orderInbox
+    );
   if (dependencies.customConnectorModeStore)
     registerCustomConnectorModeRoutes(
       app,

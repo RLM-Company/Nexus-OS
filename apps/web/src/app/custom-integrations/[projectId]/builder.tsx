@@ -10,6 +10,7 @@ import { ModeProposals } from "./mode-proposals";
 import { ConnectorGrant } from "./execution";
 import { Compatibility, saveBlocker, type Draft, type Preview } from "./compatibility";
 import { RevisionChanges } from "./revision-changes";
+import { OrderInboxPanel } from "./order-inbox";
 
 type Item = {
   connector_id: string;
@@ -58,6 +59,7 @@ export function ConnectorBuilder({
   const path = "/api/v1/projects/" + encodeURIComponent(projectId) + "/integrations/custom";
   const [items, setItems] = useState<Item[] | null>(null);
   const [http, setHttp] = useState<boolean | null>(null);
+  const [ordersEnabled, setOrdersEnabled] = useState(false);
   const [available, setAvailable] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
@@ -88,11 +90,12 @@ export function ConnectorBuilder({
         if (!controller.signal.aborted)
           setMessage("Библиотека недоступна. Проверьте проект и права доступа.");
       });
-    void json<{ wiring?: { http?: boolean } }>(
+    void json<{ wiring?: { http?: boolean; order_inbox?: boolean } }>(
       "/api/v1/integrations/custom-readiness",
       controller.signal
     )
       .then((result) => {
+        if (!controller.signal.aborted) setOrdersEnabled(result.wiring?.order_inbox === true);
         if (!controller.signal.aborted && typeof result.wiring?.http === "boolean")
           setHttp(result.wiring.http);
       })
@@ -612,6 +615,14 @@ export function ConnectorBuilder({
             </p>
           )}
           <RevisionChanges preview={preview} />
+          {ordersEnabled &&
+            preview.previous &&
+            preview.previous.draft_sha256 !== preview.draft.draft_sha256 && (
+              <p>
+                Если для этой версии открыт приём заказов, перед заменой скачайте файлы. Смена
+                версии удалит канал и его содержимое.
+              </p>
+            )}
           <Compatibility draft={preview.draft} evidence={preview.evidence} />
           <label>
             <input
@@ -697,7 +708,12 @@ export function ConnectorBuilder({
               type="button"
               disabled={busy || item.state === "revoked"}
               onClick={() => {
-                if (!window.confirm("Отозвать черновик и связанный доступ?")) return;
+                if (
+                  !window.confirm(
+                    "Отозвать черновик и связанный доступ? Если подключён канал заказов, его файлы будут удалены."
+                  )
+                )
+                  return;
                 void run(async (signal) => {
                   await json(
                     path + "/" + encodeURIComponent(item.connector_id) + "/revoke",
@@ -724,6 +740,14 @@ export function ConnectorBuilder({
           </details>
         )}
       </section>
+      {ordersEnabled && saved?.state === "draft" && (
+        <OrderInboxPanel
+          key={projectId + ":" + saved.draft.connector_id + ":" + String(saved.revision)}
+          projectId={projectId}
+          draft={saved.draft}
+          revision={saved.revision}
+        />
+      )}
       {saved && http !== false && (
         <ConnectorGrant
           key={saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state}
