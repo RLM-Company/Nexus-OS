@@ -3,6 +3,7 @@
 import { OrbitSelect } from "./ui/orbit-select";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { ServiceWriteJournal } from "./service-write-journal";
+import { MailMeeting } from "./mail-meeting";
 import { McpToolRunner } from "./mcp-tool-runner";
 import { readTemplate, lastRead } from "./integration-directory";
 import styles from "./integration-tools.module.css";
@@ -90,6 +91,12 @@ export function ServiceIntegrations({
       aria-label="Подключения сервисов проекта"
     >
       <h3>Сервисы проекта</h3>
+      {status &&
+        !status.stopped &&
+        status.services.some((s) => s.id === "gmail" && s.account?.state === "connected") &&
+        status.services.some(
+          (s) => s.id === "google-calendar" && s.account?.state === "connected"
+        ) && <MailMeeting key={project} project={project} />}
       {preferredTemplate && (
         <p>
           <strong>{preferredTemplate.name}</strong> · {preferredTemplate.access}.{" "}

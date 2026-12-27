@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { Type } from "typebox";
 import { connectorToolId, type ConnectorRegistry } from "@cosmora/tool-runtime";
@@ -36,7 +37,6 @@ export function registerServiceIntegrationRoutes(
       Boolean(projects?.getProject(scope.projectId, scope.ownerId)) &&
       !stopped(scope.projectId, scope.ownerId)
   );
-  registerServiceOAuthRoutes(app, accounts, dependencies);
   const connectionFor = (ownerId: string, projectId: string, service: string) => {
     if (stopped(projectId, ownerId)) return;
     const scope = { ownerId, projectId, service: service as ServiceId };
@@ -52,9 +52,23 @@ export function registerServiceIntegrationRoutes(
         if (!accounts && !connections.some((connection) => connection.service === descriptor.id))
           continue;
         registry.bindTransport(connectorToolId(descriptor.id, operation.id), {
+          // Only the internal mail workflow can supply this callback. It enforces
+          // owner/project, the current Google grant and fixed read endpoints.
+          validateScopedExecution: (input, verdict) =>
+            (descriptor.id === "gmail" || descriptor.id === "google-calendar") &&
+            typeof (input as { receivePrivateRead?: unknown })?.receivePrivateRead === "function" &&
+            verdict.evaluated_capabilities.every(
+              (entry) =>
+                entry.mode !== "SCOPED" || (!entry.scope.length && !entry.conditions.length)
+            ),
           async execute(input, context) {
             const connection = connectionFor(context.actorId, context.projectId, descriptor.id);
-            const envelope = input as { revision: string; arguments: unknown; chat?: boolean };
+            const envelope = input as {
+              revision: string;
+              arguments: unknown;
+              chat?: boolean;
+              receivePrivateRead?: (value: unknown) => void;
+            };
             if (
               !connection ||
               connection.revision !== envelope.revision ||
@@ -70,6 +84,11 @@ export function registerServiceIntegrationRoutes(
               throw Error("SERVICE_UNAVAILABLE");
             const result = await connection.execute(operation.id, envelope.arguments);
             if (stopped(context.projectId, connection.ownerId)) throw Error("SERVICE_STOPPED");
+            if (envelope.receivePrivateRead) {
+              // Koswork only persists the encrypted brief. The shared policy log gets a receipt.
+              envelope.receivePrivateRead(result);
+              return { private_read: true };
+            }
             return result;
           }
         });
@@ -82,7 +101,8 @@ export function registerServiceIntegrationRoutes(
     operation: string,
     args: Record<string, unknown>,
     requestId: string,
-    chat = false
+    chat = false,
+    receivePrivateRead?: (value: unknown) => void
   ) => {
     const current = () =>
       connectionFor(ownerId, projectId, connection.service)?.revision === connection.revision &&
@@ -104,7 +124,12 @@ export function registerServiceIntegrationRoutes(
       ],
       purpose: `Read connected ${connection.service} ${operation}`,
       idempotencyKey: `service:${connection.service}:${operation}:${requestId}`,
-      input: { revision: connection.revision, arguments: args, chat }
+      input: {
+        revision: connection.revision,
+        arguments: args,
+        chat,
+        ...(receivePrivateRead ? { receivePrivateRead } : {})
+      }
     });
     if (!current()) throw Error("SERVICE_CONNECTION_CHANGED");
     if (outcome.status === "EXECUTED" && !outcome.replayed) {
@@ -116,6 +141,77 @@ export function registerServiceIntegrationRoutes(
     }
     return outcome;
   };
+  registerServiceOAuthRoutes(
+    app,
+    accounts,
+    dependencies,
+    async ({ ownerId, projectId }, stage, steps) => {
+      if (!accounts) throw Error("SERVICE_RECONNECT_REQUIRED");
+      const batch = steps.map(({ service, operation, args }) => {
+        const connection = accounts.connection({ ownerId, projectId, service });
+        if (!connection) throw Error("SERVICE_RECONNECT_REQUIRED");
+        return { connection, operation, args };
+      });
+      // Bind each single-use approval to both accounts and the exact batch. Never reuse
+      // succeeded reads across previews or dispatches, including a retry after a conflict.
+      const prefix =
+        "meeting:" +
+        integrationArgumentHash([
+          ownerId,
+          projectId,
+          stage,
+          steps,
+          batch.map((item) => item.connection.revision)
+        ]) +
+        ":";
+      const pending = accounts.store.db.prepare(
+        `SELECT p.idempotency_key AS key, p.status
+         FROM policy_operations p JOIN confirmation_requests c ON c.confirmation_id=p.confirmation_id
+         WHERE p.project_id=? AND p.actor_id=? AND p.idempotency_key GLOB ?
+           AND p.status IN ('WAITING_CONFIRMATION','READY') AND c.status IN ('PENDING','APPROVED')
+           AND c.expires_at > ? ORDER BY p.created_at DESC LIMIT 1`
+      );
+      const at = new Date().toISOString();
+      const reads = batch.map(({ connection, operation, args }) => {
+        const base = "service:" + connection.service + ":" + operation + ":";
+        const row = pending.get(projectId, ownerId, base + prefix + "*", at);
+        return {
+          connection,
+          operation,
+          args,
+          waiting: row?.status === "WAITING_CONFIRMATION",
+          key: row ? String(row.key).slice(base.length) : prefix + randomUUID()
+        };
+      });
+      // Don't spend a ready permission while the other read still awaits a decision.
+      if (reads.some((r) => r.waiting)) throw Error("SERVICE_READ_WAITING");
+      const results = await Promise.allSettled(
+        reads.map(async ({ connection, operation, args, key }) => {
+          let observation: unknown;
+          const result = await invoke(
+            ownerId,
+            projectId,
+            connection,
+            operation,
+            args,
+            key,
+            false,
+            (data) => {
+              observation = data;
+            }
+          );
+          if (result.status === "WAITING_CONFIRMATION") throw Error("SERVICE_READ_WAITING");
+          if (result.status !== "EXECUTED" || result.replayed || observation === undefined)
+            throw Error("SERVICE_READ_NOT_APPROVED");
+          return observation;
+        })
+      );
+      return results.map((r) => {
+        if (r.status === "rejected") throw r.reason;
+        return r.value;
+      });
+    }
+  );
   const params = Type.Object({ projectId: Type.String({ minLength: 1, maxLength: 128 }) });
   app.get<{ Params: { projectId: string } }>(path, { schema: { params } }, (request, reply) => {
     reply.header("Cache-Control", "private, no-store");

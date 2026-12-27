@@ -79,6 +79,7 @@ import {
 import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
+import { MailMeeting } from "./mail-meeting";
 import { ChatWorkProgress } from "./chat-work-progress";
 import {
   applyLiveDelta,
@@ -3596,6 +3597,7 @@ export default function Home() {
 
         {activeProject && projectView === "plan" && (
           <div className="project-context view-panel" role="tabpanel" aria-label="План">
+            <MailMeeting project={activeProject.id} key={"mail-" + activeProject.id} />
             <ManagerWorkPanel
               key={activeProject.id}
               projectId={activeProject.id}

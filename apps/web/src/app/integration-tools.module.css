@@ -1,3 +1,26 @@
+.mailFields,
+.mailGrid {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0;
+  margin: 16px 0;
+  border: 0;
+}
+.mailGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  margin: 0;
+}
+.mailFields label {
+  min-width: 0;
+}
+.mailFields > p {
+  white-space: pre-wrap;
+}
+.root details:has(> .mailFields) > .actions {
+  margin-top: 12px;
+}
 .project {
   box-sizing: border-box;
   min-width: 0;

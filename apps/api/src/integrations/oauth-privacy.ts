@@ -34,7 +34,18 @@ export function serviceAccountsPrivacy(accounts: ServiceAccounts): PrivacyAdapte
                 FROM kosmora_service_write_operations WHERE owner_id=? ORDER BY created_at,id`
             )
             .all(owner),
-          credentials: [{ state: "excluded" }]
+          credentials: [{ state: "excluded" }],
+          work_meetings: db
+            .prepare(
+              "SELECT id,project_id,status,created_at,task_id,opened_at,sealed FROM kosmora_work_mail_meetings WHERE owner_id=? ORDER BY created_at,id"
+            )
+            .all(owner)
+            .map(({ sealed, ...row }) => ({
+              ...row,
+              meeting: accounts.store
+                .meeting({ ownerId: owner, projectId: row.project_id as string }, row.id as string)
+                .open(sealed as string)
+            }))
         },
         originals: [],
         complete: true
@@ -53,9 +64,13 @@ export function serviceAccountsPrivacy(accounts: ServiceAccounts): PrivacyAdapte
       )
         throw Error("OWNER_DATA_FENCED");
       return Promise.resolve({
-        deleted_records: Number(
-          db.prepare("DELETE FROM kosmora_service_accounts WHERE owner_id=?").run(owner).changes
-        )
+        deleted_records:
+          Number(
+            db.prepare("DELETE FROM kosmora_work_mail_meetings WHERE owner_id=?").run(owner).changes
+          ) +
+          Number(
+            db.prepare("DELETE FROM kosmora_service_accounts WHERE owner_id=?").run(owner).changes
+          )
       });
     }
   };
