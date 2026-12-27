@@ -1,3 +1,7 @@
+.operationCount {
+  display: inline-block;
+}
+
 .workspace {
   max-width: 62rem;
   margin: 0 auto;
@@ -193,4 +197,35 @@
 .workspace a {
   color: inherit;
   text-underline-offset: 0.2rem;
+}
+.preview > :is(h2, p),
+.compatibility p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.compatibility {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.compatibility li {
+  padding-block: 0.7rem;
+  border-top: 1px solid var(--line-strong);
+}
+.compatibility li:last-child {
+  border-bottom: 1px solid var(--line-strong);
+}
+.compatibility bdi {
+  font-weight: 600;
+}
+.explanation {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.35rem;
+}
+.explanation code {
+  font-family: var(--font-mono);
+  font-size: 0.9375em;
 }

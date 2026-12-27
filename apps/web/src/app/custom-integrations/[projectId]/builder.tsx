@@ -8,33 +8,13 @@ import styles from "./builder.module.css";
 import { PublicationPreview } from "./publication";
 import { ModeProposals } from "./mode-proposals";
 import { ConnectorGrant } from "./execution";
+import { Compatibility, saveBlocker, type Draft, type Preview } from "./compatibility";
 
-type Draft = {
-  connector_id: string;
-  base_url: string;
-  draft_sha256: string;
-  operations: {
-    id: string;
-    method: string;
-    path: string;
-    exact_auth: unknown;
-    parameters: unknown[];
-    body: unknown;
-  }[];
-  skipped: { operation_index: number; reason: string }[];
-  execution_enabled: false;
-};
 type Item = {
   connector_id: string;
   revision: number;
   state: "draft" | "revoked";
   draft_sha256: string;
-};
-type Preview = {
-  draft: Draft;
-  document: string;
-  expectedRevision: number;
-  evidence: { method: string; path: string; excerpt: string }[];
 };
 type Saved = { revision: number; state: string; draft: Draft };
 type CatalogEntry = {
@@ -248,25 +228,25 @@ export function ConnectorBuilder({
         document: template.document
       });
       signal.throwIfAborted();
-      if (
-        draft.skipped.length ||
-        !draft.operations.length ||
-        draft.operations.some((item) => !item.exact_auth)
-      ) {
-        setMessage("Часть действий не поддерживается. Проверьте поля и способ доступа.");
-        return;
-      }
       setMode("import");
       setId(template.connectorId);
       setBaseUrl(template.baseUrl);
       setSource(template.document);
       const rev = items.find((item) => item.connector_id === template.connectorId)?.revision ?? 0;
-      setPreview({ draft, document: template.document, expectedRevision: rev, evidence: [] });
-      setMessage(
-        rev
-          ? "Такое имя уже используется. Сохранение заменит версию и отзовёт прежний доступ."
-          : "Действия готовы к проверке."
-      );
+      const result = {
+        draft,
+        document: template.document,
+        expectedRevision: rev,
+        evidence: [],
+        quick: true
+      };
+      setPreview(result);
+      if (!saveBlocker(result, true))
+        setMessage(
+          rev
+            ? "Такое имя уже используется. Сохранение заменит версию и отзовёт прежний доступ."
+            : "Действия готовы к проверке."
+        );
       requestAnimationFrame(() =>
         document.getElementById("action-preview")?.scrollIntoView({ block: "start" })
       );
@@ -303,8 +283,11 @@ export function ConnectorBuilder({
     });
   }
 
+  const blocker = preview ? saveBlocker(preview, mode === "import") : "";
+  const reviewOnly = preview?.draft.operations.some((operation) => !operation.exact_auth);
+
   function save() {
-    if (!preview || !reviewed || preview.draft.execution_enabled !== false) return;
+    if (!preview || !reviewed || blocker) return;
     void run(async (signal) => {
       const result = await json<Saved>(
         path + "/" + encodeURIComponent(preview.draft.connector_id),
@@ -577,7 +560,11 @@ export function ConnectorBuilder({
         )}
       </section>
       {preview && (
-        <section id="action-preview" className={styles.panel} aria-label="Предпросмотр">
+        <section
+          id="action-preview"
+          className={styles.panel + " " + styles.preview}
+          aria-label="Предпросмотр"
+        >
           <h2>Предпросмотр — {preview.draft.connector_id}</h2>
           {mode === "portable" && (
             <p>
@@ -586,55 +573,32 @@ export function ConnectorBuilder({
             </p>
           )}
           <p>
-            {preview.draft.base_url} · операций: {preview.draft.operations.length} · пропущено:{" "}
-            {preview.draft.skipped.length}
+            {preview.draft.base_url} ·{" "}
+            <span className={styles.operationCount}>
+              Всего операций — {preview.draft.operations.length + preview.draft.skipped.length}
+            </span>
           </p>
-          <p>
-            Версия для сохранения: {preview.expectedRevision + 1}. Доступ не предоставлен. Проверьте
-            поля и авторизацию по оригиналу.
-          </p>
-          {preview.draft.operations.map((operation) => (
-            <details key={operation.id}>
-              <summary>
-                {operation.method} {operation.path}
-              </summary>
-              <pre>
-                {JSON.stringify(
-                  {
-                    parameters: operation.parameters,
-                    body: operation.body,
-                    auth: operation.exact_auth
-                  },
-                  null,
-                  2
-                )}
-              </pre>
-              {preview.evidence
-                .filter(
-                  (entry) => entry.path === operation.path && entry.method === operation.method
-                )
-                .map((entry) => (
-                  <p key={entry.method + entry.path}>Источник: {entry.excerpt}</p>
-                ))}
-            </details>
-          ))}
-          {preview.draft.skipped.length > 0 && (
-            <pre>{JSON.stringify(preview.draft.skipped, null, 2)}</pre>
+          {blocker ? (
+            <p role="alert">{blocker}</p>
+          ) : (
+            <p role="status">
+              Версия для сохранения: {preview.expectedRevision + 1}. Доступ не предоставлен.
+              Проверьте поля и авторизацию по оригиналу.
+            </p>
           )}
+          <Compatibility draft={preview.draft} evidence={preview.evidence} />
           <label>
             <input
               type="checkbox"
               checked={reviewed}
-              disabled={busy}
+              disabled={busy || !!blocker}
               onChange={(event) => setReviewed(event.target.checked)}
             />{" "}
-            Проверил операции и адрес. Сохраняю только черновик.
+            {reviewOnly
+              ? "Проверил операции и адрес. Понимаю, что операции с пометкой «Только просмотр» нельзя вызвать."
+              : "Проверил операции и адрес. Сохраняю только черновик."}
           </label>
-          <button
-            type="button"
-            disabled={busy || !reviewed || !preview.draft.operations.length}
-            onClick={save}
-          >
+          <button type="button" disabled={busy || !reviewed || !!blocker} onClick={save}>
             Сохранить черновик
           </button>
         </section>

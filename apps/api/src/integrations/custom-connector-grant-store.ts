@@ -396,6 +396,31 @@ export class CustomConnectorGrantStore {
     }
   }
 
+  // Keep the opaque HTTP validator out of approvals, UI and audit details.
+  // The envelope can only be opened for this grant, proposal and original URL.
+  recordVersion(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    operation: string,
+    fingerprint: string
+  ) {
+    const { saved } = this.assertActive(scope, id, revision, generation, operation);
+    const context = {
+      ...scope,
+      connectorId: id,
+      revision,
+      draftSha256: saved.draft.draft_sha256,
+      baseUrl: saved.draft.base_url,
+      purpose: "record-version:" + generation + ":" + fingerprint
+    };
+    return {
+      seal: (value: string) => this.cipher.seal(context, { kind: "bearer", value }),
+      open: (envelope: string) => this.cipher.open(context, envelope).value
+    };
+  }
+
   /** Count before network, never refund an unknown external outcome. */
   admit(
     scope: CustomScope,

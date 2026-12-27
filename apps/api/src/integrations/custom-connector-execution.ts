@@ -7,7 +7,7 @@ import type { CustomScope } from "./custom-connector-store.js";
 import type { CustomConnectorGrantStore } from "./custom-connector-grant-store.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
 import { hasConnectorSocket } from "./custom-connector-isolation.js";
-import { executeIsolatedHttpsRequest } from "./custom-connector-https.js";
+import { executeIsolatedHttpsRequest, usableVersion } from "./custom-connector-https.js";
 
 type Call = {
   revision: number;
@@ -18,10 +18,15 @@ type Call = {
   reviewed_plan_sha256: string;
 };
 type Choice = "primary" | "alternative" | "single";
-type Selection = { variant: Choice; binding: string; verifyBody?: string };
+type Selection = { variant: Choice; binding: string; verifyBody?: string; snapshot?: boolean };
 const requestKey = (id: string, request: string) => "custom:" + id + ":" + request;
 const selectionTag = (choice: Selection) => "proposal:" + choice.binding + ":" + choice.variant;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const conflict = (value: unknown) =>
+  !!value &&
+  typeof value === "object" &&
+  "version_conflict" in value &&
+  value.version_conflict === true;
 
 // An echo can reveal a contradiction, but cannot prove a durable remote change.
 // Only report field names to the current session. Never store service content.
@@ -83,6 +88,19 @@ export class CustomConnectorExecution {
     return this.transport !== executeIsolatedHttpsRequest || hasConnectorSocket();
   }
 
+  private approvalStatus(status: string, confirmationId: string | null) {
+    if (status !== "WAITING_CONFIRMATION" && status !== "READY") return null;
+    const approval = confirmationId ? this.policy.getConfirmation(confirmationId) : null;
+    const required = status === "READY" ? "APPROVED" : "PENDING";
+    if (
+      !approval ||
+      approval.status !== required ||
+      !(Date.parse(approval.expires_at) > Date.now())
+    )
+      return { status: "PAUSED" as const };
+    return status === "READY" ? { status } : { status, confirmation_id: approval.confirmation_id };
+  }
+
   // Recover only the owner's decision, never the challenge or the response.
   decision(scope: CustomScope, id: string, requestId: string, binding: string, grant?: string) {
     const saved = this.policy.getOperation(scope.projectId, requestKey(id, requestId));
@@ -97,13 +115,65 @@ export class CustomConnectorExecution {
     if (!variant || saved.actor_id !== scope.ownerId || saved.project_id !== scope.projectId)
       throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
     const status = saved.status;
-    if (status === "WAITING_CONFIRMATION" && saved.confirmation_id) {
-      const approval = this.policy.getConfirmation(saved.confirmation_id);
-      if (approval?.status === "PENDING" && Date.parse(approval.expires_at) > Date.now())
-        return { variant, status, confirmation_id: saved.confirmation_id };
-      return { variant, status: "PAUSED" as const };
-    }
-    return { variant, status };
+    if (status === "SUCCEEDED" && conflict(saved.result))
+      return { variant, status: "VERSION_CONFLICT" as const };
+    return { variant, ...(this.approvalStatus(status, saved.confirmation_id) ?? { status }) };
+  }
+
+  private versionReceipt(
+    scope: CustomScope,
+    id: string,
+    requestId: string,
+    binding: string,
+    grant?: string
+  ) {
+    const saved = this.policy.getOperation(
+      scope.projectId,
+      requestKey(id, requestId) + ":snapshot"
+    );
+    if (!saved) return null;
+    if (
+      saved.actor_id !== scope.ownerId ||
+      saved.project_id !== scope.projectId ||
+      !saved.intent.object_ids.includes(selectionTag({ binding, variant: "single" })) ||
+      (grant && !saved.intent.object_ids.includes("grant:" + grant))
+    )
+      throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+    const result = saved.result;
+    const envelope =
+      saved.status === "SUCCEEDED" &&
+      result &&
+      typeof result === "object" &&
+      "sealed_version" in result &&
+      typeof result.sealed_version === "string"
+        ? result.sealed_version
+        : undefined;
+    return { status: saved.status, envelope, confirmation_id: saved.confirmation_id };
+  }
+
+  snapshotStatus(scope: CustomScope, id: string, requestId: string, binding: string) {
+    const data = this.versionReceipt(scope, id, requestId, binding);
+    if (!data) return null;
+    return {
+      ...(this.approvalStatus(data.status, data.confirmation_id) ?? { status: data.status }),
+      version_available: !!data.envelope
+    };
+  }
+
+  private writeVersion(
+    scope: CustomScope,
+    id: string,
+    call: Omit<Call, "reviewed_plan_sha256">,
+    binding?: string
+  ) {
+    const data = this.versionReceipt(scope, id, call.request_id, binding ?? "", call.generation);
+    if (!data) return undefined;
+    if (!binding || !data.envelope) throw Error("CUSTOM_VERSION_REQUIRED");
+    const tag = this.grants
+      .recordVersion(scope, id, call.revision, call.generation, call.operation_id, binding)
+      .open(data.envelope);
+    if (!usableVersion(tag)) throw Error("CUSTOM_VERSION_INVALID");
+    return tag;
   }
 
   private assertRunning(scope: CustomScope) {
@@ -111,7 +181,12 @@ export class CustomConnectorExecution {
     if (this.stopped(scope)) throw Error("CUSTOM_EXECUTION_STOPPED");
   }
 
-  plan(scope: CustomScope, id: string, call: Omit<Call, "request_id" | "reviewed_plan_sha256">) {
+  plan(
+    scope: CustomScope,
+    id: string,
+    call: Omit<Call, "request_id" | "reviewed_plan_sha256">,
+    decision?: { requestId: string; binding: string }
+  ) {
     this.assertRunning(scope);
     const { saved } = this.grants.assertActive(
       scope,
@@ -125,10 +200,22 @@ export class CustomConnectorExecution {
       call.operation_id,
       canonicalIntegrationArguments(call.arguments)
     );
+    const tag = decision
+      ? this.writeVersion(scope, id, { ...call, request_id: decision.requestId }, decision.binding)
+      : undefined;
     return {
       plan,
+      ...(tag ? { protected_write: true } : {}),
       reviewed_plan_sha256: hash(
-        JSON.stringify([scope.ownerId, scope.projectId, id, call.revision, call.generation, plan])
+        JSON.stringify([
+          scope.ownerId,
+          scope.projectId,
+          id,
+          call.revision,
+          call.generation,
+          plan,
+          ...(tag ? ["if-match", decision!.binding, tag] : [])
+        ])
       ),
       network_dispatched: false,
       confirmation_required: true
@@ -143,16 +230,36 @@ export class CustomConnectorExecution {
     requestedSelection?: Selection
   ) {
     assertContext();
-    const reviewed = this.plan(scope, id, call);
+    const verify = requestedSelection?.verifyBody;
+    const snapshot = requestedSelection?.snapshot;
+    const write = !verify && !snapshot;
+    const reviewed = this.plan(
+      scope,
+      id,
+      call,
+      write && requestedSelection
+        ? { requestId: call.request_id, binding: requestedSelection.binding }
+        : undefined
+    );
     if (reviewed.reviewed_plan_sha256 !== call.reviewed_plan_sha256)
       throw Error("CUSTOM_PLAN_CHANGED");
-    const verify = requestedSelection?.verifyBody;
-    if (verify && (reviewed.plan.method !== "GET" || reviewed.plan.body))
+    if ((verify || snapshot) && (reviewed.plan.method !== "GET" || reviewed.plan.body))
       throw Error("CUSTOM_READBACK_UNAVAILABLE");
-    const key = requestKey(id, call.request_id) + (verify ? ":readback" : "");
+    const baseKey = requestKey(id, call.request_id);
+    const key = baseKey + (verify ? ":readback" : snapshot ? ":snapshot" : "");
+    const ifMatch = write
+      ? this.writeVersion(scope, id, call, requestedSelection?.binding)
+      : undefined;
+    const checkVersion = () => {
+      if (snapshot && this.policy.getOperation(scope.projectId, baseKey))
+        throw Error("CUSTOM_VERSION_TOO_LATE");
+      if (write && this.writeVersion(scope, id, call, requestedSelection?.binding) !== ifMatch)
+        throw Error("CUSTOM_VERSION_REQUIRED");
+    };
+    checkVersion();
     // Preserve legacy single-action approvals issued before proposal tagging.
     const previous =
-      requestedSelection?.variant === "single" && !verify
+      requestedSelection?.variant === "single" && write
         ? this.policy.getOperation(scope.projectId, key)
         : null;
     const selection =
@@ -167,6 +274,7 @@ export class CustomConnectorExecution {
       controller.signal.throwIfAborted();
       this.assertRunning(scope);
       assertContext();
+      checkVersion();
       this.grants.assertActive(scope, id, call.revision, call.generation, call.operation_id);
     };
     let transient: unknown;
@@ -195,6 +303,7 @@ export class CustomConnectorExecution {
           call.operation_id
         );
         const result = await this.transport({
+          ...(ifMatch ? { ifMatch } : {}),
           plan: reviewed.plan,
           approvedBaseUrl: this.grants.assertActive(
             scope,
@@ -208,6 +317,37 @@ export class CustomConnectorExecution {
           signal: controller.signal
         });
         guard();
+        if (snapshot && requestedSelection) {
+          const tag =
+            result.status === 200 &&
+            result.body &&
+            typeof result.body === "object" &&
+            !Array.isArray(result.body) &&
+            usableVersion(result.etag)
+              ? result.etag
+              : undefined;
+          if (tag) transient = result.body;
+          return {
+            http_status: result.status,
+            external_effect_verified: false,
+            ...(tag
+              ? {
+                  sealed_version: this.grants
+                    .recordVersion(
+                      scope,
+                      id,
+                      call.revision,
+                      call.generation,
+                      call.operation_id,
+                      requestedSelection.binding
+                    )
+                    .seal(tag)
+                }
+              : {})
+          };
+        }
+        if (ifMatch && result.status === 412)
+          return { http_status: 412, version_conflict: true, external_effect_verified: false };
         if (verify) {
           const checked = compareReturnedFields(verify, result.status, result.body);
           comparison = checked;
@@ -240,12 +380,17 @@ export class CustomConnectorExecution {
         "custom:" + id,
         "grant:" + call.generation,
         call.operation_id,
-        ...(selection ? [selectionTag(selection)] : [])
+        ...(selection ? [selectionTag(selection)] : []),
+        ...(ifMatch ? ["if-match"] : [])
       ],
       purpose:
-        (verify
-          ? "Сверить сохранённые поля, только чтение · "
-          : "Execute reviewed custom integration ") +
+        (snapshot
+          ? "Сохранить версию записи до изменения · "
+          : verify
+            ? "Сверить сохранённые поля, только чтение · "
+            : ifMatch
+              ? "Изменить только проверенную версию · "
+              : "Execute reviewed custom integration ") +
         id +
         " " +
         reviewed.plan.method +
@@ -260,6 +405,12 @@ export class CustomConnectorExecution {
             call.request_id
           : ""),
       idempotencyKey: key,
+      // Only a protected mutation may coexist with a successful snapshot.
+      ...(snapshot
+        ? { confirmationConflictKey: baseKey }
+        : write && !ifMatch
+          ? { confirmationConflictKey: baseKey + ":snapshot" }
+          : {}),
       input: {
         revision: call.revision,
         generation: call.generation,
@@ -280,8 +431,27 @@ export class CustomConnectorExecution {
       guard();
       const common = { status: outcome.status, operation_id: outcome.verdict.operation_id };
       if (outcome.status === "WAITING_CONFIRMATION")
-        return { ...common, confirmation_id: outcome.confirmation.confirmation_id };
+        return {
+          ...common,
+          ...this.approvalStatus(outcome.status, outcome.confirmation.confirmation_id)
+        };
       if (outcome.status !== "EXECUTED") return common;
+      if (snapshot) {
+        const result = outcome.result;
+        const available =
+          !!result &&
+          typeof result === "object" &&
+          "sealed_version" in result &&
+          typeof result.sealed_version === "string";
+        return {
+          ...common,
+          replayed: outcome.replayed,
+          version_available: available,
+          ...(available && transient ? { before: transient } : {})
+        };
+      }
+      if (ifMatch && conflict(outcome.result))
+        return { ...common, status: "VERSION_CONFLICT" as const, replayed: outcome.replayed };
       if (verify)
         return {
           ...common,

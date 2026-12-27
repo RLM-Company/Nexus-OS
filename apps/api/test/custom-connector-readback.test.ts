@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { openDatabase, runMigrations, PolicyStore, ProjectStore } from "@cosmora/db";
-import { it, expect } from "vitest";
+import { it, expect, onTestFinished, vi } from "vitest";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
 import { CustomConnectorModeStore } from "../src/integrations/custom-connector-mode-store.js";
@@ -32,6 +32,7 @@ const document = JSON.stringify({
                 required: ["lines", "assignee"],
                 properties: {
                   assignee: { type: "string" },
+                  priority: { type: "integer" },
                   lines: {
                     type: "array",
                     items: {
@@ -51,201 +52,471 @@ const document = JSON.stringify({
   }
 });
 
-it.each(["matching", "ignored", "lost", "revoked", "write-only"] as const)(
-  "reconciles an order through an independent approved GET (%s)",
-  async (scenario) => {
-    const db = openDatabase(":memory:");
-    const server = Fastify();
-    try {
-      await runMigrations(db);
-      const projects = new ProjectStore(db.sqlite);
-      const projectId = projects.createEmptyProject("fixture", "Orders", ownerId, "ACTIVE").id;
-      const scope = { ownerId, projectId };
-      const source = { connectorId: "inventory", baseUrl: base, document };
-      const draft = compileCustomConnectorDraft(source);
-      const write = draft.operations.find((op) => op.method === "PATCH")!.id;
-      const read = draft.operations.find((op) => op.method === "GET")!.id;
-      const drafts = new CustomConnectorStore(db.sqlite);
-      drafts.save(scope, source, 0, draft.draft_sha256);
-      const modes = new CustomConnectorModeStore(db.sqlite, drafts);
-      const settings = { revision: 1, draft_sha256: draft.draft_sha256, lifetime_seconds: 600 };
-      const mode = modes.configure(scope, "inventory", {
-        ...settings,
-        expected_generation: null,
-        mode: "chat",
-        operations: [write]
-      });
-      const grants = new CustomConnectorGrantStore(
-        db.sqlite,
-        drafts,
-        new CustomCredentialCipher(Buffer.alloc(32, 3))
-      );
-      const grant = grants.connect(scope, "inventory", {
-        ...settings,
-        credential: null,
-        operations: scenario === "write-only" ? [write] : [write, read],
-        max_calls: 2
-      }).grant!;
-      const policy = new PolicyStore(db.sqlite);
-      const now = new Date().toISOString();
-      const profile = policy.ensureProfile(projectId, now)!;
-      policy.updateProfile({
-        projectId,
-        baseLevel: "A5",
-        overrides: [],
-        expectedVersion: profile.version,
-        issuedAt: now
-      });
-      const approve = () => {
-        const pending = policy.listConfirmations(projectId, "PENDING");
-        expect(pending).toHaveLength(1);
-        const item = pending[0]!;
-        expect(
-          policy.decideConfirmation({
-            confirmationId: item.confirmation_id,
-            challengeNonce: item.challenge_nonce,
-            decision: "approve",
-            decidedBy: ownerId,
-            approvalMethod: "session",
-            decidedAt: new Date().toISOString()
-          }).status
-        ).toBe("APPROVED");
-      };
-      const id = randomUUID();
-      const body = (qty: number) => ({
-        assignee: "case-owner",
-        lines: [
-          { sku: "white", qty },
-          { sku: "blue", qty: 4 }
-        ]
-      });
-      const pair = scenario !== "matching";
-      modes.propose(
-        scope,
-        mode.generation,
-        write,
-        { path: { id: "A1" }, body: body(2), ...(pair ? { alternative_body: body(5) } : {}) },
-        id
-      );
-      const calls: string[] = [];
-      let stored: Record<string, unknown> = {};
-      const runtime = new CustomConnectorExecution(
-        grants,
-        policy,
-        () => false,
-        async (input) => {
-          await Promise.resolve();
-          input.assertActive();
-          expect(input.plan.url).toBe(base + "/orders/A1");
-          calls.push(input.plan.method);
-          if (input.plan.method === "GET") {
-            expect(input.plan.body).toBeUndefined();
-            return { status: 200, body: { ...stored, unrelated: "private-readback-note" } };
-          }
-          const selected = body(pair ? 5 : 2);
-          expect(JSON.parse(input.plan.body!)).toEqual(selected);
-          stored = scenario === "ignored" ? { lines: selected.lines } : selected;
-          if (scenario === "lost") throw Error("Lost response after commit");
-          return { status: 200, body: { ...selected, url: "https://other.example.com/ignore" } };
+const readbackScenarios = ["matching", "ignored", "lost", "revoked", "write-only"] as const;
+const snapshotScenarios = [
+  "protected",
+  "conflict",
+  "missing",
+  "weak",
+  "revoked-before-write"
+] as const;
+
+async function orderFixture(
+  scenario: (typeof readbackScenarios)[number] | (typeof snapshotScenarios)[number] | "read-only"
+) {
+  const db = openDatabase(":memory:");
+  const server = Fastify();
+  onTestFinished(async () => {
+    await server.close();
+    db.close();
+  });
+  const snapshot = snapshotScenarios.some((entry) => entry === scenario);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await runMigrations(db);
+  const projects = new ProjectStore(db.sqlite);
+  const projectId = projects.createEmptyProject("fixture", "Orders", ownerId, "ACTIVE").id;
+  const scope = { ownerId, projectId };
+  const source = { connectorId: "inventory", baseUrl: base, document };
+  const draft = compileCustomConnectorDraft(source);
+  const write = draft.operations.find((op) => op.method === "PATCH")!.id;
+  const read = draft.operations.find((op) => op.method === "GET")!.id;
+  const drafts = new CustomConnectorStore(db.sqlite);
+  drafts.save(scope, source, 0, draft.draft_sha256);
+  const modes = new CustomConnectorModeStore(db.sqlite, drafts);
+  const settings = { revision: 1, draft_sha256: draft.draft_sha256, lifetime_seconds: 600 };
+  const mode = modes.configure(scope, "inventory", {
+    ...settings,
+    expected_generation: null,
+    mode: "chat",
+    operations: [write]
+  });
+  const grants = new CustomConnectorGrantStore(
+    db.sqlite,
+    drafts,
+    new CustomCredentialCipher(Buffer.alloc(32, 3))
+  );
+  const grant = grants.connect(scope, "inventory", {
+    ...settings,
+    credential: null,
+    operations:
+      scenario === "write-only" ? [write] : scenario === "read-only" ? [read] : [write, read],
+    max_calls: snapshot ? 3 : 2
+  }).grant!;
+  const policy = new PolicyStore(db.sqlite);
+  const now = new Date().toISOString();
+  const profile = policy.ensureProfile(projectId, now)!;
+  policy.updateProfile({
+    projectId,
+    baseLevel: "A5",
+    overrides: [],
+    expectedVersion: profile.version,
+    issuedAt: now
+  });
+  const approve = () => {
+    const pending = policy.listConfirmations(projectId, "PENDING");
+    expect(pending).toHaveLength(1);
+    const item = pending[0]!;
+    expect(
+      policy.decideConfirmation({
+        confirmationId: item.confirmation_id,
+        challengeNonce: item.challenge_nonce,
+        decision: "approve",
+        decidedBy: ownerId,
+        approvalMethod: "session",
+        decidedAt: new Date().toISOString()
+      }).status
+    ).toBe("APPROVED");
+  };
+  const id = randomUUID();
+  const body = (qty: number) => ({
+    assignee: "case-owner",
+    ...(scenario === "protected" && qty === 5 ? { priority: 2 } : {}),
+    lines: [
+      { sku: "white", qty },
+      { sku: "blue", qty: 4 }
+    ]
+  });
+  const pair = scenario !== "matching" && scenario !== "conflict";
+  modes.propose(
+    scope,
+    mode.generation,
+    write,
+    { path: { id: "A1" }, body: body(2), ...(pair ? { alternative_body: body(5) } : {}) },
+    id
+  );
+  const calls: string[] = [];
+  let stored: Record<string, unknown> = {};
+  const runtime = new CustomConnectorExecution(
+    grants,
+    policy,
+    () => false,
+    async (input) => {
+      await Promise.resolve();
+      input.assertActive();
+      expect(input.plan.url).toBe(base + "/orders/A1");
+      calls.push(input.plan.method);
+      if (input.plan.method === "GET") {
+        expect(input.plan.body).toBeUndefined();
+        expect(input.ifMatch).toBeUndefined();
+        if (snapshot && calls.length === 1) {
+          started.resolve();
+          await release.promise;
+          return {
+            status: 200,
+            body: {
+              ...body(1),
+              priority: 1,
+              assignee: "previous-owner",
+              unrelated: "private-snapshot-note"
+            },
+            ...(scenario === "missing" ? {} : { etag: scenario === "weak" ? 'W/"v1"' : '"v1"' })
+          };
         }
-      );
-      const handoff = new CustomConnectorHandoff(modes, runtime, () => {
-        throw Error("unexpected stars");
-      });
-      registerCustomConnectorModeRoutes(
-        server,
-        {
-          projects,
-          origin,
-          ownerActive: () => true,
-          identityFor: () => ({
-            actor_kind: "owner",
-            actor_id: ownerId,
-            owner_id: ownerId,
-            session_id: "fixture",
-            authenticated_at: now,
-            expires_at: "9999-12-31T23:59:59.999Z",
-            assurance: "multi_factor"
-          })
-        },
-        modes,
-        handoff
-      );
-      const path =
-        "/api/v1/projects/" +
-        projectId +
-        "/integrations/custom-mode/proposals/" +
-        mode.generation +
-        "/" +
-        id;
-      const post = (route: string, payload: Record<string, unknown> = {}) =>
-        server.inject({
+        return { status: 200, body: { ...stored, unrelated: "private-readback-note" } };
+      }
+      expect(input.ifMatch).toBe(snapshot ? '"v1"' : undefined);
+      const selected = body(pair ? 5 : 2);
+      expect(JSON.parse(input.plan.body!)).toEqual(selected);
+      if (scenario === "conflict") return { status: 412, body: null };
+      stored = scenario === "ignored" ? { lines: selected.lines } : selected;
+      if (scenario === "lost") throw Error("Lost response after commit");
+      return { status: 200, body: { ...selected, url: "https://other.example.com/ignore" } };
+    }
+  );
+  const handoff = new CustomConnectorHandoff(modes, runtime, () => {
+    throw Error("unexpected stars");
+  });
+  registerCustomConnectorModeRoutes(
+    server,
+    {
+      projects,
+      origin,
+      ownerActive: () => true,
+      identityFor: () => ({
+        actor_kind: "owner",
+        actor_id: ownerId,
+        owner_id: ownerId,
+        session_id: "fixture",
+        authenticated_at: now,
+        expires_at: "9999-12-31T23:59:59.999Z",
+        assurance: "multi_factor"
+      })
+    },
+    modes,
+    handoff
+  );
+  const path =
+    "/api/v1/projects/" +
+    projectId +
+    "/integrations/custom-mode/proposals/" +
+    mode.generation +
+    "/" +
+    id;
+  const request = async (route?: string, payload: Record<string, unknown> = {}) => {
+    const response = route
+      ? await server.inject({
           method: "POST",
           headers,
           url: path + route,
           payload: { grant_generation: grant.generation, ...payload }
-        });
-      const choice = pair ? { variant: "alternative" } : {};
-      const { reviewed_plan_sha256 } = (await post("/execution-preview", choice)).json<{
-        reviewed_plan_sha256: string;
-      }>();
-      const send = () => post("/execute", { ...choice, reviewed_plan_sha256 });
-      expect((await send()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
-      expect((await post("/readback-preview")).statusCode).toBe(409);
-      expect(calls).toEqual([]);
-      approve();
-      const result = await send();
-      expect(result.json()).toMatchObject({
-        status: scenario === "lost" ? "RECOVERY_REQUIRED" : "EXECUTED"
-      });
+        })
+      : await server.inject({ method: "GET", headers, url: path });
+    expect(response.body).not.toContain("private-snapshot-note");
+    expect(response.body).not.toContain("private-readback-note");
+    expect(response.body).not.toContain("sealed_version");
+    if (route !== "/snapshot") expect(response.body).not.toContain("previous-owner");
+    expect(response.body).not.toContain("v1");
+    expect(response.headers.etag).toBeUndefined();
+    return response;
+  };
+  const choice = pair ? { variant: "alternative" } : {};
+  return {
+    post: (route: string, payload?: Record<string, unknown>) => request(route, payload),
+    review: () => request(),
+    // Call both entry points in the same tick, before either async policy
+    // evaluation can persist the first confirmation.
+    race: (snapshotFirst: boolean) => {
+      const readPlan = handoff.previewSnapshot(scope, mode.generation, id, grant.generation);
+      const writePlan = handoff.preview(
+        scope,
+        mode.generation,
+        id,
+        grant.generation,
+        "alternative"
+      );
+      const capture = () =>
+        handoff.snapshot(
+          scope,
+          mode.generation,
+          id,
+          grant.generation,
+          readPlan.reviewed_plan_sha256,
+          () => {}
+        );
+      const update = () =>
+        handoff.invoke(
+          scope,
+          mode.generation,
+          id,
+          grant.generation,
+          writePlan.reviewed_plan_sha256,
+          () => {},
+          "alternative"
+        );
+      return Promise.allSettled(snapshotFirst ? [capture(), update()] : [update(), capture()]);
+    },
+    choice,
+    approve,
+    calls,
+    read,
+    write,
+    started,
+    release,
+    revoke: () => grants.revoke(scope, "inventory", grant.generation),
+    admitted: () => grants.status(scope, "inventory").grant!.calls_admitted
+  };
+}
+
+it.each(["read-only", "write-only"] as const)(
+  "requires both operations before requesting a protected write (%s)",
+  async (scenario) => {
+    const { post, calls, admitted } = await orderFixture(scenario);
+    expect((await post("/snapshot-preview")).statusCode).toBe(409);
+    expect((await post("/snapshot", { reviewed_plan_sha256: "d".repeat(64) })).statusCode).toBe(
+      409
+    );
+    expect(calls).toEqual([]);
+    expect(admitted()).toBe(0);
+  }
+);
+
+it.each([true, false])(
+  "admits a single confirmation when capture and update race (snapshot first %s)",
+  async (first) => {
+    const { race, approve, calls, review } = await orderFixture("protected");
+    const [winner, other] = await race(first);
+    expect(winner).toMatchObject({
+      status: "fulfilled",
+      value: { status: "WAITING_CONFIRMATION" }
+    });
+    expect(other.status).toBe("rejected");
+    expect(calls).toEqual([]);
+    approve();
+    const saved = (await review()).json<unknown>();
+    expect(saved).toMatchObject(
+      first ? { snapshot: { status: "READY" } } : { decision: { status: "READY" } }
+    );
+    expect(saved).not.toHaveProperty(first ? "decision" : "snapshot");
+  }
+);
+
+it("hides expired snapshot confirmation IDs on refresh and resubmission", async () => {
+  const { post, review, calls } = await orderFixture("protected");
+  const plan = (await post("/snapshot-preview")).json<{ reviewed_plan_sha256: string }>();
+  const submit = () => post("/snapshot", { reviewed_plan_sha256: plan.reviewed_plan_sha256 });
+  expect((await submit()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+  const until = Date.now() + 60 * 60 * 1000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(until);
+  try {
+    const snapshot = (await review()).json<{ snapshot: unknown }>().snapshot;
+    expect(snapshot).toEqual({ status: "PAUSED", version_available: false });
+    const retry = (await submit()).json<unknown>();
+    expect(retry).toMatchObject({ status: "PAUSED" });
+    expect(retry).not.toHaveProperty("confirmation_id");
+    expect(calls).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it.each(readbackScenarios)(
+  "reconciles an order through an independent approved GET (%s)",
+  async (scenario) => {
+    const { post, choice, approve, calls, read, revoke, admitted } = await orderFixture(scenario);
+    if (scenario === "write-only") expect((await post("/snapshot-preview")).statusCode).toBe(409);
+    const { reviewed_plan_sha256 } = (await post("/execution-preview", choice)).json<{
+      reviewed_plan_sha256: string;
+    }>();
+    const send = () => post("/execute", { ...choice, reviewed_plan_sha256 });
+    expect((await send()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    expect((await post("/readback-preview")).statusCode).toBe(409);
+    expect(calls).toEqual([]);
+    approve();
+    const result = await send();
+    expect(result.json()).toMatchObject({
+      status: scenario === "lost" ? "RECOVERY_REQUIRED" : "EXECUTED"
+    });
+    expect(calls).toEqual(["PATCH"]);
+    const preview = await post("/readback-preview");
+    if (scenario === "write-only") {
+      expect(preview.statusCode).toBe(409);
       expect(calls).toEqual(["PATCH"]);
-      const preview = await post("/readback-preview");
-      if (scenario === "write-only") {
-        expect(preview.statusCode).toBe(409);
-        expect(calls).toEqual(["PATCH"]);
-        return;
-      }
-      expect(preview.json()).toMatchObject({
-        plan: { method: "GET", url: base + "/orders/A1", operation_id: read },
-        network_dispatched: false
-      });
-      expect((await post("/readback", { reviewed_plan_sha256 })).statusCode).toBe(409);
-      const check = () =>
-        post("/readback", {
-          reviewed_plan_sha256: preview.json<{ reviewed_plan_sha256: string }>()
-            .reviewed_plan_sha256
-        });
-      expect((await check()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
-      expect(calls).toEqual(["PATCH"]);
-      approve();
-      if (scenario === "revoked") {
-        grants.revoke(scope, "inventory", grant.generation);
-        expect((await check()).statusCode).toBe(409);
-        expect(calls).toEqual(["PATCH"]);
-        return;
-      }
-      const confirmed = await check();
-      const state = scenario === "ignored" ? "partial" : "matching";
-      expect(confirmed.json()).toMatchObject({
-        status: "EXECUTED",
-        response_comparison: { state, missing: scenario === "ignored" ? ["assignee"] : [] },
-        receipt: { readback: { state } }
-      });
-      expect(confirmed.body).not.toContain("private-readback-note");
-      expect(confirmed.body).not.toContain("case-owner");
-      expect((await check()).json()).toMatchObject({
-        status: "EXECUTED",
-        replayed: true,
-        receipt: { readback: { state } }
-      });
-      expect((await send()).json()).toMatchObject({
-        status: scenario === "lost" ? "RECOVERY_REQUIRED" : "EXECUTED"
-      });
-      expect(calls).toEqual(["PATCH", "GET"]);
-      expect(grants.status(scope, "inventory").grant!.calls_admitted).toBe(2);
-    } finally {
-      await server.close();
-      db.close();
+      return;
     }
+    expect(preview.json()).toMatchObject({
+      plan: { method: "GET", url: base + "/orders/A1", operation_id: read },
+      network_dispatched: false
+    });
+    expect((await post("/readback", { reviewed_plan_sha256 })).statusCode).toBe(409);
+    const check = () =>
+      post("/readback", {
+        reviewed_plan_sha256: preview.json<{ reviewed_plan_sha256: string }>().reviewed_plan_sha256
+      });
+    expect((await check()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    expect(calls).toEqual(["PATCH"]);
+    approve();
+    if (scenario === "revoked") {
+      revoke();
+      expect((await check()).statusCode).toBe(409);
+      expect(calls).toEqual(["PATCH"]);
+      return;
+    }
+    const confirmed = await check();
+    const state = scenario === "ignored" ? "partial" : "matching";
+    expect(confirmed.json()).toMatchObject({
+      status: "EXECUTED",
+      response_comparison: { state, missing: scenario === "ignored" ? ["assignee"] : [] },
+      receipt: { readback: { state } }
+    });
+    expect(confirmed.body).not.toContain("case-owner");
+    expect((await check()).json()).toMatchObject({
+      status: "EXECUTED",
+      replayed: true,
+      receipt: { readback: { state } }
+    });
+    expect((await send()).json()).toMatchObject({
+      status: scenario === "lost" ? "RECOVERY_REQUIRED" : "EXECUTED"
+    });
+    expect(calls).toEqual(["PATCH", "GET"]);
+    expect(admitted()).toBe(2);
+  }
+);
+
+it.each(snapshotScenarios)(
+  "binds PATCH to the version from a separately approved GET (%s)",
+  async (scenario) => {
+    const {
+      post,
+      review,
+      choice,
+      approve,
+      calls,
+      read,
+      write,
+      started,
+      release,
+      revoke,
+      admitted
+    } = await orderFixture(scenario);
+    type Preview = { reviewed_plan_sha256: string };
+    const previewWrite = () => post("/execution-preview", choice);
+    const original = (await previewWrite()).json<Preview>().reviewed_plan_sha256;
+    expect(original).toMatch(/^[a-f0-9]{64}$/u);
+    const staleWrite = () => post("/execute", { ...choice, reviewed_plan_sha256: original });
+    const assertBlocked = async () => {
+      const [preview, execute] = await Promise.all([previewWrite(), staleWrite()]);
+      expect(preview.statusCode).toBe(409);
+      expect(execute.statusCode).toBe(409);
+    };
+
+    const preview = await post("/snapshot-preview");
+    const getPlan = { method: "GET", url: base + "/orders/A1", operation_id: read };
+    expect(preview.json()).toMatchObject({
+      plan: getPlan,
+      network_dispatched: false,
+      confirmation_required: true
+    });
+    expect(preview.body).not.toContain("case-owner");
+    expect((await post("/snapshot", { reviewed_plan_sha256: original })).statusCode).toBe(409);
+    const capture = () =>
+      post("/snapshot", { reviewed_plan_sha256: preview.json<Preview>().reviewed_plan_sha256 });
+    expect((await capture()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    await assertBlocked();
+    expect(calls).toEqual([]);
+    approve();
+    const pending = capture();
+    try {
+      // Try the old digest while the approved GET still has no response.
+      await Promise.race([started.promise, pending]);
+      expect(calls).toEqual(["GET"]);
+      await assertBlocked();
+    } finally {
+      release.resolve();
+    }
+    const available = scenario !== "missing" && scenario !== "weak";
+    const captured = await pending;
+    expect(captured.json()).toMatchObject({ status: "EXECUTED", version_available: available });
+    if (available)
+      expect(captured.json<{ before: unknown }>().before).toEqual({
+        assignee: "previous-owner",
+        ...(scenario === "protected" ? { priority: 1 } : {})
+      });
+    else expect(captured.json()).not.toHaveProperty("before");
+    const replay = await capture();
+    expect(replay.json()).toMatchObject({
+      status: "EXECUTED",
+      replayed: true,
+      version_available: available
+    });
+    expect(replay.json()).not.toHaveProperty("before");
+    expect((await review()).json()).toMatchObject({
+      snapshot: { status: "SUCCEEDED", version_available: available }
+    });
+    expect(calls).toEqual(["GET"]);
+    expect(admitted()).toBe(1);
+    if (!available) {
+      await assertBlocked();
+      expect(calls).toEqual(["GET"]);
+      return;
+    }
+
+    expect((await staleWrite()).statusCode).toBe(409);
+    const protectedPreview = await previewWrite();
+    expect(protectedPreview.json()).toMatchObject({
+      plan: { method: "PATCH", url: base + "/orders/A1", operation_id: write },
+      protected_write: true,
+      network_dispatched: false
+    });
+    const { reviewed_plan_sha256 } = protectedPreview.json<Preview>();
+    expect(reviewed_plan_sha256).toMatch(/^[a-f0-9]{64}$/u);
+    expect(reviewed_plan_sha256).not.toBe(original);
+    const send = () => post("/execute", { ...choice, reviewed_plan_sha256 });
+    expect((await send()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    expect(calls).toEqual(["GET"]);
+    approve();
+    if (scenario === "revoked-before-write") {
+      revoke();
+      expect((await send()).statusCode).toBe(409);
+      expect(calls).toEqual(["GET"]);
+      return;
+    }
+    const status = scenario === "conflict" ? "VERSION_CONFLICT" : "EXECUTED";
+    expect((await send()).json()).toMatchObject({ status });
+    expect((await send()).json()).toMatchObject({ status, replayed: true });
+    expect(calls).toEqual(["GET", "PATCH"]);
+    expect(admitted()).toBe(2);
+    if (scenario === "conflict") {
+      expect((await review()).json()).toMatchObject({ decision: { status: "VERSION_CONFLICT" } });
+      expect((await post("/readback-preview")).statusCode).toBe(409);
+      return;
+    }
+
+    const readback = await post("/readback-preview");
+    expect(readback.json()).toMatchObject({ plan: getPlan, network_dispatched: false });
+    const verify = () =>
+      post("/readback", { reviewed_plan_sha256: readback.json<Preview>().reviewed_plan_sha256 });
+    expect((await verify()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    expect(calls).toEqual(["GET", "PATCH"]);
+    approve();
+    const verified = await verify();
+    expect(verified.json()).toMatchObject({
+      status: "EXECUTED",
+      response_comparison: { state: "matching" },
+      receipt: { readback: { state: "matching" } }
+    });
+    expect(verified.body).not.toContain("case-owner");
+    expect(calls).toEqual(["GET", "PATCH", "GET"]);
+    expect(admitted()).toBe(3);
   }
 );

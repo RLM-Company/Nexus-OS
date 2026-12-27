@@ -99,3 +99,49 @@ export function bindMcpToolList(value: unknown, bearer?: string): BoundMcpCatalo
     })
   });
 }
+
+/** Follow only opaque cursors returned by the current initialized session.
+ * The existing catalogue limits are shared across pages. No partial result
+ * can be used to approve or execute a tool. */
+export async function collectBoundMcpCatalog(
+  call: (method: string, params?: object) => Promise<Record<string, unknown>>,
+  bearer?: string
+): Promise<BoundMcpCatalog> {
+  const cursors = new Set<string>();
+  const names = new Set<string>();
+  const tools: unknown[] = [];
+  let bytes = 0;
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const raw = await call("tools/list", cursor === undefined ? undefined : { cursor });
+    const encoded = boundedJson(raw);
+    bytes += Buffer.byteLength(encoded);
+    if (
+      bytes > 64_000 ||
+      (bearer && encoded.includes(bearer)) ||
+      !Array.isArray(raw.tools) ||
+      tools.length + raw.tools.length > 100
+    )
+      throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+    for (const entry of raw.tools as unknown[]) {
+      const { name } = record(entry);
+      if (typeof name !== "string" || !namePattern.test(name) || names.has(name))
+        throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+      names.add(name);
+      tools.push(entry);
+    }
+    if (!Object.hasOwn(raw, "nextCursor")) return bindMcpToolList({ tools }, bearer);
+    const next = raw.nextCursor;
+    if (
+      typeof next !== "string" ||
+      !next.trim() ||
+      Buffer.byteLength(next) > 2048 ||
+      /[\p{Cc}]/u.test(next) ||
+      cursors.has(next)
+    )
+      throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+    cursors.add(next);
+    cursor = next;
+  }
+  throw Error("CUSTOM_MCP_SCHEMA_INVALID");
+}

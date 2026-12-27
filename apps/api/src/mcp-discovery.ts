@@ -3,7 +3,7 @@ import type { PolicyVerdict } from "@cosmora/contracts";
 import { isIP } from "node:net";
 import { requestPublicMcp } from "./mcp-transport.js";
 import {
-  bindMcpToolList,
+  collectBoundMcpCatalog,
   boundMcpCatalogDigest,
   type BoundMcpCatalog
 } from "./mcp-bound-catalog.js";
@@ -70,7 +70,11 @@ const record = (value: unknown): Record<string, unknown> => {
   return value as Record<string, unknown>;
 };
 
-async function responseObject(response: Response, id: string): Promise<Record<string, unknown>> {
+async function responseObject(
+  response: Response,
+  id: string,
+  listing: boolean
+): Promise<Record<string, unknown>> {
   const mime = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (!response.body || !["application/json", "text/event-stream"].includes(mime ?? "")) {
     await response.body?.cancel();
@@ -99,6 +103,8 @@ async function responseObject(response: Response, id: string): Promise<Record<st
           .join("\n");
         if (!data) continue;
         const message = record(JSON.parse(data));
+        if (listing && message.method === "notifications/tools/list_changed")
+          throw Error("CUSTOM_MCP_CATALOG_CHANGED");
         if (message.id === id) return message;
       }
     }
@@ -256,6 +262,7 @@ export function configuredMcpDiscovery(
     });
     const send = (method: string, params?: object, id?: string) => {
       assertActive();
+      signal.throwIfAborted();
       const init: RequestInit = {
         method: "POST",
         redirect: "error",
@@ -272,12 +279,17 @@ export function configuredMcpDiscovery(
         ? requestPublicMcp(endpoint, init, assertActive)
         : request(endpoint, init);
     };
-    const checked = async (response: Response, id: string) => {
-      if (!response.ok || response.redirected) {
+    const checked = async (response: Response, id: string, listing = false) => {
+      if (
+        !response.ok ||
+        response.redirected ||
+        response.status === 206 ||
+        response.headers.has("content-range")
+      ) {
         await response.body?.cancel();
         throw new Error("MCP_REMOTE_FAILED");
       }
-      const message = await responseObject(response, id);
+      const message = await responseObject(response, id, listing);
       assertActive();
       signal.throwIfAborted();
       if (message.jsonrpc !== "2.0" || message.id !== id || "error" in message)
@@ -313,7 +325,7 @@ export function configuredMcpDiscovery(
       if (ready.status !== 202 || ready.redirected) throw new Error("MCP_REMOTE_FAILED");
       return await use(capabilities, async (method, params) => {
         const callId = randomUUID();
-        return checked(await send(method, params, callId), callId);
+        return checked(await send(method, params, callId), callId, method === "tools/list");
       });
     } finally {
       if (headers.has("MCP-Session-Id")) {
@@ -379,7 +391,7 @@ export function configuredMcpDiscovery(
       run(async (capabilities, call) => {
         if (!Object.hasOwn(capabilities, "tools")) return { version: 1 as const, tools: [] };
         record(capabilities.tools);
-        return bindMcpToolList(await call("tools/list"), KOSMORA_MCP_BEARER);
+        return collectBoundMcpCatalog(call, KOSMORA_MCP_BEARER);
       }, assertActive),
     callBoundTool: (id, args, catalogDigest, assertActive) => {
       const tool = approvedTools.find((item) => item.id === id);
@@ -389,7 +401,7 @@ export function configuredMcpDiscovery(
       return run(async (capabilities, call) => {
         record(capabilities.tools);
         // Verify the exact descriptor set in the SAME session as the call.
-        const catalog = bindMcpToolList(await call("tools/list"), KOSMORA_MCP_BEARER);
+        const catalog = await collectBoundMcpCatalog(call, KOSMORA_MCP_BEARER);
         if (
           boundMcpCatalogDigest(catalog) !== catalogDigest ||
           !catalog.tools.some((item) => item.name === tool.name)

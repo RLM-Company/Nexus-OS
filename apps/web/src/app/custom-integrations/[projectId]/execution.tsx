@@ -29,12 +29,26 @@ type Grant = {
   oauth_refresh_remaining?: number;
 };
 type Status = { connected: boolean; grant: Grant | null };
+type Snapshot = {
+  status: string;
+  version_available?: boolean;
+  before?: Record<string, string | number | boolean | null>;
+  confirmation_id?: string;
+};
 export type Review = {
   readback_operation_id?: string;
+  snapshot?: Snapshot;
   decision?: {
     variant: Variant | "single";
     status:
-      "WAITING_CONFIRMATION" | "READY" | "RESERVED" | "SUCCEEDED" | "FAILED" | "DENIED" | "PAUSED";
+      | "WAITING_CONFIRMATION"
+      | "READY"
+      | "RESERVED"
+      | "SUCCEEDED"
+      | "FAILED"
+      | "DENIED"
+      | "PAUSED"
+      | "VERSION_CONFLICT";
     confirmation_id?: string;
   };
   plan?: RequestPlan;
@@ -46,6 +60,8 @@ export type Review = {
   execution_authorized: false;
 };
 type Preview = {
+  snapshot?: boolean;
+  protected_write?: boolean;
   variant?: Variant | "single";
   plan: RequestPlan;
   reviewed_plan_sha256: string;
@@ -434,6 +450,39 @@ export function ConnectorGrant({
   );
 }
 
+function CurrentValues({
+  before,
+  plan
+}: {
+  before: NonNullable<Snapshot["before"]>;
+  plan: RequestPlan;
+}) {
+  let next: Record<string, unknown>;
+  try {
+    const body: unknown = JSON.parse(plan.body ?? "");
+    if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+    next = body as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const keys = Object.keys(before).filter(
+    (key) => Object.hasOwn(next, key) && before[key] !== next[key]
+  );
+  if (!keys.length) return null;
+  return (
+    <details open>
+      <summary>Изменения относительно сохранённой версии</summary>
+      {keys.map((key) => (
+        <p key={key} className={styles.target}>
+          <strong>{key}</strong> <code>{JSON.stringify(before[key])}</code>
+          {" → "}
+          <code>{JSON.stringify(next[key])}</code>
+        </p>
+      ))}
+    </details>
+  );
+}
+
 export function ProposalHandoff({
   projectId,
   generation,
@@ -455,6 +504,8 @@ export function ProposalHandoff({
     proposal.decision?.variant === "single" ? null : (proposal.decision?.variant ?? null)
   );
   const [readPlan, setReadPlan] = useState<Preview | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(proposal.snapshot ?? null);
+  const [snapshotPlan, setSnapshotPlan] = useState<Preview | null>(null);
   const [readResult, setReadResult] = useState<
     | (Outcome & {
         receipt?: {
@@ -506,7 +557,8 @@ export function ProposalHandoff({
   }
 
   function prepare() {
-    if (proposal.alternative_plan && !variant) return;
+    if ((proposal.alternative_plan && !variant) || (snapshot && !snapshot.version_available))
+      return;
     setPreview(null);
     setConsent(false);
     void run(async (signal) => {
@@ -530,6 +582,7 @@ export function ProposalHandoff({
         value.request_id !== proposal.proposal_id ||
         value.proposal_generation !== generation ||
         value.grant_generation !== grant.generation ||
+        !!value.protected_write !== !!snapshot?.version_available ||
         value.variant !== (variant ?? undefined) ||
         !expected ||
         value.plan.method !== expected.method ||
@@ -558,6 +611,52 @@ export function ProposalHandoff({
       });
       signal.throwIfAborted();
       setOutcome(result);
+    });
+  }
+
+  function protect() {
+    setPreview(null);
+    setConsent(false);
+    void run(async (signal) => {
+      const { grant } = await api<Status>(grantPath, signal);
+      if (
+        !grant ||
+        grant.revision !== proposal.revision ||
+        !proposal.readback_operation_id ||
+        !grant.operations.includes(proposal.readback_operation_id) ||
+        !grant.operations.includes(proposal.operation_id)
+      )
+        return setNotice("Для защиты нужны права на чтение и изменение одной записи.");
+      const plan =
+        snapshotPlan ??
+        (await api<Preview>(path + "/snapshot-preview", signal, {
+          grant_generation: grant.generation
+        }));
+      signal.throwIfAborted();
+      if (
+        !plan.snapshot ||
+        plan.plan.method !== "GET" ||
+        plan.plan.body !== undefined ||
+        plan.plan.url !== proposal.plan?.url ||
+        plan.request_id !== proposal.proposal_id ||
+        plan.proposal_generation !== generation ||
+        plan.grant_generation !== grant.generation
+      )
+        return setNotice("Адрес или доступ изменился. Откройте предложение заново.");
+      if (!snapshotPlan && !snapshot) {
+        setSnapshotPlan(plan);
+        return;
+      }
+      setSnapshot({ status: "READING" });
+      const result = await api<Snapshot>(path + "/snapshot", signal, {
+        grant_generation: plan.grant_generation,
+        reviewed_plan_sha256: plan.reviewed_plan_sha256
+      }).catch((error: unknown) => {
+        if (!signal.aborted) setSnapshot({ status: "UNKNOWN" });
+        throw error;
+      });
+      signal.throwIfAborted();
+      setSnapshot(result);
     });
   }
 
@@ -611,6 +710,9 @@ export function ProposalHandoff({
       outcome?.status ?? ""
     );
   const comparison = outcome?.response_comparison;
+  const chosen = variant === "alternative" ? proposal.alternative_plan : proposal.plan;
+  const needsVersion = !!snapshot && !snapshot.version_available;
+  const versionConflict = outcome?.status === "VERSION_CONFLICT";
   return (
     <section className={styles.panel} aria-label="Подтверждённое исполнение предложения">
       <h3>
@@ -640,14 +742,98 @@ export function ProposalHandoff({
           предложения: обновление страницы не создаёт новую внешнюю операцию.
         </p>
       )}
+      {proposal.readback_operation_id && !terminal && (!locked || snapshot?.version_available) && (
+        <section className={styles.form} aria-label="Защита от перезаписи">
+          {snapshot?.version_available ? (
+            <>
+              <strong role="status">Версия зафиксирована</strong>
+              <small>
+                Запрос будет отправлен с условием If-Match. Сервис с поддержкой этого условия
+                отклонит запись, если данные уже изменились.
+              </small>
+              {snapshot.before && chosen && (!proposal.alternative_plan || variant) && (
+                <CurrentValues plan={chosen} before={snapshot.before} />
+              )}
+            </>
+          ) : snapshot &&
+            !["WAITING_CONFIRMATION", "READY", "READING"].includes(snapshot.status) ? (
+            <p role="alert">
+              {["EXECUTED", "SUCCEEDED"].includes(snapshot.status)
+                ? "Сервис не предоставил надёжную версию записи. Изменение заблокировано."
+                : "Не удалось подтвердить версию. Обновите предложение и проверьте состояние доступа."}
+            </p>
+          ) : (
+            <>
+              {!snapshot && !snapshotPlan && (
+                <small>
+                  Обычная отправка может перезаписать чужие правки. Можно заранее запросить версию
+                  записи.
+                </small>
+              )}
+              {(snapshotPlan || snapshot) && (
+                <>
+                  <code className={styles.target}>GET {proposal.plan?.url}</code>
+                  <small>
+                    Отдельное чтение с подтверждением. После запроса подтверждения это поручение
+                    можно отправить только с проверкой версии. Если сервис не выдаёт строгий ETag,
+                    запись будет заблокирована.
+                  </small>
+                </>
+              )}
+              {snapshot?.confirmation_id && (
+                <p>
+                  Подтвердите чтение в{" "}
+                  <Link
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={
+                      "/control-center?project=" +
+                      encodeURIComponent(projectId) +
+                      "#confirmation-" +
+                      encodeURIComponent(snapshot.confirmation_id)
+                    }
+                  >
+                    центре управления
+                  </Link>
+                  .
+                </p>
+              )}
+              <button type="button" disabled={busy} onClick={protect}>
+                {snapshot
+                  ? "Продолжить проверку версии"
+                  : snapshotPlan
+                    ? "Запросить подтверждение версии"
+                    : "Защитить от перезаписи"}
+              </button>
+              {snapshotPlan && !snapshot && (
+                <button type="button" disabled={busy} onClick={() => setSnapshotPlan(null)}>
+                  Отмена
+                </button>
+              )}
+            </>
+          )}
+        </section>
+      )}
+      {versionConflict && (
+        <p role="alert">
+          Версия изменилась. Сервис отклонил запись. Сверьте актуальные данные и подготовьте новое
+          предложение.
+        </p>
+      )}
       <button
         type="button"
-        disabled={busy || !!terminal || (!!proposal.alternative_plan && !variant)}
+        disabled={
+          busy ||
+          !!terminal ||
+          needsVersion ||
+          (!!snapshotPlan && !snapshot) ||
+          (!!proposal.alternative_plan && !variant)
+        }
         onClick={prepare}
       >
         Проверить внешний план
       </button>
-      {preview && (
+      {preview && !versionConflict && (
         <>
           <pre>{JSON.stringify(preview.plan, null, 2)}</pre>
           <label>
@@ -801,7 +987,7 @@ export function ProposalHandoff({
           )}
         </section>
       )}
-      {outcome && terminal && outcome.status !== "SUCCEEDED" && (
+      {outcome && terminal && outcome.status !== "SUCCEEDED" && !versionConflict && (
         <details open={!proposal.alternative_plan}>
           <summary>Данные операции</summary>
           <pre>{JSON.stringify(outcome, null, 2)}</pre>

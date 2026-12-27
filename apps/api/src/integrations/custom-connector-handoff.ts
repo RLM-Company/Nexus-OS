@@ -44,7 +44,10 @@ export class CustomConnectorHandoff {
     const { proposal, binding } = this.current(scope, generation, proposalId);
     if (!proposal.alternative_plan && !proposal.readback_operation_id) return proposal;
     const decision = this.execution.decision(scope, proposal.connector_id, proposalId, binding);
-    return decision ? { ...proposal, decision } : proposal;
+    const snapshot = proposal.readback_operation_id
+      ? this.execution.snapshotStatus(scope, proposal.connector_id, proposalId, binding)
+      : null;
+    return { ...proposal, ...(decision ? { decision } : {}), ...(snapshot ? { snapshot } : {}) };
   }
 
   // Compile a separate, owner-approved GET from the original immutable choice.
@@ -53,16 +56,33 @@ export class CustomConnectorHandoff {
     scope: CustomScope,
     generation: string,
     proposalId: string,
-    grantGeneration: string
+    grantGeneration: string,
+    snapshot = false
   ) {
     const { proposal, binding } = this.current(scope, generation, proposalId);
     const id = proposal.connector_id;
     const operation = proposal.readback_operation_id;
     if (!operation) throw Error("CUSTOM_READBACK_UNAVAILABLE");
     const decision = this.execution.decision(scope, id, proposalId, binding, grantGeneration);
-    if (!decision || !["SUCCEEDED", "FAILED", "RESERVED"].includes(decision.status))
+    if (
+      snapshot
+        ? decision
+        : !decision || !["SUCCEEDED", "FAILED", "RESERVED"].includes(decision.status)
+    )
       throw Error("CUSTOM_READBACK_NOT_READY");
-    const chosen = select(proposal, decision.variant === "single" ? undefined : decision.variant);
+    const variant = decision?.variant ?? "single";
+    const chosen = snapshot
+      ? { plan: proposal.plan, args: proposal.arguments }
+      : select(proposal, variant === "single" ? undefined : variant);
+    // Both operations must still be allowed by the same grant. A read-only
+    // connection cannot prepare a conditional mutation for another grant.
+    if (snapshot)
+      this.execution.plan(scope, id, {
+        revision: proposal.revision,
+        generation: grantGeneration,
+        operation_id: proposal.operation_id,
+        arguments: chosen.args
+      });
     const { path, query } = chosen.args as Record<string, unknown>;
     const args = { ...(path ? { path } : {}), ...(query ? { query } : {}) };
     const call = {
@@ -86,15 +106,72 @@ export class CustomConnectorHandoff {
       binding,
       call,
       body,
-      variant: decision.variant,
+      alternateBody: proposal.alternative_plan?.body,
+      variant,
       preview: {
         ...preview,
         request_id: proposalId,
         proposal_generation: generation,
         grant_generation: grantGeneration,
-        variant: decision.variant
+        ...(snapshot ? { snapshot: true } : { variant })
       }
     };
+  }
+
+  previewSnapshot(
+    scope: CustomScope,
+    generation: string,
+    proposalId: string,
+    grantGeneration: string
+  ) {
+    return this.readback(scope, generation, proposalId, grantGeneration, true).preview;
+  }
+
+  async snapshot(
+    scope: CustomScope,
+    generation: string,
+    proposalId: string,
+    grantGeneration: string,
+    digest: string,
+    assertContext: () => void
+  ) {
+    assertContext();
+    const read = this.readback(scope, generation, proposalId, grantGeneration, true);
+    if (read.preview.reviewed_plan_sha256 !== digest) throw Error("CUSTOM_PLAN_CHANGED");
+    const outcome = await this.execution.invoke(
+      scope,
+      read.id,
+      { ...read.call, request_id: proposalId, reviewed_plan_sha256: digest },
+      () => {
+        assertContext();
+        if (this.current(scope, generation, proposalId).binding !== read.binding)
+          throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+      },
+      { variant: "single", binding: read.binding, snapshot: true }
+    );
+    if (!("before" in outcome)) return outcome;
+    // Surface only primitive fields present in the proposed update. Never
+    // include unrelated fields, embedded objects, or any transport headers.
+    const { before, ...result } = outcome;
+    const current = before as Record<string, unknown>;
+    // Both choices refer to the same resource. Switching variants should
+    // reveal the original value of a field only present in the other choice.
+    const keys = new Set(
+      [read.body, read.alternateBody].flatMap((body) =>
+        body ? Object.keys(JSON.parse(body) as Record<string, unknown>) : []
+      )
+    );
+    const fields = [...keys].filter((key) => {
+      if (!Object.hasOwn(current, key)) return false;
+      const value = current[key];
+      return (
+        value === null ||
+        typeof value === "number" ||
+        typeof value === "boolean" ||
+        (typeof value === "string" && value.length <= 256 && !/[\p{Cc}]/u.test(value))
+      );
+    });
+    return { ...result, before: Object.fromEntries(fields.map((key) => [key, current[key]])) };
   }
 
   previewReadback(
@@ -137,7 +214,7 @@ export class CustomConnectorHandoff {
     grantGeneration: string,
     variant?: ProposalVariant
   ) {
-    const { proposal } = this.current(scope, generation, proposalId);
+    const { proposal, binding } = this.current(scope, generation, proposalId);
     const selected = select(proposal, variant);
     const call = {
       revision: proposal.revision,
@@ -145,7 +222,10 @@ export class CustomConnectorHandoff {
       operation_id: proposal.operation_id,
       arguments: selected.args
     };
-    const plan = this.execution.plan(scope, proposal.connector_id, call);
+    const plan = this.execution.plan(scope, proposal.connector_id, call, {
+      requestId: proposalId,
+      binding
+    });
     if (integrationArgumentHash(plan.plan) !== integrationArgumentHash(selected.plan))
       throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
     return {

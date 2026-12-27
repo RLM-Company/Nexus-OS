@@ -197,7 +197,7 @@ test("custom connector import previews locally, requires review and saves a scop
         base_url: "https://api.example.com",
         document
       });
-      return route.fulfill({ json: draft });
+      return route.fulfill({ json: { ...draft, compatibility: { can_save: true, issues: [] } } });
     }
     if (path === base + "/crm" && req.method() === "PUT") {
       writes++;
@@ -275,6 +275,140 @@ test("custom connector import previews locally, requires review and saves a scop
   ).toBeVisible();
 });
 
+test("OpenAPI compatibility explains blocked operations and preserves review-only access", async ({
+  page
+}) => {
+  const project = "compatibility-fixture";
+  const base = "/api/v1/projects/" + project + "/integrations/custom";
+  const service = {
+    openapi: "3.0.3",
+    components: {
+      securitySchemes: {
+        token: { type: "http", scheme: "bearer" },
+        login: { type: "http", scheme: "basic" }
+      }
+    },
+    security: [{ token: [] }]
+  };
+  const paths = {
+    "/contacts": { get: {} },
+    "/private": { get: { security: [{ login: [] }] } }
+  };
+  const mixed = JSON.stringify({ ...service, paths: { ...paths, "/status": { head: {} } } });
+  const corrected = JSON.stringify({ ...service, paths });
+  const auth = {
+    operation_index: 2,
+    method: "GET",
+    path: "/private",
+    field_path: 'paths["/private"].get.security',
+    reason: "CUSTOM_AUTH_REQUIREMENT_UNSUPPORTED",
+    message: "Способ авторизации не поддерживается или задан неоднозначно.",
+    remediation:
+      "Сверьте требования сервиса. Поддерживаются Bearer, API-ключ в разрешённом заголовке и OAuth 2.0 Authorization Code. Не удаляйте обязательную авторизацию.",
+    review_only: true
+  };
+  const method = {
+    operation_index: 3,
+    method: "HEAD",
+    path: "/status",
+    field_path: 'paths["/status"].head',
+    reason: "CUSTOM_UNSUPPORTED_METHOD",
+    message: "Метод HTTP не поддерживается.",
+    remediation: "Оставьте в спецификации только операции GET, POST, PUT, PATCH или DELETE.",
+    review_only: false
+  };
+  const operation = { method: "GET", parameters: [], body: null };
+  const drafts = [mixed, corrected];
+  const writes: string[] = [];
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === base + "/preview" && request.method() === "POST") {
+      const { document, connector_id, base_url } = request.postDataJSON();
+      expect(document).toBe(drafts.shift());
+      const blocked = document === mixed;
+      return route.fulfill({
+        json: {
+          connector_id,
+          base_url,
+          draft_sha256: (blocked ? "a" : "b").repeat(64),
+          operations: [
+            { ...operation, id: "op_1", path: "/contacts", exact_auth: { kind: "bearer" } },
+            { ...operation, id: "op_2", path: "/private", exact_auth: null, auth_kinds: ["basic"] }
+          ],
+          skipped: blocked ? [{ operation_index: 3, reason: method.reason }] : [],
+          compatibility: { can_save: !blocked, issues: blocked ? [auth, method] : [auth] },
+          execution_enabled: false
+        }
+      });
+    }
+    if (request.method() !== "GET") writes.push(path);
+    if (path.endsWith("/custom-mode"))
+      return route.fulfill({ json: { grants: [], proposals: [], execution_enabled: false } });
+    if (path.endsWith("/custom-readiness"))
+      return route.fulfill({ json: { wiring: { http: false } } });
+    return route.fulfill({ json: { items: [], available: false } });
+  });
+  await page.goto("/custom-integrations/" + project);
+  await page.getByLabel("Идентификатор").fill("crm");
+  await page.getByLabel("Базовый HTTPS URL").fill("https://api.example.com");
+  const source = page.getByLabel("JSON спецификации");
+  await source.fill(mixed);
+  const check = page.getByRole("button", { name: "Проверить спецификацию" });
+  await expect(check).toBeEnabled();
+  await check.press("Enter");
+  const preview = page.getByRole("region", { name: "Предпросмотр" });
+  const rows = preview.getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: "GET /contacts" })).toContainText(
+    "Поддерживается · токен Bearer"
+  );
+  for (const issue of [method, auth]) {
+    const row = rows.filter({ hasText: issue.method + " " + issue.path });
+    await expect(row).toContainText(
+      issue.review_only ? "Только просмотр · HTTP Basic" : "Заблокирована"
+    );
+    for (const value of [issue.field_path, issue.message, issue.remediation])
+      await expect(row.getByText(value, { exact: true })).toBeVisible();
+  }
+  const review = preview.getByRole("checkbox");
+  const save = preview.getByRole("button", { name: "Сохранить черновик" });
+  await expect(preview.getByRole("alert")).toContainText("исправьте заблокированные операции");
+  await expect(review).toBeDisabled();
+  await expect(save).toBeDisabled();
+  const capture = process.env.KOSMORA_CAPTURE_COMPAT_FILE;
+  const desktop = page.viewportSize();
+  for (const narrow of [false, true]) {
+    if (narrow) await page.setViewportSize({ width: 375, height: 812 });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(Array.from(document.images, (image) => image.decode()));
+    });
+    expect(await preview.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
+    if (capture)
+      await preview.screenshot({
+        path: narrow ? capture.replace(/\.png$/iu, "") + "-narrow.png" : capture,
+        animations: "disabled"
+      });
+  }
+  if (desktop) await page.setViewportSize(desktop);
+  await source.fill(corrected);
+  await expect(preview).toHaveCount(0);
+  await check.click();
+  await expect(rows).toHaveCount(2);
+  const summary = preview.locator("summary").filter({ hasText: "GET /contacts" });
+  await summary.press("Enter");
+  await expect(preview.locator("pre:visible")).toContainText('"kind": "bearer"');
+  await expect(review).toHaveAccessibleName(/«Только просмотр» нельзя вызвать/);
+  await expect(save).toBeDisabled();
+  await review.check();
+  await expect(save).toBeEnabled();
+  await source.fill(mixed);
+  await expect(preview).toHaveCount(0);
+  expect(drafts).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
 test("custom API infers a nested request locally and sends only a schema for review", async ({
   page
 }) => {
@@ -304,6 +438,7 @@ test("custom API infers a nested request locally and sends only a schema for rev
             }
           ],
           skipped: [],
+          compatibility: { can_save: true, issues: [] },
           execution_enabled: false
         }
       });
@@ -399,6 +534,7 @@ test("quick connection checks the repository and keeps unavailable credentials o
           draft_sha256: "a".repeat(64),
           operations,
           skipped: [],
+          compatibility: { can_save: true, issues: [] },
           execution_enabled: false
         }
       });

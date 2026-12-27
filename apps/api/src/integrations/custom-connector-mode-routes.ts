@@ -178,64 +178,66 @@ export function registerCustomConnectorModeRoutes(
   type ProposalParams = Params & { generation: string; proposalId: string };
   const proposalParams = Type.Object({ projectId, generation: uuid, proposalId: uuid });
   const sha = Type.String({ pattern: "^[a-f0-9]{64}$" });
-  app.post<{ Params: ProposalParams; Body: { grant_generation: string } }>(
-    path + "/proposals/:generation/:proposalId/readback-preview",
-    {
-      bodyLimit: 1024,
-      schema: {
-        params: proposalParams,
-        body: Type.Object({ grant_generation: uuid }, { additionalProperties: false })
+  for (const stage of ["snapshot", "readback"] as const) {
+    app.post<{ Params: ProposalParams; Body: { grant_generation: string } }>(
+      path + "/proposals/:generation/:proposalId/" + stage + "-preview",
+      {
+        bodyLimit: 1024,
+        schema: {
+          params: proposalParams,
+          body: Type.Object({ grant_generation: uuid }, { additionalProperties: false })
+        }
+      },
+      (req, reply) => {
+        const owned = scope(req, reply, req.params.projectId, true);
+        if (!owned) return;
+        if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+        try {
+          return handoff[stage === "snapshot" ? "previewSnapshot" : "previewReadback"](
+            owned,
+            req.params.generation,
+            req.params.proposalId,
+            req.body.grant_generation
+          );
+        } catch (value) {
+          return error(reply, value);
+        }
       }
-    },
-    (req, reply) => {
-      const owned = scope(req, reply, req.params.projectId, true);
-      if (!owned) return;
-      if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
-      try {
-        return handoff.previewReadback(
-          owned,
-          req.params.generation,
-          req.params.proposalId,
-          req.body.grant_generation
-        );
-      } catch (value) {
-        return error(reply, value);
+    );
+    app.post<{
+      Params: ProposalParams;
+      Body: { grant_generation: string; reviewed_plan_sha256: string };
+    }>(
+      path + "/proposals/:generation/:proposalId/" + stage,
+      {
+        bodyLimit: 1024,
+        schema: {
+          params: proposalParams,
+          body: Type.Object(
+            { grant_generation: uuid, reviewed_plan_sha256: sha },
+            { additionalProperties: false }
+          )
+        }
+      },
+      async (req, reply) => {
+        const owned = scope(req, reply, req.params.projectId, true);
+        if (!owned) return;
+        if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+        try {
+          return await handoff[stage === "snapshot" ? "snapshot" : "verify"](
+            owned,
+            req.params.generation,
+            req.params.proposalId,
+            req.body.grant_generation,
+            req.body.reviewed_plan_sha256,
+            () => deps.assertSessionCurrent?.(req)
+          );
+        } catch (value) {
+          return error(reply, value);
+        }
       }
-    }
-  );
-  app.post<{
-    Params: ProposalParams;
-    Body: { grant_generation: string; reviewed_plan_sha256: string };
-  }>(
-    path + "/proposals/:generation/:proposalId/readback",
-    {
-      bodyLimit: 1024,
-      schema: {
-        params: proposalParams,
-        body: Type.Object(
-          { grant_generation: uuid, reviewed_plan_sha256: sha },
-          { additionalProperties: false }
-        )
-      }
-    },
-    async (req, reply) => {
-      const owned = scope(req, reply, req.params.projectId, true);
-      if (!owned) return;
-      if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
-      try {
-        return await handoff.verify(
-          owned,
-          req.params.generation,
-          req.params.proposalId,
-          req.body.grant_generation,
-          req.body.reviewed_plan_sha256,
-          () => deps.assertSessionCurrent?.(req)
-        );
-      } catch (value) {
-        return error(reply, value);
-      }
-    }
-  );
+    );
+  }
   const variant = Type.Optional(Type.Union([Type.Literal("primary"), Type.Literal("alternative")]));
   type Selection = { grant_generation: string; variant?: ProposalVariant };
   app.post<{ Params: ProposalParams; Body: Selection }>(

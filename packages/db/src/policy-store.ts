@@ -538,17 +538,26 @@ export class PolicyStore {
       );
   }
 
+  // Called inside BEGIN IMMEDIATE so mutually exclusive requests cannot both
+  // pass a preflight in different tabs (or processes) and then both commit.
+  #requireAbsent(projectId: string, key?: string) {
+    if (key !== undefined && this.getOperation(projectId, key))
+      throw new PolicyStoreConflictError("A conflicting operation already exists.");
+  }
+
   createConfirmation(
     intent: PolicyIntent,
     verdict: PolicyVerdict,
     requestedAt: string,
-    ttlMs = 15 * 60 * 1_000
+    ttlMs = 15 * 60 * 1_000,
+    requireAbsentKey?: string
   ): ConfirmationRequest {
     this.#assertDecisionBindings(intent, verdict, "NEEDS_CONFIRMATION", requestedAt);
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 1) {
       throw new RangeError("Confirmation TTL must be a positive safe integer");
     }
     return this.#transaction(() => {
+      this.#requireAbsent(intent.project_id, requireAbsentKey);
       const existing = this.getOperation(intent.project_id, intent.idempotency_key);
       if (existing) {
         this.#assertSameIntent(existing, intent);
@@ -832,7 +841,8 @@ export class PolicyStore {
     intent: PolicyIntent,
     verdict: PolicyVerdict,
     status: "DENIED" | "PAUSED",
-    timestamp = nowIso()
+    timestamp = nowIso(),
+    requireAbsentKey?: string
   ): StoredPolicyOperation {
     this.#assertDecisionBindings(
       intent,
@@ -841,6 +851,7 @@ export class PolicyStore {
       timestamp
     );
     return this.#transaction(() => {
+      this.#requireAbsent(intent.project_id, requireAbsentKey);
       const existing = this.getOperation(intent.project_id, intent.idempotency_key);
       if (existing) {
         this.#assertSameIntent(existing, intent);

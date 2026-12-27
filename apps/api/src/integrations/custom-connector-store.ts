@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { connectorImportError } from "./custom-connector-compatibility.js";
 import {
   compileCustomConnectorDraft,
   type CustomConnectorDraftInput
@@ -128,7 +129,8 @@ export class CustomConnectorStore {
     checkRevision(expectedRevision, true);
     const draft = compileCustomConnectorDraft(input);
     if (draft.draft_sha256 !== reviewedDigest) throw Error("CUSTOM_DRAFT_CHANGED");
-    if (!draft.operations.length) throw Error("CUSTOM_EMPTY_DRAFT");
+    const importError = connectorImportError(draft);
+    if (importError) throw Error(importError);
     const serialized = JSON.stringify(draft);
     const bytes = Buffer.byteLength(serialized);
     if (bytes > 256_000) throw Error("CUSTOM_DRAFT_SIZE_LIMIT");
