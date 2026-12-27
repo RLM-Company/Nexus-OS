@@ -9,8 +9,10 @@ import {
 
 type Obj = Record<string, unknown>;
 type Scalar = "string" | "integer" | "number" | "boolean";
-type Field = { name: string; type: Scalar; required: boolean };
-type ItemShape = { type: Scalar } | { type: "object"; fields: BodyField[] };
+type Literal = string | number | boolean;
+type ScalarShape = { type: Scalar; enum?: Literal[]; minimum?: number; maximum?: number };
+type Field = { name: string; required: boolean } & ScalarShape;
+type ItemShape = ScalarShape | { type: "object"; fields: BodyField[] };
 export type BodyShape =
   ItemShape | { type: "array"; items: ItemShape; minItems: number; maxItems: number };
 type BodyField = { name: string; required: boolean } & BodyShape;
@@ -126,13 +128,10 @@ const scalarConstraints = [
   "oneOf",
   "anyOf",
   "not",
-  "enum",
   "const",
   "nullable",
   "pattern",
   "format",
-  "minimum",
-  "maximum",
   "exclusiveMinimum",
   "exclusiveMaximum",
   "multipleOf",
@@ -143,7 +142,17 @@ const scalarConstraints = [
   "writeOnly"
 ];
 
-function scalar(root: Obj, raw: unknown, field: string): Scalar {
+export function scalarSchema(shape: ScalarShape): ScalarShape {
+  const { type, minimum, maximum } = shape;
+  return {
+    type,
+    ...(shape.enum ? { enum: shape.enum } : {}),
+    ...(minimum !== undefined ? { minimum } : {}),
+    ...(maximum !== undefined ? { maximum } : {})
+  };
+}
+
+function scalar(root: Obj, raw: unknown, field: string): ScalarShape {
   const schema = dereference(root, raw, field);
   const constraint = scalarConstraints.find((key) => Object.hasOwn(schema, key));
   if (constraint || typeof schema.type !== "string" || !scalarTypes.has(schema.type))
@@ -151,7 +160,54 @@ function scalar(root: Obj, raw: unknown, field: string): Scalar {
       "CUSTOM_UNSUPPORTED_SCHEMA",
       field + "." + (constraint ?? "type")
     );
-  return schema.type as Scalar;
+  const type = schema.type as Scalar;
+  const result: ScalarShape = { type };
+  for (const bound of ["minimum", "maximum"] as const) {
+    const n = schema[bound];
+    if (n === undefined) continue;
+    if (
+      (type !== "number" && type !== "integer") ||
+      typeof n !== "number" ||
+      !Number.isFinite(n) ||
+      Math.abs(n) > Number.MAX_SAFE_INTEGER ||
+      (type === "integer" && !Number.isSafeInteger(n)) ||
+      (bound === "maximum" && result.minimum !== undefined && n < result.minimum)
+    )
+      throw new ConnectorFieldError("CUSTOM_UNSUPPORTED_SCHEMA", field + "." + bound);
+    result[bound] = n;
+  }
+  const values = schema.enum;
+  if (values !== undefined) {
+    // Enumerations enter model-visible schemas. Keep them to short, typed
+    // choices, not arbitrary examples, free text or fixed single values.
+    const valid = (v: unknown): v is Literal => {
+      if (type === "string")
+        return (
+          typeof v === "string" &&
+          /^[\p{L}\p{N}_][\p{L}\p{N}_.-]{0,47}$/u.test(v) &&
+          !/^(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA)/iu.test(v)
+        );
+      if (type === "boolean") return typeof v === "boolean";
+      return (
+        typeof v === "number" &&
+        Number.isFinite(v) &&
+        Math.abs(v) <= Number.MAX_SAFE_INTEGER &&
+        (type !== "integer" || Number.isSafeInteger(v)) &&
+        (result.minimum === undefined || v >= result.minimum) &&
+        (result.maximum === undefined || v <= result.maximum)
+      );
+    };
+    if (
+      !Array.isArray(values) ||
+      values.length < 2 ||
+      values.length > 32 ||
+      !values.every(valid) ||
+      new Set(values).size !== values.length
+    )
+      throw new ConnectorFieldError("CUSTOM_UNSUPPORTED_SCHEMA", field + ".enum");
+    result.enum = values;
+  }
+  return result;
 }
 
 function parameters(root: Obj, raw: unknown, swagger: boolean, field: string) {
@@ -184,12 +240,12 @@ function parameters(root: Obj, raw: unknown, swagger: boolean, field: string) {
       throw new ConnectorFieldError("CUSTOM_UNSUPPORTED_PARAMETER", at);
     if (location === "path" && parameter.required !== true)
       throw new ConnectorFieldError("CUSTOM_UNSUPPORTED_PARAMETER", at + ".required");
-    const type = swagger
+    const shape = swagger
       ? scalar(root, parameter, at)
       : scalar(root, parameter.schema, at + ".schema");
     const key = location + ":" + name;
     if (result.has(key)) throw new ConnectorFieldError("CUSTOM_DUPLICATE_PARAMETER", at);
-    result.set(key, { name, location, type, required: parameter.required === true });
+    result.set(key, { name, location, ...shape, required: parameter.required === true });
   }
   return result;
 }
@@ -200,7 +256,9 @@ function checkKeys(schema: Obj, allowed: string[], field: string) {
   if (extra !== undefined)
     throw new ConnectorFieldError(
       "CUSTOM_UNSUPPORTED_SCHEMA",
-      scalarConstraints.includes(extra) ? field + "." + extra : field
+      scalarConstraints.includes(extra) || ["enum", "minimum", "maximum"].includes(extra)
+        ? field + "." + extra
+        : field
     );
 }
 
@@ -232,8 +290,8 @@ function bodyFields(root: Obj, raw: unknown, field: string): BodyField[] {
       return { type: "array", items, minItems, maxItems };
     }
     if (schema.type !== "object") {
-      checkKeys(schema, [], at);
-      return { type: scalar(root, schema, at) };
+      checkKeys(schema, ["enum", "minimum", "maximum"], at);
+      return scalar(root, schema, at);
     }
     checkKeys(schema, ["properties", "required", "additionalProperties"], at);
     const { properties, required = [] } = schema;
@@ -276,7 +334,7 @@ export function connectorObjectSchema(fields: readonly BodyField[]): Obj {
         minItems: shape.minItems,
         maxItems: shape.maxItems
       };
-    return { type: shape.type };
+    return scalarSchema(shape);
   }
   return {
     type: "object",
@@ -457,6 +515,15 @@ export function previewCustomConnectorDraft(input: CustomConnectorDraftInput) {
   return { ...draft, compatibility: { can_save: !connectorImportError(draft), issues } };
 }
 
+// A small document can repeat the same local reference in hundreds of fields.
+// Count each use, including array items, before materializing any model tools.
+function choiceBytes(shape: BodyShape): number {
+  if (shape.type === "object")
+    return shape.fields.reduce((sum, item) => sum + choiceBytes(item), 0);
+  if (shape.type === "array") return choiceBytes(shape.items);
+  return shape.enum ? Buffer.byteLength(JSON.stringify(shape.enum)) : 0;
+}
+
 const pathFields = new Set<string>(["parameters", "servers", "description", "summary", ...methods]);
 const unsupportedMethods = new Set(["head", "options", "trace", "connect"]);
 
@@ -493,6 +560,7 @@ function compile(
     enabled: false;
   }> = [];
   const skipped: Array<{ operation_index: number; reason: string }> = [];
+  let choiceBudget = 256_000;
   let count = 0;
   for (const [path, rawPath] of Object.entries(paths).sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0
@@ -548,6 +616,13 @@ function compile(
           operation.security === undefined ? "security" : operationField + ".security";
         const kinds = authKinds(root, operation, swagger, securityField);
         const auth = exactAuth(root, operation, swagger);
+        const bytes = [...values, ...(body?.fields ?? [])].reduce(
+          (sum, item) => sum + choiceBytes(item),
+          0
+        );
+        if (bytes > 16_384 || bytes > choiceBudget)
+          throw new ConnectorFieldError("CUSTOM_ENUM_EXPANSION_LIMIT", operationField);
+        choiceBudget -= bytes;
         if (!auth)
           issues?.push(
             compatibilityIssue(

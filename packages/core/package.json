@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./connector-ranking": {
+      "development": "./src/connector-ranking.ts",
+      "types": "./src/connector-ranking.ts",
+      "default": "./dist/connector-ranking.js"
+    },
     "./apex": {
       "development": "./src/apex/index.ts",
       "types": "./src/apex/index.ts",

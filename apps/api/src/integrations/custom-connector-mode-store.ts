@@ -1,4 +1,5 @@
 import type { ManagerWork } from "@cosmora/contracts";
+import { orderConnectorTools } from "@cosmora/core/connector-ranking";
 import { proposalRequestId, workIntegrationTarget } from "./custom-connector-runtime-modes.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -394,7 +395,8 @@ export class CustomConnectorModeStore {
     scope: CustomScope,
     mode: CustomMode,
     allowed: () => boolean,
-    subject = ""
+    subject = "",
+    task = ""
   ): ProjectServiceTool[] {
     try {
       validateMode(mode, subject);
@@ -436,6 +438,7 @@ export class CustomConnectorModeStore {
             }
           };
           result.push({
+            proposalTarget: { method: op.method, path: op.path, connector: row.connector_id },
             active,
             bindProposalToRun: mode === "chat" || mode === "project_chat",
             definition: {
@@ -467,7 +470,7 @@ export class CustomConnectorModeStore {
           });
         }
       }
-      return result.length <= 8 ? result : [];
+      return result.length <= 8 ? orderConnectorTools(result, task) : [];
     } catch {
       return [];
     }

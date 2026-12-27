@@ -1057,7 +1057,8 @@ export class CodeAgentService {
           this.live(latest, signal);
           return latest.status === "running" && !signal.aborted;
         },
-        run.id
+        run.id,
+        run.task
       ) ?? []
     );
   }

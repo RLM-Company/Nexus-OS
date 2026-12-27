@@ -32,8 +32,16 @@ function validateValue(shape: BodyShape, value: unknown, budget: { remaining: nu
     (shape.type === "boolean" && typeof value === "boolean") ||
     (shape.type === "integer" && Number.isSafeInteger(value)) ||
     (shape.type === "number" && typeof value === "number" && Number.isFinite(value))
-  )
+  ) {
+    if (
+      (shape.enum && !shape.enum.some((allowed) => allowed === value)) ||
+      (typeof value === "number" &&
+        ((shape.minimum !== undefined && value < shape.minimum) ||
+          (shape.maximum !== undefined && value > shape.maximum)))
+    )
+      throw Error("CUSTOM_ARGUMENT_TYPE_INVALID");
     return value;
+  }
   throw Error("CUSTOM_ARGUMENT_TYPE_INVALID");
 }
 

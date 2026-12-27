@@ -422,7 +422,8 @@ export class ManagerWorkCoordinator {
         const next = targetFor(latest);
         return next?.mode === target.mode && next.subject === target.subject;
       },
-      target.subject
+      target.subject,
+      work.request.goal
     );
   }
 

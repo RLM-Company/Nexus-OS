@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { compileCustomConnectorDraft, connectorObjectSchema } from "./custom-connector-draft.js";
+import {
+  compileCustomConnectorDraft,
+  connectorObjectSchema,
+  scalarSchema
+} from "./custom-connector-draft.js";
 import type { CustomConnectorDraft } from "./custom-connector-store.js";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
 
@@ -59,7 +63,7 @@ export function exportCustomConnectorPackage(draft: CustomConnectorDraft) {
         name: param.name,
         in: param.location,
         required: param.required,
-        schema: { type: param.type }
+        schema: scalarSchema(param)
       })),
       ...(op.body
         ? {

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ModelRequest, ModelToolDefinition, ModelToolCall } from "@cosmora/contracts";
 import { estimateInputTokensUpperBound } from "@cosmora/core";
+import { orderConnectorTools, type ConnectorAction } from "@cosmora/core/connector-ranking";
 import {
   GatewayRunError,
   type ModelGatewayStreamEvent,
@@ -8,6 +9,7 @@ import {
 } from "@cosmora/model-gateway";
 
 export type ProjectServiceTool = {
+  proposalTarget?: ConnectorAction;
   bindProposalToRun?: boolean;
   definition: ModelToolDefinition;
   active?: () => boolean;
@@ -91,7 +93,10 @@ export async function* streamWithServices(
   assertActive();
   let request: ModelRequest = {
     ...original,
-    tools: tools.map((item) => item.definition),
+    tools: orderConnectorTools(
+      tools,
+      original.messages.findLast((message) => message.role === "user")?.content ?? ""
+    ).map((item) => item.definition),
     messages: [
       ...original.messages,
       {

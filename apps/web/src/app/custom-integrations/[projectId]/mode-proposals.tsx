@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./builder.module.css";
 import { ProposalHandoff, type Review } from "./execution";
+import { proposalCapacity, suggestActions } from "./operation-match";
 
 type Mode = "chat" | "project_chat" | "work" | "koscode" | "stars" | "automation";
 type Saved = {
@@ -11,7 +12,7 @@ type Saved = {
   draft: {
     connector_id: string;
     draft_sha256: string;
-    operations: { id: string; method: string; path: string }[];
+    operations: { id: string; method: string; path: string; exact_auth?: unknown }[];
   };
 };
 type Grant = {
@@ -64,7 +65,19 @@ async function request<T>(
         }),
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
-  if (!response.ok) throw Error(String(response.status));
+  if (!response.ok) {
+    if (response.status === 409) {
+      const body = (await response.json().catch(() => null)) as {
+        error?: { code?: string };
+      } | null;
+      if (
+        body?.error?.code === "CUSTOM_MODE_TOOL_LIMIT" ||
+        body?.error?.code === "CUSTOM_MODE_CHANGED"
+      )
+        throw Error(body.error.code);
+    }
+    throw Error(String(response.status));
+  }
   return (await response.json()) as T;
 }
 
@@ -77,6 +90,22 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
   const scoped = mode !== "chat" && mode !== "project_chat";
   const subjectValid = !scoped || /^[A-Za-z0-9_:.-]{1,256}$/u.test(subject);
   const [selected, setSelected] = useState<string[]>([]);
+  const [task, setTask] = useState("");
+  const capacity = proposalCapacity(
+    inventory?.grants ?? [],
+    saved?.draft.connector_id ?? "",
+    mode,
+    scoped ? subject : ""
+  );
+  const matches = suggestActions(saved?.draft.operations ?? [], task);
+  const suggested = matches
+    .filter((op) => !selected.includes(op.id))
+    .slice(0, Math.max(0, capacity.remaining - selected.length));
+  function resetChoice() {
+    setSelected([]);
+    setTask("");
+    setConsent(false);
+  }
   const [consent, setConsent] = useState(false);
   const [detail, setDetail] = useState<{
     generation: string;
@@ -108,6 +137,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
   }, [path]);
 
   async function refresh(signal: AbortSignal) {
+    setConsent(false);
     const value = await request<Inventory>(path, signal);
     signal.throwIfAborted();
     setInventory(value);
@@ -129,9 +159,13 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
     } catch (error) {
       if (!controller.signal.aborted)
         setNotice(
-          error instanceof Error && error.message === "403"
-            ? "Необходимо войти с MFA и явно подтвердить разрешение."
-            : "Действие не завершено. Обновите список и проверьте доступ."
+          error instanceof Error && error.message === "CUSTOM_MODE_TOOL_LIMIT"
+            ? "В этой задаче закончились места. Обновите разрешения и освободите место в другом подключении."
+            : error instanceof Error && error.message === "CUSTOM_MODE_CHANGED"
+              ? "Разрешение изменилось. Обновите список и проверьте выбор заново."
+              : error instanceof Error && error.message === "403"
+                ? "Необходимо войти с MFA и явно подтвердить разрешение."
+                : "Действие не завершено. Обновите список и проверьте доступ."
         );
     } finally {
       if (active.current === controller) {
@@ -149,7 +183,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
       !consent ||
       !subjectValid ||
       selected.length < 1 ||
-      selected.length > 8
+      selected.length > capacity.remaining
     )
       return;
     const previous = inventory.grants.find(
@@ -201,7 +235,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                 const value = event.target.value;
                 if (Object.hasOwn(labels, value)) setMode(value as Mode);
                 setSubject("");
-                setConsent(false);
+                resetChoice();
               }}
             >
               <option value="chat">Chat</option>
@@ -223,7 +257,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                 }
                 onChange={(event) => {
                   setSubject(event.target.value);
-                  setConsent(false);
+                  resetChoice();
                 }}
               >
                 <option value="">Выберите задачу или введите ID вручную</option>
@@ -250,35 +284,119 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                 maxLength={256}
                 onChange={(event) => {
                   setSubject(event.target.value);
-                  setConsent(false);
+                  resetChoice();
                 }}
               />
             </label>
           )}
-          <p aria-live="polite">
-            В этом подключении выбрано действий — {selected.length}. Для одного режима и задачи
-            доступно до 8 действий суммарно по всем подключениям.
-          </p>
-          {saved.draft.operations.map((op) => (
-            <label key={op.id}>
+          <div className={styles.picker} role="group" aria-label="Подбор действий">
+            <label>
+              Задача агента
               <input
-                type="checkbox"
-                checked={selected.includes(op.id)}
-                disabled={selected.length >= 8 && !selected.includes(op.id)}
+                value={task}
+                disabled={!subjectValid}
+                autoComplete="off"
+                maxLength={512}
+                placeholder="Например, показать заказы или создать задачу"
                 onChange={(event) => {
-                  setSelected((old) =>
-                    event.target.checked ? [...old, op.id] : old.filter((id) => id !== op.id)
-                  );
+                  setTask(event.target.value);
+                  setSelected([]);
                   setConsent(false);
                 }}
               />
-              {op.method} {op.path}
             </label>
-          ))}
+            <p aria-live="polite">
+              {!subjectValid ? (
+                "Сначала укажите задачу или запуск."
+              ) : (
+                <>
+                  Выбрано {selected.length} из {capacity.remaining} доступных. Другие подключения
+                  занимают {capacity.used} из 8 мест.
+                </>
+              )}
+            </p>
+            {subjectValid && capacity.others.length > 0 && (
+              <p>
+                {capacity.others
+                  .map((g) => g.connector_id + " · " + g.operations.length)
+                  .join(", ")}
+              </p>
+            )}
+            {capacity.previous && (
+              <p>
+                Выбор заменит текущее разрешение для {capacity.previous.connector_id}. Сейчас в нём
+                действий — {capacity.previous.operations.length}. Прежние предложения этого
+                подключения станут недоступны.
+              </p>
+            )}
+            {subjectValid && capacity.remaining === 0 && (
+              <p role="alert">
+                Свободных мест нет. Измените разрешения других подключений для этой задачи.
+              </p>
+            )}
+            {task.trim() && (
+              <p role="status">
+                {matches.length
+                  ? "Подходящих действий — " +
+                    matches.length +
+                    ". Проверьте их перед выдачей доступа."
+                  : "Совпадений нет. Уточните задачу или выберите действие в списке."}
+              </p>
+            )}
+            {suggested.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelected([...selected, ...suggested.map((x) => x.id)]);
+                  setConsent(false);
+                }}
+              >
+                Отметить подходящие ({suggested.length})
+              </button>
+            )}
+            {selected.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelected([]);
+                  setConsent(false);
+                }}
+              >
+                Очистить выбор
+              </button>
+            )}
+          </div>
+          {!!matches.length && <strong>Подходящие действия</strong>}
+          {[...matches, ...saved.draft.operations.filter((op) => !matches.includes(op))].map(
+            (op, i) => (
+              <div key={op.id} className={styles.actionOption}>
+                {matches.length > 0 && i === matches.length && <strong>Другие действия</strong>}
+                <label key={op.id}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(op.id)}
+                    disabled={
+                      !subjectValid ||
+                      (selected.length >= capacity.remaining && !selected.includes(op.id))
+                    }
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setSelected((old) =>
+                        checked ? [...old, op.id] : old.filter((id) => id !== op.id)
+                      );
+                      setConsent(false);
+                    }}
+                  />
+                  {op.method} {op.path}
+                </label>
+              </div>
+            )
+          )}
           <label>
             <input
               type="checkbox"
               checked={consent}
+              disabled={!selected.length || selected.length > capacity.remaining || !subjectValid}
               onChange={(event) => setConsent(event.target.checked)}
             />
             Разрешаю модели выбранного режима видеть эти операции и сохранять предложения в проекте
@@ -286,7 +404,9 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
           </label>
           <button
             type="button"
-            disabled={!consent || !selected.length || !subjectValid}
+            disabled={
+              !consent || !selected.length || !subjectValid || selected.length > capacity.remaining
+            }
             onClick={enable}
           >
             Разрешить предложения

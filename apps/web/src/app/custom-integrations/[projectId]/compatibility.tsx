@@ -37,6 +37,7 @@ export type Draft = {
 };
 export type Preview = {
   draft: Draft;
+  previous?: Draft | null;
   document: string;
   expectedRevision: number;
   evidence: { method: string; path: string; excerpt: string }[];
@@ -58,7 +59,12 @@ function accessLabel(access: Access | null) {
   }
 }
 
-export function saveBlocker({ draft, quick }: Preview, isImport: boolean) {
+export function saveBlocker(
+  { draft, quick, previous, expectedRevision }: Preview,
+  isImport: boolean
+) {
+  if (expectedRevision > 0 && !previous)
+    return "Предыдущая версия недоступна для сравнения. Обновите библиотеку и проверьте схему ещё раз.";
   const report = draft.compatibility;
   if (draft.skipped.length || report?.issues.some((issue) => !issue.review_only))
     return "Чтобы сохранить черновик, исправьте заблокированные операции и повторите проверку.";

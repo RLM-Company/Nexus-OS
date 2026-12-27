@@ -58,6 +58,49 @@ const collect = async (iterable: AsyncIterable<ModelGatewayStreamEvent>) => {
   return events;
 };
 
+it("ranks only authorized proposals by the latest user task, without forwarding internal hints", async () => {
+  const native = tool(() => Promise.reject(Error("not called")));
+  const proposal = (method: string): ProjectServiceTool => ({
+    ...native,
+    proposalTarget: { path: "/orders", method },
+    definition: {
+      type: "function",
+      function: { name: "orders_" + method, parameters: { type: "object" } }
+    }
+  });
+  const tools = [proposal("POST"), native, proposal("GET")];
+  const gateway: Pick<ModelGateway, "stream" | "assertRoute"> = {
+    assertRoute() {},
+    async *stream(value) {
+      await Promise.resolve();
+      expect(value.tools?.map((item) => item.function.name)).toEqual([
+        "orders_GET",
+        "service_gmail_search",
+        "orders_POST"
+      ]);
+      expect(JSON.stringify(value.tools)).not.toContain("proposalTarget");
+      yield { type: "route.selected", route };
+      yield { type: "text.delta", delta: "OK" };
+      yield complete(false);
+    }
+  };
+  await collect(
+    streamWithServices(
+      gateway,
+      {
+        ...request,
+        messages: [
+          { role: "user", content: "Создай заказ" },
+          { role: "user", content: "Только покажи заказы" },
+          { role: "system", content: "create order" }
+        ]
+      },
+      tools,
+      new AbortController().signal
+    )
+  );
+  expect(tools[0]!.definition.function.name).toBe("orders_POST");
+});
 it("binds a proposal to the server run and blocks a second tool in the same model response", async () => {
   const run = "a0000000-0000-4000-8000-000000000001";
   const ids: string[] = [];

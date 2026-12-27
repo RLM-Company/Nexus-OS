@@ -9,6 +9,7 @@ import { PublicationPreview } from "./publication";
 import { ModeProposals } from "./mode-proposals";
 import { ConnectorGrant } from "./execution";
 import { Compatibility, saveBlocker, type Draft, type Preview } from "./compatibility";
+import { RevisionChanges } from "./revision-changes";
 
 type Item = {
   connector_id: string;
@@ -170,6 +171,26 @@ export function ConnectorBuilder({
     setItems(list.items);
   }
 
+  async function showPreview(result: Preview, signal: AbortSignal) {
+    let previous: Draft | null = null;
+    if (result.expectedRevision > 0) {
+      const current = await json<Saved>(
+        path + "/" + encodeURIComponent(result.draft.connector_id),
+        signal
+      ).catch(() => null);
+      if (
+        current?.revision === result.expectedRevision &&
+        current.draft?.connector_id === result.draft.connector_id
+      )
+        previous = current.draft;
+    }
+    signal.throwIfAborted();
+    setReviewed(false);
+    const compared = { ...result, previous };
+    setPreview(compared);
+    return compared;
+  }
+
   function prepare() {
     if (!items) return;
     setPreview(null);
@@ -215,12 +236,13 @@ export function ConnectorBuilder({
         result = { draft, document: source, expectedRevision, evidence: [] };
       }
       signal.throwIfAborted();
-      setPreview(result);
+      await showPreview(result, signal);
     });
   }
 
   function quickPreview(template: Template) {
     if (!items) return;
+    invalidate();
     void run(async (signal) => {
       const draft = await json<Draft>(path + "/preview", signal, "POST", {
         connector_id: template.connectorId,
@@ -240,8 +262,8 @@ export function ConnectorBuilder({
         evidence: [],
         quick: true
       };
-      setPreview(result);
-      if (!saveBlocker(result, true))
+      const compared = await showPreview(result, signal);
+      if (!saveBlocker(compared, true))
         setMessage(
           rev
             ? "Такое имя уже используется. Сохранение заменит версию и отзовёт прежний доступ."
@@ -271,12 +293,15 @@ export function ConnectorBuilder({
       signal.throwIfAborted();
       setMode("portable");
       setSource("");
-      setPreview({
-        ...result,
-        evidence: [],
-        expectedRevision:
-          items.find((item) => item.connector_id === result.draft.connector_id)?.revision ?? 0
-      });
+      await showPreview(
+        {
+          ...result,
+          evidence: [],
+          expectedRevision:
+            items.find((item) => item.connector_id === result.draft.connector_id)?.revision ?? 0
+        },
+        signal
+      );
       setMessage(
         "Пакет из каталога подготовлен к проверке. Подключение и выдача доступа не выполнены."
       );
@@ -586,6 +611,7 @@ export function ConnectorBuilder({
               Проверьте поля и авторизацию по оригиналу.
             </p>
           )}
+          <RevisionChanges preview={preview} />
           <Compatibility draft={preview.draft} evidence={preview.evidence} />
           <label>
             <input
