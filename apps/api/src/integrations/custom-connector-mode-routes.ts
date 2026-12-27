@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorModeStore, CustomMode } from "./custom-connector-mode-store.js";
 import type { CustomScope } from "./custom-connector-store.js";
-import type { CustomConnectorHandoff } from "./custom-connector-handoff.js";
+import type { CustomConnectorHandoff, ProposalVariant } from "./custom-connector-handoff.js";
 
 const projectId = Type.String({ minLength: 1, maxLength: 128 });
 const uuid = Type.String({ pattern: "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$" });
@@ -169,7 +169,7 @@ export function registerCustomConnectorModeRoutes(
       const owned = scope(req, reply, req.params.projectId, false);
       if (!owned) return;
       try {
-        return store.review(owned, req.params.generation, req.params.proposalId);
+        return (handoff ?? store).review(owned, req.params.generation, req.params.proposalId);
       } catch (value) {
         return error(reply, value);
       }
@@ -179,7 +179,7 @@ export function registerCustomConnectorModeRoutes(
   const proposalParams = Type.Object({ projectId, generation: uuid, proposalId: uuid });
   const sha = Type.String({ pattern: "^[a-f0-9]{64}$" });
   app.post<{ Params: ProposalParams; Body: { grant_generation: string } }>(
-    path + "/proposals/:generation/:proposalId/execution-preview",
+    path + "/proposals/:generation/:proposalId/readback-preview",
     {
       bodyLimit: 1024,
       schema: {
@@ -192,7 +192,7 @@ export function registerCustomConnectorModeRoutes(
       if (!owned) return;
       if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
       try {
-        return handoff.preview(
+        return handoff.previewReadback(
           owned,
           req.params.generation,
           req.params.proposalId,
@@ -207,7 +207,7 @@ export function registerCustomConnectorModeRoutes(
     Params: ProposalParams;
     Body: { grant_generation: string; reviewed_plan_sha256: string };
   }>(
-    path + "/proposals/:generation/:proposalId/execute",
+    path + "/proposals/:generation/:proposalId/readback",
     {
       bodyLimit: 1024,
       schema: {
@@ -223,13 +223,75 @@ export function registerCustomConnectorModeRoutes(
       if (!owned) return;
       if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
       try {
-        return await handoff.invoke(
+        return await handoff.verify(
           owned,
           req.params.generation,
           req.params.proposalId,
           req.body.grant_generation,
           req.body.reviewed_plan_sha256,
           () => deps.assertSessionCurrent?.(req)
+        );
+      } catch (value) {
+        return error(reply, value);
+      }
+    }
+  );
+  const variant = Type.Optional(Type.Union([Type.Literal("primary"), Type.Literal("alternative")]));
+  type Selection = { grant_generation: string; variant?: ProposalVariant };
+  app.post<{ Params: ProposalParams; Body: Selection }>(
+    path + "/proposals/:generation/:proposalId/execution-preview",
+    {
+      bodyLimit: 1024,
+      schema: {
+        params: proposalParams,
+        body: Type.Object({ grant_generation: uuid, variant }, { additionalProperties: false })
+      }
+    },
+    (req, reply) => {
+      const owned = scope(req, reply, req.params.projectId, true);
+      if (!owned) return;
+      if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+      try {
+        return handoff.preview(
+          owned,
+          req.params.generation,
+          req.params.proposalId,
+          req.body.grant_generation,
+          req.body.variant
+        );
+      } catch (value) {
+        return error(reply, value);
+      }
+    }
+  );
+  app.post<{
+    Params: ProposalParams;
+    Body: Selection & { reviewed_plan_sha256: string };
+  }>(
+    path + "/proposals/:generation/:proposalId/execute",
+    {
+      bodyLimit: 1024,
+      schema: {
+        params: proposalParams,
+        body: Type.Object(
+          { grant_generation: uuid, reviewed_plan_sha256: sha, variant },
+          { additionalProperties: false }
+        )
+      }
+    },
+    async (req, reply) => {
+      const owned = scope(req, reply, req.params.projectId, true);
+      if (!owned) return;
+      if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+      try {
+        return await handoff.invoke(
+          owned,
+          req.params.generation,
+          req.params.proposalId,
+          req.body.grant_generation,
+          req.body.reviewed_plan_sha256,
+          () => deps.assertSessionCurrent?.(req),
+          req.body.variant
         );
       } catch (value) {
         return error(reply, value);

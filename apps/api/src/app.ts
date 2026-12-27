@@ -37,6 +37,7 @@ import type {
 } from "./integrations/custom-connector-mode-store.js";
 import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
 import { CustomConnectorHandoff } from "./integrations/custom-connector-handoff.js";
+import { createStarsProposalGuard } from "./integrations/custom-connector-stars-guard.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -1096,7 +1097,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.customConnectorRuntime
         ? new CustomConnectorHandoff(
             dependencies.customConnectorModeStore,
-            dependencies.customConnectorRuntime.execution
+            dependencies.customConnectorRuntime.execution,
+            createStarsProposalGuard(dependencies)
           )
         : undefined,
       ({ ownerId, projectId }) => {

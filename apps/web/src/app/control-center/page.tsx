@@ -431,6 +431,15 @@ export default function ControlCenterPage() {
     () => data?.confirmations.filter((item) => item.status === "PENDING") ?? [],
     [data]
   );
+  useEffect(() => {
+    const target = pendingConfirmations.find(
+      (item) => window.location.hash === "#confirmation-" + encodeURIComponent(item.confirmation_id)
+    );
+    if (target)
+      document
+        .getElementById("confirmation-" + target.confirmation_id)
+        ?.scrollIntoView({ block: "center" });
+  }, [pendingConfirmations]);
   const confirmationHistory = useMemo(
     () => data?.confirmations.filter((item) => item.status !== "PENDING") ?? [],
     [data]
@@ -1542,12 +1551,19 @@ export default function ControlCenterPage() {
               </header>
               <div className={styles.cardList}>
                 {pendingConfirmations.map((confirmation) => (
-                  <article key={confirmation.confirmation_id}>
+                  <article
+                    key={confirmation.confirmation_id}
+                    id={"confirmation-" + confirmation.confirmation_id}
+                  >
                     <div className={styles.cardTop}>
                       <strong>{confirmation.intent.purpose}</strong>
                       <em data-status={confirmation.status}>{confirmation.status}</em>
                     </div>
                     <dl className={styles.confirmationDetails}>
+                      <div>
+                        <dt>Номер запроса</dt>
+                        <dd>{confirmation.confirmation_id}</dd>
+                      </div>
                       <div>
                         <dt>Действие</dt>
                         <dd>{confirmation.intent.capability_ids.join(" · ")}</dd>

@@ -1,5 +1,6 @@
 "use client";
 import { Fragment } from "react";
+import { useProposalInbox } from "./custom-integrations/[projectId]/proposal-inbox";
 import { Pet } from "./pet";
 import { Companion } from "./companion";
 
@@ -786,6 +787,13 @@ export default function Home() {
   );
   const localChatMessages = activeLocalChat?.messages ?? EMPTY_LOCAL_CHAT_MESSAGES;
   const queueMessages = activeProject ? messages : localChatMessages;
+  const proposalCards = useProposalInbox(
+    activeProject?.id ?? (activeLocalChat?.confidential ? null : activeLocalChat?.project_id),
+    activeProject ? "project_chat" : "chat",
+    queueMessages.findLast(
+      (message) => message.role === "assistant" && message.status === "completed"
+    )?.run_id
+  );
   const queuedChatMessages = queueMessages.filter(
     (message) =>
       message.role === "user" &&
@@ -3767,6 +3775,9 @@ export default function Home() {
                           }}
                         />
                         <ChatMessageAttachments files={message.attachments ?? []} />
+                        {message.role === "assistant" &&
+                          message.status === "completed" &&
+                          proposalCards(message.run_id)}
                       </div>
                     </article>
                   ))}
@@ -4017,6 +4028,9 @@ export default function Home() {
                           </button>
                         )}
                         <ChatMessageAttachments files={message.attachments ?? []} />
+                        {message.role === "assistant" &&
+                          message.status === "completed" &&
+                          proposalCards(message.run_id)}
                         {chatMode === "kosmora" &&
                           activeLocalChatId &&
                           message.role === "user" &&

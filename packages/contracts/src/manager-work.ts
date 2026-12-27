@@ -493,6 +493,8 @@ export interface ManagerWork {
   plan: ManagerWorkPlan | null;
   draft: ManagerWorkFiles | null;
   review: ManagerWorkReview | null;
+  /** Server-computed digests only. Never copy action payloads into shared project artifacts. */
+  reviewed_proposal_hashes?: string[];
   confirmation_id: string | null;
   error_code: string | null;
   events: { sequence: number; stage: ManagerWorkStage; message: string; at: string }[];

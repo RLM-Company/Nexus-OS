@@ -32,7 +32,7 @@
   align-items: flex-start;
   gap: 0.5rem;
 }
-.workspace input:not([type="checkbox"]),
+.workspace input:not([type="checkbox"]):not([type="radio"]),
 .workspace select,
 .workspace textarea {
   box-sizing: border-box;
@@ -83,6 +83,61 @@
 .row span {
   flex: 1 1 14rem;
   overflow-wrap: anywhere;
+}
+.workspace.inbox {
+  margin: 0.65rem 0;
+  padding: 0;
+  min-width: 0;
+}
+.inbox > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.inbox .panel {
+  margin-top: 0.65rem;
+  border-color: color-mix(in srgb, currentColor 22%, transparent);
+}
+.comparison {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+.comparison caption {
+  text-align: left;
+  font-size: 0.875rem;
+  padding: 0.25rem 0;
+}
+.target,
+.comparison :is(td, th) {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.comparison :is(td, th) {
+  vertical-align: top;
+  padding: 0.45rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.workspace .choices label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 0.7rem;
+}
+.choices label:has(:checked) {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border-color: currentColor;
+}
+.choices label:has(:disabled) {
+  cursor: default;
 }
 .workspace {
   grid-template-columns: minmax(0, 1fr);

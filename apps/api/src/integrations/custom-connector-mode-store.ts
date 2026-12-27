@@ -1,9 +1,12 @@
 import type { ManagerWork } from "@cosmora/contracts";
-import { workIntegrationTarget } from "./custom-connector-runtime-modes.js";
+import { proposalRequestId, workIntegrationTarget } from "./custom-connector-runtime-modes.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { CustomScope, CustomConnectorStore } from "./custom-connector-store.js";
-import { canonicalIntegrationArguments } from "../integration-request-key.js";
+import {
+  canonicalIntegrationArguments,
+  integrationArgumentHash
+} from "../integration-request-key.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
 import { connectorObjectSchema } from "./custom-connector-draft.js";
 import type { ProjectServiceTool } from "./chat-tools.js";
@@ -191,7 +194,33 @@ export class CustomConnectorModeStore {
     const serialized = JSON.stringify(canonical);
     if (typeof serialized !== "string" || Buffer.byteLength(serialized) > 16_384)
       throw Error("CUSTOM_MODE_ARGUMENTS_LIMIT");
-    const plan = planCustomConnectorRequest(saved.draft, operation, canonical);
+    // Both choices share a route, query, revision and proposal ID. Never pass the
+    // comparison envelope through to a connector or relax its input schema.
+    let primary = canonical;
+    let alternative;
+    if (
+      canonical &&
+      typeof canonical === "object" &&
+      !Array.isArray(canonical) &&
+      Object.hasOwn(canonical, "alternative_body")
+    ) {
+      const { alternative_body, ...base } = canonical as Record<string, unknown>;
+      if (!base.body || !alternative_body) throw Error("CUSTOM_VARIANT_INVALID");
+      primary = base;
+      alternative = planCustomConnectorRequest(saved.draft, operation, {
+        ...base,
+        body: alternative_body
+      });
+    }
+    const plan = planCustomConnectorRequest(saved.draft, operation, primary);
+    if (
+      alternative &&
+      (!["POST", "PUT", "PATCH"].includes(plan.method) ||
+        !plan.body ||
+        !alternative.body ||
+        plan.body === alternative.body)
+    )
+      throw Error("CUSTOM_VARIANT_INVALID");
     const sha = hash([
       scope.ownerId,
       scope.projectId,
@@ -200,9 +229,10 @@ export class CustomConnectorModeStore {
       ...(row.subject_id ? [row.subject_id] : []),
       row.revision,
       operation,
-      plan
+      plan,
+      ...(alternative ? [alternative] : [])
     ]);
-    return { row, saved, plan, sha, serialized };
+    return { row, saved, plan, sha, serialized, primary, alternative };
   }
 
   propose(
@@ -242,6 +272,7 @@ export class CustomConnectorModeStore {
       }
       return {
         status: "PROPOSAL_ONLY",
+        ...(planned.alternative ? { variant_count: 2 } : {}),
         proposal_id: requestId,
         mode: planned.row.mode,
         subject_id: planned.row.subject_id,
@@ -260,9 +291,11 @@ export class CustomConnectorModeStore {
       .flatMap((row) => {
         const items = this.db
           .prepare(
-            "SELECT proposal_id,operation_id,created_at FROM kosmora_custom_connector_mode_proposals WHERE generation=? ORDER BY created_at DESC"
+            "SELECT proposal_id,operation_id,created_at, CASE WHEN json_valid(arguments_json) THEN CASE WHEN json_type(arguments_json,'$.alternative_body')='object' THEN 2 ELSE 1 END ELSE 0 END AS variant_count FROM kosmora_custom_connector_mode_proposals WHERE generation=? ORDER BY created_at DESC"
           )
-          .all(row.generation) as Pick<Proposal, "proposal_id" | "operation_id" | "created_at">[];
+          .all(row.generation) as (Pick<Proposal, "proposal_id" | "operation_id" | "created_at"> & {
+          variant_count: number;
+        })[];
         return items.map((item) => ({
           ...item,
           generation: row.generation,
@@ -271,6 +304,33 @@ export class CustomConnectorModeStore {
           subject_id: row.subject_id,
           revision: row.revision
         }));
+      });
+  }
+
+  // Only proposals issued by the last draft of this exact child can be approved.
+  // Never send another part's inputs, credentials, or earlier attempts to the critic.
+  starsReviewInputs(work: ManagerWork) {
+    if (work.stage !== "review" || !work.dag_binding?.bound) return [];
+    const draftId = work.result_sources?.findLast((item) => item.stage === "draft")?.run_id;
+    if (!draftId) return [];
+    const scope = { ownerId: work.owner_id, projectId: work.project_id };
+    const ids = new Set(
+      Array.from({ length: 4 }, (_, i) => proposalRequestId([work.id, draftId, String(i)]))
+    );
+    return this.proposals(scope)
+      .filter(
+        (row) => row.mode === "stars" && row.subject_id === work.id && ids.has(row.proposal_id)
+      )
+      .map((row) => {
+        const proposal = this.review(scope, row.generation, row.proposal_id);
+        return {
+          hash: integrationArgumentHash([row.generation, proposal]),
+          input: {
+            connector: proposal.connector_id,
+            plan: proposal.plan,
+            alternative_plan: proposal.alternative_plan
+          }
+        };
       });
   }
 
@@ -288,7 +348,19 @@ export class CustomConnectorModeStore {
     const args = JSON.parse(item.arguments_json) as unknown;
     const planned = this.plan(scope, generation, item.operation_id, args);
     if (planned.sha !== item.plan_sha256) throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+    // Only an explicitly declared read of the same single resource is eligible.
+    // Never follow a URL supplied in a model output, POST response or redirect.
+    const operation = planned.saved.draft.operations.find((op) => op.id === item.operation_id)!;
+    const reads =
+      planned.plan.body &&
+      ["PATCH", "PUT"].includes(operation.method) &&
+      operation.parameters.some((p) => p.location === "path")
+        ? planned.saved.draft.operations.filter(
+            (op) => op.method === "GET" && op.path === operation.path
+          )
+        : [];
     return {
+      ...(reads.length === 1 ? { readback_operation_id: reads[0]!.id } : {}),
       proposal_id: proposalId,
       connector_id: planned.row.connector_id,
       revision: planned.row.revision,
@@ -296,7 +368,8 @@ export class CustomConnectorModeStore {
       subject_id: planned.row.subject_id,
       draft_sha256: planned.saved.draft.draft_sha256,
       operation_id: item.operation_id,
-      arguments: args,
+      arguments: planned.primary,
+      ...(planned.alternative ? { alternative_plan: planned.alternative } : {}),
       plan: planned.plan,
       external_dispatched: false,
       execution_authorized: false
@@ -321,12 +394,16 @@ export class CustomConnectorModeStore {
           const op = saved.draft.operations.find((candidate) => candidate.id === operation)!;
           const pathFields = op.parameters.filter((field) => field.location === "path");
           const queryFields = op.parameters.filter((field) => field.location === "query");
+          const compare = op.body && ["POST", "PUT", "PATCH"].includes(op.method);
           const parameters = {
             type: "object",
             properties: {
               ...(pathFields.length ? { path: connectorObjectSchema(pathFields) } : {}),
               ...(queryFields.length ? { query: connectorObjectSchema(queryFields) } : {}),
-              ...(op.body ? { body: connectorObjectSchema(op.body.fields) } : {})
+              ...(op.body ? { body: connectorObjectSchema(op.body.fields) } : {}),
+              ...(compare && op.body
+                ? { alternative_body: connectorObjectSchema(op.body.fields) }
+                : {})
             },
             required: [
               ...(pathFields.some((field) => field.required) ? ["path"] : []),
@@ -346,6 +423,7 @@ export class CustomConnectorModeStore {
           };
           result.push({
             active,
+            bindProposalToRun: mode === "chat" || mode === "project_chat",
             definition: {
               type: "function",
               function: {
@@ -359,7 +437,10 @@ export class CustomConnectorModeStore {
                   op.method +
                   " " +
                   op.path +
-                  ". Does not access the remote service or execute an operation.",
+                  ". Does not access the remote service or execute an operation." +
+                  (compare
+                    ? " When asked for two options, supply body and alternative_body as distinct full payloads in ONE call for the same target. The owner can choose only one."
+                    : ""),
                 parameters
               }
             },

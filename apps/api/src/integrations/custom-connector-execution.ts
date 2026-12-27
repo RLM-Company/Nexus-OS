@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { PolicyStore } from "@cosmora/db";
 import { GuardedToolRuntime } from "@cosmora/tool-runtime";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
@@ -16,7 +17,41 @@ type Call = {
   arguments: unknown;
   reviewed_plan_sha256: string;
 };
+type Choice = "primary" | "alternative" | "single";
+type Selection = { variant: Choice; binding: string; verifyBody?: string };
+const requestKey = (id: string, request: string) => "custom:" + id + ":" + request;
+const selectionTag = (choice: Selection) => "proposal:" + choice.binding + ":" + choice.variant;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+// An echo can reveal a contradiction, but cannot prove a durable remote change.
+// Only report field names to the current session. Never store service content.
+export function compareReturnedFields(body: string, status: number, response: unknown) {
+  if (
+    status === 202 ||
+    status === 204 ||
+    status < 200 ||
+    status >= 300 ||
+    !response ||
+    typeof response !== "object" ||
+    Array.isArray(response)
+  )
+    return { state: "unavailable" as const };
+  const expected = JSON.parse(body) as Record<string, unknown>;
+  const actual = response as Record<string, unknown>;
+  const fields = Object.keys(expected);
+  const missing = fields.filter((key) => !Object.hasOwn(actual, key));
+  const different = fields.filter(
+    (key) => Object.hasOwn(actual, key) && !isDeepStrictEqual(expected[key], actual[key])
+  );
+  const state = different.length
+    ? "different"
+    : missing.length === fields.length
+      ? "unavailable"
+      : missing.length
+        ? "partial"
+        : "matching";
+  return { state, missing, different };
+}
 
 export class CustomConnectorExecution {
   private readonly pending = new Map<
@@ -48,6 +83,29 @@ export class CustomConnectorExecution {
     return this.transport !== executeIsolatedHttpsRequest || hasConnectorSocket();
   }
 
+  // Recover only the owner's decision, never the challenge or the response.
+  decision(scope: CustomScope, id: string, requestId: string, binding: string, grant?: string) {
+    const saved = this.policy.getOperation(scope.projectId, requestKey(id, requestId));
+    if (!saved) return null;
+    const variant = (["primary", "alternative", "single"] as const).find((candidate) =>
+      saved.intent.object_ids.includes(selectionTag({ binding, variant: candidate }))
+    );
+    if (grant && !saved.intent.object_ids.includes("grant:" + grant))
+      throw Error("CUSTOM_GRANT_CHANGED");
+    if (!variant && !saved.intent.object_ids.some((value) => value.startsWith("proposal:")))
+      return null;
+    if (!variant || saved.actor_id !== scope.ownerId || saved.project_id !== scope.projectId)
+      throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+    const status = saved.status;
+    if (status === "WAITING_CONFIRMATION" && saved.confirmation_id) {
+      const approval = this.policy.getConfirmation(saved.confirmation_id);
+      if (approval?.status === "PENDING" && Date.parse(approval.expires_at) > Date.now())
+        return { variant, status, confirmation_id: saved.confirmation_id };
+      return { variant, status: "PAUSED" as const };
+    }
+    return { variant, status };
+  }
+
   private assertRunning(scope: CustomScope) {
     if (!this.transportReady()) throw Error("CUSTOM_EGRESS_UNAVAILABLE");
     if (this.stopped(scope)) throw Error("CUSTOM_EXECUTION_STOPPED");
@@ -77,11 +135,30 @@ export class CustomConnectorExecution {
     };
   }
 
-  async invoke(scope: CustomScope, id: string, call: Call, assertContext: () => void = () => {}) {
+  async invoke(
+    scope: CustomScope,
+    id: string,
+    call: Call,
+    assertContext: () => void = () => {},
+    requestedSelection?: Selection
+  ) {
     assertContext();
     const reviewed = this.plan(scope, id, call);
     if (reviewed.reviewed_plan_sha256 !== call.reviewed_plan_sha256)
       throw Error("CUSTOM_PLAN_CHANGED");
+    const verify = requestedSelection?.verifyBody;
+    if (verify && (reviewed.plan.method !== "GET" || reviewed.plan.body))
+      throw Error("CUSTOM_READBACK_UNAVAILABLE");
+    const key = requestKey(id, call.request_id) + (verify ? ":readback" : "");
+    // Preserve legacy single-action approvals issued before proposal tagging.
+    const previous =
+      requestedSelection?.variant === "single" && !verify
+        ? this.policy.getOperation(scope.projectId, key)
+        : null;
+    const selection =
+      previous && !previous.intent.object_ids.some((item) => item.startsWith("proposal:"))
+        ? undefined
+        : requestedSelection;
     const controller = new AbortController();
     const active = this.pending.get(scope.ownerId) ?? new Set();
     if (active.size >= 4) throw Error("CUSTOM_CONCURRENCY_LIMIT");
@@ -93,6 +170,7 @@ export class CustomConnectorExecution {
       this.grants.assertActive(scope, id, call.revision, call.generation, call.operation_id);
     };
     let transient: unknown;
+    let comparison: ReturnType<typeof compareReturnedFields> | undefined;
     // The durable policy result is a content-free receipt; actual external
     // response data is returned only to this authorized, active invocation.
     const runtime = new GuardedToolRuntime(this.policy);
@@ -130,7 +208,22 @@ export class CustomConnectorExecution {
           signal: controller.signal
         });
         guard();
+        if (verify) {
+          const checked = compareReturnedFields(verify, result.status, result.body);
+          comparison = checked;
+          return {
+            http_status: result.status,
+            external_effect_verified: false,
+            readback: {
+              state: checked.state,
+              missing: "missing" in checked ? (checked.missing?.length ?? 0) : 0,
+              different: "different" in checked ? (checked.different?.length ?? 0) : 0
+            }
+          };
+        }
         transient = result.body;
+        if (reviewed.plan.body && ["POST", "PATCH", "PUT"].includes(reviewed.plan.method))
+          comparison = compareReturnedFields(reviewed.plan.body, result.status, result.body);
         return {
           http_status: result.status,
           response_sha256: hash(JSON.stringify(result.body)),
@@ -142,16 +235,31 @@ export class CustomConnectorExecution {
       toolId: "integration.custom-http.call",
       projectId: scope.projectId,
       actorId: scope.ownerId,
-      objectIds: [scope.projectId, "custom:" + id, "grant:" + call.generation, call.operation_id],
+      objectIds: [
+        scope.projectId,
+        "custom:" + id,
+        "grant:" + call.generation,
+        call.operation_id,
+        ...(selection ? [selectionTag(selection)] : [])
+      ],
       purpose:
-        "Execute reviewed custom integration " +
+        (verify
+          ? "Сверить сохранённые поля, только чтение · "
+          : "Execute reviewed custom integration ") +
         id +
         " " +
         reviewed.plan.method +
         " (" +
         call.operation_id +
-        ")",
-      idempotencyKey: "custom:" + id + ":" + call.request_id,
+        ")" +
+        (selection
+          ? (selection.variant === "single"
+              ? ""
+              : " · Вариант " + (selection.variant === "primary" ? "А" : "Б")) +
+            " · " +
+            call.request_id
+          : ""),
+      idempotencyKey: key,
       input: {
         revision: call.revision,
         generation: call.generation,
@@ -174,13 +282,24 @@ export class CustomConnectorExecution {
       if (outcome.status === "WAITING_CONFIRMATION")
         return { ...common, confirmation_id: outcome.confirmation.confirmation_id };
       if (outcome.status !== "EXECUTED") return common;
+      if (verify)
+        return {
+          ...common,
+          receipt: outcome.result,
+          replayed: outcome.replayed,
+          ...(comparison ? { response_comparison: comparison } : {})
+        };
       return {
         ...common,
         receipt: outcome.result,
         replayed: outcome.replayed,
         ...(outcome.replayed
           ? { response_available: false }
-          : { response_available: true, response: transient })
+          : {
+              response_available: true,
+              response: transient,
+              ...(comparison ? { response_comparison: comparison } : {})
+            })
       };
     } finally {
       active.delete(entry);

@@ -64,6 +64,32 @@ it("scopes every task mode to its exact subject and invalidates stale captured t
         integration_proposals: [{ name: tool.definition.function.name, arguments: {} }]
       };
       const parsed = splitWorkProposals(data, [tool]);
+      const single = {
+        name: tool.definition.function.name,
+        arguments: { path: { id: "A1" }, body: { quantity: 1 } }
+      };
+      const pair = {
+        ...single,
+        arguments: { ...single.arguments, alternative_body: { quantity: 2 } }
+      };
+      for (const batch of [
+        [single, pair],
+        [pair, single],
+        [pair, pair]
+      ]) {
+        expect(() => splitWorkProposals({ ...data, integration_proposals: batch }, [tool])).toThrow(
+          "CUSTOM_VARIANT_CONFLICT"
+        );
+      }
+      expect(
+        splitWorkProposals(
+          {
+            ...data,
+            integration_proposals: [pair, { ...single, arguments: { path: { id: "A2" } } }]
+          },
+          [tool]
+        ).calls
+      ).toHaveLength(2);
       expect(parsed.draft).toEqual({ files: data.files });
       expect(() => splitWorkProposals(data, [])).toThrow("CUSTOM_MODE_CHANGED");
       const id = proposalRequestId([mode, "fixture"]);

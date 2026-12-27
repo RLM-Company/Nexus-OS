@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import type { WorkDag } from "@cosmora/contracts";
 
 // Concurrent owner-wide exports deliberately interrupt active Work. Keep this
 // team's owner separate, without weakening the production privacy fence.
@@ -243,6 +244,109 @@ test("shows the live WorkDAG map and downloads the verified selected step after 
     expect(createHash("sha256").update(file.content).digest("hex")).toBe(file.sha256);
 });
 
+test("Stars shows integration proposals only for the selected verified WorkDAG attempt", async ({
+  page,
+  request
+}) => {
+  const mission = await missionFixture(request, true);
+  await bindTeam(page, request, mission);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Запустить план команды" }).click();
+  await expect(page.getByRole("link", { name: "Скачать проверенные файлы ZIP" })).toBeVisible({
+    timeout: 18000
+  });
+  const { execution } = (await (await request.get(mission.path)).json()) as {
+    execution: { graph_id: string; manager_node_id: string };
+  };
+  const root = "/api/v1/projects/" + mission.project;
+  const graph = root + "/work-dags/" + execution.graph_id;
+  const plan = (await (await request.get(graph)).json()) as WorkDag;
+  const manager = plan.nodes.find((node) => node.id === execution.manager_node_id)!;
+  const worker = plan.nodes.find((node) => node.id !== manager.id)!;
+  const entry = (connector_id: string, subject_id: string) => ({
+    connector_id,
+    subject_id,
+    mode: "stars",
+    operation_id: "update",
+    proposal_id: crypto.randomUUID(),
+    generation: crypto.randomUUID(),
+    variant_count: 2
+  });
+  const report = entry("report", manager.attempts.at(-1)!.work_id);
+  const prices = entry("prices", worker.attempts.at(-1)!.work_id);
+  const inbox = root + "/integrations/custom-mode";
+  const target = inbox + "/proposals/" + report.generation + "/" + report.proposal_id;
+  const variant = (total: number) => ({
+    method: "PATCH",
+    url: "https://api.example.com/report",
+    body: JSON.stringify({ total })
+  });
+  const reads: string[] = [];
+  await page.route("**" + inbox + "**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    expect(route.request().method()).toBe("GET");
+    if (path === inbox)
+      return route.fulfill({
+        json: {
+          proposals: [
+            report,
+            prices,
+            entry("other-work", crypto.randomUUID()),
+            { ...entry("other-mode", report.subject_id), mode: "chat" }
+          ]
+        }
+      });
+    reads.push(path);
+    expect(path).toBe(target);
+    return route.fulfill({
+      json: {
+        ...report,
+        revision: 1,
+        execution_authorized: false,
+        plan: variant(50),
+        alternative_plan: variant(80)
+      }
+    });
+  });
+
+  const map = page.getByRole("region", { name: "Карта команды" });
+  const detail = map.getByRole("region", { name: "Работа выбранного участника" });
+  const cards = detail.getByText(/^Сравнить два варианта ·/u);
+  const selectManager = map.getByRole("button", { name: manager.title });
+  await selectManager.click();
+  await expect(cards).toHaveText(["Сравнить два варианта · report"]);
+  expect(reads).toEqual([]);
+  await cards.press("Enter");
+  await expect(detail.getByRole("row", { name: "total 50 80" })).toBeVisible();
+  await detail.getByRole("radio", { name: "Вариант Б" }).check();
+  await expect(detail.getByRole("button", { name: "Проверить внешний план" })).toBeEnabled();
+  if (process.env.KOSMORA_CAPTURE_STARS_FILE) {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(Array.from(document.images, (image) => image.decode().catch(() => {})));
+    });
+    await map.screenshot({ path: process.env.KOSMORA_CAPTURE_STARS_FILE, animations: "disabled" });
+  }
+  await map.getByRole("button", { name: worker.title }).click();
+  await expect(cards).toHaveText(["Сравнить два варианта · prices"]);
+  await expect(detail.getByRole("radio")).toHaveCount(0);
+  expect(reads).toEqual([target]);
+
+  await page.route(
+    "**" + graph,
+    (route) => route.fulfill({ json: { ...plan, version: plan.version - 1 } }),
+    { times: 1 }
+  );
+  await selectManager.click();
+  const retry = detail.getByRole("button", { name: "Повторить чтение шага" });
+  await expect(retry).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  await retry.click();
+  await expect(cards).toHaveText(["Сравнить два варианта · report"]);
+  await cards.click();
+  await expect(detail.getByRole("radio", { name: "Вариант Б" })).not.toBeChecked();
+});
+
 test("shares a single Stars mission with project roles and fences revoked access", async ({
   page,
   browser,
@@ -270,6 +374,10 @@ test("shares a single Stars mission with project roles and fences revoked access
   try {
     await acceptRole("editor");
     const shared = await participant.newPage();
+    const proposalReads: string[] = [];
+    shared.on("request", (req) => {
+      if (req.url().includes("/integrations/custom-mode")) proposalReads.push(req.url());
+    });
     await shared.goto("/stars?mission=" + mission.id);
     await expect(shared.getByText("Сохранённая миссия недоступна.")).toBeVisible();
     const ownerSnapshot = (await (await request.get(mission.path)).json()) as {
@@ -389,6 +497,9 @@ test("shares a single Stars mission with project roles and fences revoked access
     await page.getByRole("button", { name: "Запустить план команды" }).click();
     const result = shared.getByRole("link", { name: "Скачать проверенные файлы ZIP" });
     await expect(result).toBeVisible();
+    await shared.getByRole("button", { name: /^Менеджер ·/ }).click();
+    await expect(shared.getByText(/Проверка · PASS/u)).toBeVisible();
+    expect(proposalReads).toEqual([]);
     const href = (await result.getAttribute("href"))!;
     const zip = await participant.request.get(href);
     expect(zip.ok(), await zip.text()).toBe(true);

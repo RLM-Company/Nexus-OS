@@ -44,7 +44,9 @@
   padding: 0.6rem;
   border: 1px solid rgba(157, 157, 157, 0.3);
   border-radius: 0.6rem;
-  background: rgba(26, 26, 26, 0.9);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -91,6 +93,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 .agent[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 11%, transparent);
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }

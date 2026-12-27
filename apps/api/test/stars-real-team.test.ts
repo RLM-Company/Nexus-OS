@@ -24,6 +24,11 @@ import {
 import { ModelGateway, ModelRegistry, ModelRouter } from "@cosmora/model-gateway";
 import { afterEach, describe, expect, it } from "vitest";
 import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
+import { createStarsProposalGuard } from "../src/integrations/custom-connector-stars-guard.js";
+import { CustomConnectorModeStore } from "../src/integrations/custom-connector-mode-store.js";
+import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
+import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
+import { integrationArgumentHash } from "../src/integration-request-key.js";
 import { validateAgentDelegation } from "@cosmora/policy-engine";
 import { buildApp } from "../src/app.js";
 import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
@@ -127,6 +132,52 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     });
     const runtime = await buildModelRuntime(config);
     const calls: ModelRequest[] = [];
+    const scope = { projectId: projA, ownerId: owner };
+    const connectors = new CustomConnectorStore(db.sqlite);
+    const customModes = new CustomConnectorModeStore(db.sqlite, connectors);
+    const source = {
+      connectorId: "orders",
+      baseUrl: "https://api.example.com",
+      document: JSON.stringify({
+        openapi: "3.0.3",
+        paths: {
+          "/orders/A1": {
+            patch: {
+              requestBody: {
+                required: true,
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      additionalProperties: false,
+                      required: ["quantity"],
+                      properties: { quantity: { type: "integer" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      })
+    };
+    const draft = compileCustomConnectorDraft(source);
+    connectors.save(scope, source, 0, draft.draft_sha256);
+    const allowProposal = (workId: string) =>
+      customModes.configure(scope, "orders", {
+        mode: "stars",
+        subject_id: workId,
+        revision: 1,
+        draft_sha256: draft.draft_sha256,
+        operations: [draft.operations[0]!.id],
+        expected_generation: null,
+        lifetime_seconds: 600
+      });
+    const proposalDigest = (workId: string) => {
+      const row = customModes.proposals(scope).find((item) => item.subject_id === workId)!;
+      const plan = customModes.review(scope, row.generation, row.proposal_id);
+      return integrationArgumentHash([row.generation, plan]);
+    };
     const csvName = "supplier-comparison.csv";
     let supplierCsv = "";
     let rejectWorkerReview = false;
@@ -139,6 +190,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         const rejectReview = request.task_type === "manager_work_review" && rejectWorkerReview;
         if (rejectReview) rejectWorkerReview = false;
         const goal = (request as unknown as { instructions?: string }).instructions ?? "";
+        const proposalTool = request.messages[0]?.content.match(/custom_plan_[a-f0-9]{24}/u)?.[0];
         const payload =
           request.task_type === "manager_work_plan"
             ? {
@@ -153,6 +205,16 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
                 ? { verdict: "FAIL", reason: revisionReason }
                 : { verdict: "PASS", reason: "Материал соответствует критерию" }
               : {
+                  ...(proposalTool
+                    ? {
+                        integration_proposals: [
+                          {
+                            name: proposalTool,
+                            arguments: { body: { quantity: 5 }, alternative_body: { quantity: 8 } }
+                          }
+                        ]
+                      }
+                    : {}),
                   files: [
                     {
                       name: "summary.md",
@@ -190,6 +252,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     );
     const works = new ManagerWorkStore(db.sqlite, { maxConcurrentWork: 1 });
     const coordinator = new ManagerWorkCoordinator({
+      customConnectorModes: customModes,
       store: works,
       projects,
       policy,
@@ -349,6 +412,14 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
 
     const admitted = coordinator.dag.get(graphId, owner, projA)!;
     const initialAttempt = admitted.nodes[0]!.attempts[0]!.work_id;
+    const guardProposal = createStarsProposalGuard({
+      managerWorkStore: works,
+      starsMissionStore: new StarsMissionStore(db.sqlite),
+      starsOrgStore: new StarsOrgStore(db.sqlite)
+    });
+    expect(() => guardProposal(scope, initialAttempt, "unverified")).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
     expect(admitted.nodes[0]!.attempts).toHaveLength(1);
     const sibling = coordinator.dag.create(projA, owner, owner, {
       client_request_id: "unrelated-plan",
@@ -390,6 +461,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       );
       for (const node of pending) {
         const workId = node.attempts.at(-1)!.work_id;
+        if (node.id === admitted.nodes[0]!.id) allowProposal(workId);
         await coordinator.execute(workId, owner);
       }
       const after = coordinator.dag.get(graphId, owner, projA)!;
@@ -400,6 +472,21 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const finished = coordinator.dag.get(graphId, owner, projA)!;
     expect(finished.nodes.map((node) => node.status)).toEqual(["completed", "completed"]);
     expect(finished.nodes.map((node) => node.attempts.length)).toEqual([2, 1]);
+    expect(() => guardProposal(scope, initialAttempt, proposalDigest(initialAttempt))).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
+    const corrected = finished.nodes[0]!.attempts.at(-1)!.work_id;
+    const approved = proposalDigest(corrected);
+    expect(() => guardProposal(scope, corrected, approved)).not.toThrow();
+    expect(() => guardProposal(scope, corrected, proposalDigest(initialAttempt))).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
+    expect(() => guardProposal({ ...scope, ownerId: "other" }, corrected, approved)).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
+    expect(() => guardProposal({ ...scope, projectId: "unrelated" }, corrected, approved)).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
     expect(finished.nodes[0]!.attempts[1]?.repair).toEqual({
       rejected_attempt: 1,
       reason: revisionReason
@@ -666,6 +753,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         .find((node) => node.status === "running")
         ?.attempts.at(-1)?.work_id;
       expect(child).toBeTruthy();
+      if (step === 0) allowProposal(child!);
       await coordinator.execute(child!, owner);
       coordinator.dag.reconcileAll();
     }
@@ -679,6 +767,24 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect(missionCalls).toContain(csvName);
     const final = coordinator.dag.get(actualGraphId, owner)!;
     expect(final.nodes.every((node) => node.status === "completed")).toBe(true);
+    const authorized = customModes
+      .proposals(scope)
+      .find((row) => final.nodes.some((step) => step.attempts.at(-1)?.work_id === row.subject_id))!;
+    expect(() =>
+      guardProposal(scope, authorized.subject_id, proposalDigest(authorized.subject_id))
+    ).not.toThrow();
+    const critics = calls
+      .slice(newCalls)
+      .filter(
+        (call) =>
+          call.task_type === "manager_work_review" &&
+          call.messages.at(-1)?.content.includes("integration_plans")
+      );
+    expect(critics).toHaveLength(1);
+    expect(JSON.parse(critics[0]!.messages.at(-1)!.content).integration_plans).toMatchObject([
+      { plan: { body: '{"quantity":5}' }, alternative_plan: { body: '{"quantity":8}' } }
+    ]);
+    expect(missionCalls).not.toContain("case-owner");
     const receiptUrl = first.base + "/execution/accept";
     const receipt = await post(app, receiptUrl, { expected_version: final.version });
     expect(receipt.statusCode, receipt.body).toBe(200);
