@@ -1,61 +1,16 @@
-/* eslint-disable @typescript-eslint/require-await -- the local model adapter is deterministic. */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Fastify inject() returns a loosely-typed response; assertions would be stripped by the same lint rule. */
-import { createHash, randomUUID } from "node:crypto";
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument -- Fastify inject() responses are checked by assertions. */
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadServerConfig } from "@cosmora/config";
-import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
-import {
-  GeneralChatStore,
-  AgentBlueprintStore,
-  AgentInstanceStore,
-  AgentTeamStore,
-  AgentTeamRunStore,
-  PatternLibraryStore,
-  DeveloperApiStore,
-  EmergencyStopStore,
-  ManagerWorkStore,
-  PolicyStore,
-  ProjectStore,
-  StarsMissionStore,
-  StarsOrgStore,
-  openDatabase,
-  runMigrations
-} from "@cosmora/db";
-import { ModelGateway, ModelRegistry, ModelRouter } from "@cosmora/model-gateway";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
-import { createStarsProposalGuard } from "../src/integrations/custom-connector-stars-guard.js";
-import { CustomConnectorModeStore } from "../src/integrations/custom-connector-mode-store.js";
-import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
+import { AgentInstanceStore } from "@cosmora/db";
+import { describe, expect, it, vi } from "vitest";
 import { CustomConnectorGrantStore } from "../src/integrations/custom-connector-grant-store.js";
 import { CustomCredentialCipher } from "../src/integrations/custom-connector-credentials.js";
 import { CustomConnectorHandoff } from "../src/integrations/custom-connector-handoff.js";
 import { CustomConnectorExecution } from "../src/integrations/custom-connector-execution.js";
-import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
-import { integrationArgumentHash } from "../src/integration-request-key.js";
-import { validateAgentDelegation } from "@cosmora/policy-engine";
-import { buildApp } from "../src/app.js";
-import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
-import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
-import { StaticIdentityResolver } from "../src/identity.js";
 import type { starsRuntimeStatus } from "../src/stars-runtime-status.js";
-import { createDeveloperIdentityResolver } from "../src/developer-api/developer-key-resolver.js";
-import { AccountStore as OwnerAccounts } from "../src/account-settings/account-store.js";
+import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
-});
-const owner = "stars-owner";
-const identity: IdentityContext = {
-  owner_id: owner,
-  actor_id: owner,
-  actor_kind: "owner",
-  session_id: "test",
-  assurance: "local",
-  authenticated_at: "2026-11-28T00:00:00.000Z"
-} as IdentityContext;
 const orgNodes = (projA: string) => [
   {
     id: "owner",
@@ -114,33 +69,8 @@ const orgNodes = (projA: string) => [
     effective_from: "2026-11-28T00:00:00.000Z"
   }
 ];
-const post = (app: Awaited<ReturnType<typeof buildApp>>, url: string, body: unknown) =>
-  app.inject({ method: "POST", url, payload: body as never });
-
 describe("real model agents run a Stars mission through WorkDAG", () => {
   it("delegates dependent work, verifies and accepts the same supplier fixture visible through developer API", async () => {
-    const db = openDatabase(":memory:");
-    cleanups.push(() => db.close());
-    await runMigrations(db);
-    const config = loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" });
-    const accounts = new OwnerAccounts(db.sqlite);
-    accounts.migrate();
-    const projects = new ProjectStore(db.sqlite);
-    // Do not start a parallel chat run while seeding project memory.
-    const projA = projects.createEmptyProject(randomUUID(), "Проект А", owner, "ACTIVE").id;
-    const policy = new PolicyStore(db.sqlite);
-    policy.ensureProfile(projA);
-    policy.updateProfile({
-      projectId: projA,
-      baseLevel: "A2",
-      overrides: [],
-      expectedVersion: 1
-    });
-    const runtime = await buildModelRuntime(config);
-    const calls: ModelRequest[] = [];
-    const scope = { projectId: projA, ownerId: owner };
-    const connectors = new CustomConnectorStore(db.sqlite);
-    const customModes = new CustomConnectorModeStore(db.sqlite, connectors);
     const requestBody = {
       required: true,
       content: {
@@ -170,158 +100,73 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         }
       })
     };
-    const draft = compileCustomConnectorDraft(source);
-    connectors.save(scope, source, 0, draft.draft_sha256);
-    const allowProposal = (workId: string, method = "PATCH") =>
-      customModes.configure(scope, "orders", {
-        mode: "stars",
-        subject_id: workId,
-        revision: 1,
-        draft_sha256: draft.draft_sha256,
-        operations: [draft.operations.find((op) => op.method === method)!.id],
-        expected_generation: null,
-        lifetime_seconds: 600
-      });
-    const proposalDigest = (workId: string) => {
-      const row = customModes.proposals(scope).find((item) => item.subject_id === workId)!;
-      const plan = customModes.review(scope, row.generation, row.proposal_id);
-      return integrationArgumentHash([row.generation, plan]);
-    };
     const csvName = "supplier-comparison.csv";
     let supplierCsv = "";
     let rejectWorkerReview = false;
     const revisionReason = "Добавьте контроль исходной суммы поставщика.";
-    const adapter = {
-      id: "mock",
-      modelId: "manager-b0.1",
-      async *stream(request: ModelRequest) {
-        calls.push(request);
-        const rejectReview = request.task_type === "manager_work_review" && rejectWorkerReview;
-        if (rejectReview) rejectWorkerReview = false;
-        const goal = (request as unknown as { instructions?: string }).instructions ?? "";
-        const proposalTool = request.messages[0]?.content.match(/custom_plan_[a-f0-9]{24}/u)?.[0];
-        const payload =
-          request.task_type === "manager_work_plan"
-            ? {
-                summary: "Создать смету по поручению",
-                instructions: "Create summary.md and supplier-comparison.csv",
-                complexity: "simple",
-                needs_critic: false,
-                requires_external_actions: false
-              }
-            : request.task_type === "manager_work_review"
-              ? rejectReview
-                ? { verdict: "FAIL", reason: revisionReason }
-                : { verdict: "PASS", reason: "Материал соответствует критерию" }
-              : {
-                  ...(proposalTool
-                    ? {
-                        integration_proposals: [
-                          {
-                            name: proposalTool,
-                            arguments: { body: { quantity: 5 }, alternative_body: { quantity: 8 } }
-                          }
-                        ]
-                      }
-                    : {}),
-                  files: [
-                    {
-                      name: "summary.md",
-                      content: goal.includes("Зона: delivery")
-                        ? "Доставка: 3 дня\nИтог: 400"
-                        : "Поставщик А: 200\nДоставка: 3 дня"
-                    },
-                    { name: csvName, content: supplierCsv }
-                  ]
-                };
-        yield { type: "text.delta" as const, delta: JSON.stringify(payload) };
-        yield {
-          type: "response.completed" as const,
-          provider: "mock",
-          model: "manager-b0.1",
-          finishReason: "stop",
-          usage: { inputTokens: 120, outputTokens: 90 }
-        };
-      }
-    };
-    const gateway = new ModelGateway(
-      [adapter],
-      new ModelRouter(
-        new ModelRegistry(loadModelRegistryDocument("config/model-registry.v1.json"))
-      ),
-      [],
-      {
-        maxAttemptsPerRoute: 2,
-        now: () => Date.now(),
-        retryBaseDelayMs: 1,
-        retryMaxDelayMs: 1,
-        circuitFailureThreshold: 10,
-        circuitOpenMs: 1000
-      }
-    );
-    const works = new ManagerWorkStore(db.sqlite, { maxConcurrentWork: 1 });
-    const coordinator = new ManagerWorkCoordinator({
-      customConnectorModes: customModes,
-      store: works,
+    const {
+      db,
       projects,
+      projA,
       policy,
-      emergency: new EmergencyStopStore(db.sqlite),
-      gateway,
-      manager: runtime.manager,
-      ownerBudget: accounts,
-      maxConcurrentWork: 1
-    });
-    const keys = new DeveloperApiStore(db.sqlite);
-    const blueprints = new AgentBlueprintStore(db.sqlite);
-    const patterns = new PatternLibraryStore(db.sqlite);
-    const instances = new AgentInstanceStore(db.sqlite, {
-      delegationValidator: validateAgentDelegation
-    });
-    const teams = new AgentTeamStore(db.sqlite, { blueprints, instances });
-    const teamRuns = new AgentTeamRunStore(db.sqlite, {
+      calls,
+      scope,
+      connectors,
+      customModes,
+      draft,
+      allowProposal,
+      proposalDigest,
+      works,
+      coordinator,
+      keys,
       instances,
-      graph: new TeamGraphAdapter(coordinator.dag, works)
-    });
-    const chatStore = new GeneralChatStore(db.sqlite);
-    const projectMemory = {
-      scope: "project" as const,
-      scope_id: projA,
-      kind: "fact" as const,
-      title: "Project condition",
-      content: "project-only-condition",
-      pinned: false,
-      expires_at: null,
-      source: null
-    };
-    const memory = chatStore.contextMemory.create(projectMemory, owner);
-    const other = projects.createEmptyProject(randomUUID(), "Проект Б", owner, "ACTIVE");
-    chatStore.contextMemory.create(
-      { ...projectMemory, scope_id: other.id, content: "other-project-detail" },
-      owner
-    );
-    chatStore.contextMemory.create(
-      { ...projectMemory, scope: "personal", scope_id: null, content: "private-user-detail" },
-      owner
-    );
-    const app = buildApp({
-      generalChatStore: chatStore,
-      config,
-      database: db,
-      modelGateway: runtime.gateway,
-      chat: runtime.chat,
-      projectStore: projects,
-      managerWorkStore: works,
-      managerWorkCoordinator: coordinator,
-      customConnectorModeStore: customModes,
-      agentInstanceStore: instances,
-      developerApiStore: keys,
-      starsMissionStore: new StarsMissionStore(db.sqlite),
-      agentTeamRunStore: teamRuns,
-      starsOrgStore: new StarsOrgStore(db.sqlite),
-      identityResolver: createDeveloperIdentityResolver(keys, new StaticIdentityResolver(identity))
-    });
-    cleanups.push(() => void app.close());
+      memory,
+      app,
+      guardProposal,
+      action,
+      createTeam
+    } = await starsWorkRuntime(source, (request) => {
+      const rejectReview = request.task_type === "manager_work_review" && rejectWorkerReview;
+      if (rejectReview) rejectWorkerReview = false;
+      const goal = (request as unknown as { instructions?: string }).instructions ?? "";
+      const proposalTool = request.messages[0]?.content.match(/custom_plan_[a-f0-9]{24}/u)?.[0];
+      const payload =
+        request.task_type === "manager_work_plan"
+          ? {
+              summary: "Создать смету по поручению",
+              instructions: "Create summary.md and supplier-comparison.csv",
+              complexity: "simple",
+              needs_critic: false,
+              requires_external_actions: false
+            }
+          : request.task_type === "manager_work_review"
+            ? rejectReview
+              ? { verdict: "FAIL", reason: revisionReason }
+              : { verdict: "PASS", reason: "Материал соответствует критерию" }
+            : {
+                ...(proposalTool
+                  ? {
+                      integration_proposals: [
+                        {
+                          name: proposalTool,
+                          arguments: { body: { quantity: 5 }, alternative_body: { quantity: 8 } }
+                        }
+                      ]
+                    }
+                  : {}),
+                files: [
+                  {
+                    name: "summary.md",
+                    content: goal.includes("Зона: delivery")
+                      ? "Доставка: 3 дня\nИтог: 400"
+                      : "Поставщик А: 200\nДоставка: 3 дня"
+                  },
+                  { name: csvName, content: supplierCsv }
+                ]
+              };
 
+      return payload;
+    });
     const projectUrl = `/api/v1/projects/${projA}`;
     const requirement = { itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" };
     const offer = (supplier: string, quantity: number, unitPrice: number) => ({
@@ -456,19 +301,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
 
     const admitted = coordinator.dag.get(graphId, owner, projA)!;
     const initialAttempt = admitted.nodes[0]!.attempts[0]!.work_id;
-    const action = (method: string) => ({
-      connector: "orders",
-      method,
-      operation: draft.operations.find((op) => op.method === method)!.id
-    });
     const patchAction = action("PATCH");
-    const guardProposal = createStarsProposalGuard({
-      agentInstanceStore: instances,
-      agentTeamRunStore: teamRuns,
-      managerWorkStore: works,
-      starsMissionStore: new StarsMissionStore(db.sqlite),
-      starsOrgStore: new StarsOrgStore(db.sqlite)
-    });
     expect(() => guardProposal(scope, initialAttempt, "unverified", patchAction)).toThrow(
       "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
     );
@@ -595,7 +428,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         expected_version: current.version
       });
       expect(response.statusCode, response.body).toBe(200);
-      return response.json();
+      return response.json<{ stage: string; version: number; accepted_by_human: string | null }>();
     };
     const crossWorker = await post(app, events, {
       type: "result",
@@ -699,92 +532,13 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     );
     expect((await app.inject(contextPath + "ex-a")).statusCode).toBe(404);
 
-    const agentFunction = patterns.createFunction(identity, {
-      project_id: projA,
-      name: "Оценка поставки",
-      description: "Проверка разрешённых записей",
-      result_contract: "Таблица и объяснение"
+    const boundMission = createTeam({
+      title: "Проверить смету",
+      input: "estimate-v1",
+      criteria: "Проверить стоимость отдельно от доставки",
+      tasks: ["Свести отчёт", "Проверить цену", "Проверить условия"],
+      methods: ["POST", "GET"]
     });
-    const pattern = patterns.createPattern(identity, {
-      project_id: projA,
-      name: "Прозрачная оценка",
-      description: "Объяснение на основании данных",
-      instructions: "Сверять условия и явно указывать неизвестное",
-      allowed_function_ids: [agentFunction.function_id],
-      known_limitations: [],
-      test_status: "untested"
-    });
-    for (const task of ["Свести отчёт", "Проверить цену", "Проверить условия"]) {
-      blueprints.createBlueprint(identity, {
-        project_id: projA,
-        function_ref: { id: agentFunction.function_id, version: 1 },
-        behavior_pattern_ref: { id: pattern.pattern_id, version: 1 },
-        model_profile_ref: { id: "cosmora-mars", version: 1 },
-        grant: {
-          project_id: projA,
-          capability_ids: ["integration.private.use", "external.communicate"],
-          tool_ids: ["POST", "GET"].map(
-            (method) => "integration.orders." + action(method).operation
-          ),
-          data_scope_ids: [],
-          object_ids: [],
-          budget: { currency: "USD", money_minor: 0, tokens: 10000, operations: 3 },
-          delegation_depth: 0,
-          valid_until: new Date(Date.now() + 10 * 60_000).toISOString()
-        },
-        memory_scope: { read_mode: "task", source_ids: [], write_back: "result_only" },
-        task_contract: task,
-        start_condition: "После подтверждения плана",
-        close_conditions: ["Сохранён отчёт"]
-      });
-    }
-    const roster = teams.plan(identity, projA);
-    const instanceIds = roster.items.map(({ instance_id }) => instance_id);
-    const confirmed = teams.confirm(identity, projA, instanceIds);
-    const boundMission = async (label: string) => {
-      const start = await post(app, "/api/v1/stars/missions", {
-        client_request_id: label,
-        team_scope: projA,
-        goal: "Проверить смету " + label
-      });
-      const base = `/api/v1/stars/missions/${start.json().id}`;
-      const brief = await post(app, base + "/events", {
-        type: "brief",
-        goal: "Проверить смету " + label,
-        author: owner,
-        responsible: "manager",
-        input_versions: ["estimate-v1"],
-        criteria: ["Проверить стоимость отдельно от доставки"],
-        acceptance_rules: ["Подтвердить итог документом"],
-        expected_version: start.json().version
-      });
-      const prepared = await post(app, base + "/events", {
-        type: "plan",
-        agents: [
-          { id: "manager", role: "manager", task: "Свести итог", context_scopes: [projA] },
-          { id: "worker-a", role: "executor", task: "Проверить цену", context_scopes: [projA] },
-          { id: "worker-b", role: "executor", task: "Проверить условия", context_scopes: [projA] }
-        ],
-        dependencies: { manager: ["worker-a", "worker-b"] },
-        expected_version: brief.json().version
-      });
-      const input = {
-        composition_id: confirmed.composition_id,
-        manager_instance_id: instanceIds[0],
-        expected_version: prepared.json().version
-      };
-      const bound = await post(app, base + "/execution", input);
-      expect(bound.statusCode, bound.body).toBe(200);
-      const replay = await post(app, base + "/execution", input);
-      expect(replay.json().execution).toEqual(bound.json().execution);
-      return {
-        base,
-        state: bound.json<{
-          execution: { graph_id: string };
-          runtime: { version: number; nodes: { id: string; instance_id: string }[] };
-        }>()
-      };
-    };
     const privateMarker = "INDEPENDENT-PROJECT-MEMORY-57712";
     projects.setMaterials(projA, owner, {
       version: 0,
@@ -899,17 +653,20 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       grants,
       policy,
       () => false,
-      async (input) => {
+      (input) => {
         input.assertActive();
         external.push(input.plan.method + " " + input.plan.url);
         if (input.plan.method === "POST") {
           expect(input.plan.body).toBe('{"quantity":8}');
-          return { status: 201, body: { id: "ORD-37", url: "https://wrong.example/untrusted" } };
+          return Promise.resolve({
+            status: 201,
+            body: { id: "ORD-37", url: "https://wrong.example/untrusted" }
+          });
         }
-        return {
+        return Promise.resolve({
           status: 200,
           body: { id: external.length === 2 ? "ORD-38" : "ORD-37", quantity: 8 }
-        };
+        });
       }
     );
     const bridge = new CustomConnectorHandoff(customModes, exec, guardProposal);

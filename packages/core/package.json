@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./order-review": {
+      "development": "./src/order-review.ts",
+      "types": "./src/order-review.ts",
+      "default": "./dist/order-review.js"
+    },
     "./connector-ranking": {
       "development": "./src/connector-ranking.ts",
       "types": "./src/connector-ranking.ts",

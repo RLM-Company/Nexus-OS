@@ -5,6 +5,7 @@
     "e2e/personal-tools.spec.ts",
     "e2e/b7-project-continuity.spec.ts",
     "e2e/connector-rehearsal.spec.ts",
+    "e2e/connector-order-events.spec.ts",
     "e2e/custom-connector-builder.spec.ts",
     "e2e/stars-workspace.spec.ts",
     "e2e/stars-experience.spec.ts",

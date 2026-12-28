@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { orderCsv, parseOrder, reviewStock, type ParsedOrder } from "@cosmora/core/order-review";
+import { orderMoney, OrderReviewPanel } from "./order-review";
 import type { Draft } from "./compatibility";
 import { verifiedOrder, type ReadyFile } from "./order-download";
 import styles from "./builder.module.css";
@@ -101,6 +103,9 @@ export function OrderInboxPanel({
   const list = base + "?revision=" + revision;
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [credential, setCredential] = useState<{ feed_id: string; secret: string } | null>(null);
+  const [opened, setOpened] = useState<{ fileId: string; sha: string; order: ParsedOrder } | null>(
+    null
+  );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -112,11 +117,18 @@ export function OrderInboxPanel({
     : "";
   const reload = async (signal: AbortSignal) => {
     const state = await call<Inbox>(list, signal);
+    setOpened(null);
     setInbox(state);
     setCredential((prev) => (prev?.feed_id === state.feed?.feed_id ? prev : null));
   };
   useEffect(() => {
     const controller = new AbortController();
+    const hide = () => {
+      active.current?.abort();
+      setBusy(false);
+      setOpened(null);
+    };
+    window.addEventListener("pagehide", hide);
     void call<Inbox>(list, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setInbox(result);
@@ -126,6 +138,7 @@ export function OrderInboxPanel({
           setError("Для доступа к входящим заказам войдите с MFA и обновите список.");
       });
     return () => {
+      window.removeEventListener("pagehide", hide);
       controller.abort();
       active.current?.abort();
     };
@@ -152,6 +165,7 @@ export function OrderInboxPanel({
       await action(controller.signal);
     } catch (cause) {
       if (controller.signal.aborted) return;
+      setOpened(null);
       const status = cause instanceof Error ? cause.message : "";
       if (status === "401" || status === "403" || status === "404") {
         setCredential(null);
@@ -160,7 +174,7 @@ export function OrderInboxPanel({
       setError(
         status === "401" || status === "403"
           ? "Проверьте вход с MFA и обновите список."
-          : status === "ORDER_DOWNLOAD"
+          : ["ORDER_DOWNLOAD", "ORDER_FORMAT", "ORDER_JSON_INVALID"].includes(status)
             ? "Файл не прошёл проверку источника, размера, типа или контрольной суммы. Скачивание отменено."
             : status === "409" || status === "404"
               ? "Подключение изменилось или приём остановлен. Обновите список."
@@ -193,18 +207,40 @@ export function OrderInboxPanel({
       setCredential({ feed_id: created.feed_id, secret: created.secret });
     });
   }
-  function download(file: FileEntry) {
-    if (!feed || feed.feed_id !== file.feed_id) return;
+
+  function access(file: FileEntry, action: "json" | "open" | "csv", snapshot = "") {
+    if (!feed || feed.feed_id !== file.feed_id || file.state !== "ready") return;
+    if (action === "open") setOpened(null);
     void run(async (signal) => {
+      // Re-read even on export. A previous preview is not permission to download after revocation.
       const response = await fetch(
         base + "/" + feed.feed_id + "/files/" + encodeURIComponent(file.file_id),
         { signal, cache: "no-store", redirect: "error" }
       );
+      if ([401, 403, 404, 409].includes(response.status)) throw Error(String(response.status));
       const data = await verifiedOrder(response, draft.base_url, file);
+      const bytes = new Uint8Array(await data.arrayBuffer());
       signal.throwIfAborted();
+      const order = parseOrder(bytes);
+      if (
+        order.order_id !== file.order_id ||
+        order.total_kopecks !== file.total_kopecks ||
+        order.line_count !== file.line_count
+      )
+        throw Error("ORDER_DOWNLOAD");
+      if (action === "open") {
+        setOpened({ fileId: file.file_id, sha: file.sha256, order });
+        return;
+      }
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(data);
-      link.download = "order-" + file.file_id + ".json";
+      const csv = action === "csv";
+      const output = csv
+        ? new Blob(["\uFEFF", orderCsv(order, reviewStock(order, snapshot))], {
+            type: "text/csv;charset=utf-8"
+          })
+        : data;
+      link.href = URL.createObjectURL(output);
+      link.download = "order-" + file.file_id + (csv ? ".csv" : ".json");
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       setNotice("Источник, размер, тип и SHA-256 совпали. Файл передан браузеру.");
@@ -261,11 +297,7 @@ export function OrderInboxPanel({
               {file.state === "ready" && file.total_kopecks !== null ? (
                 <>
                   <strong>
-                    Заказ {file.order_id} ·{" "}
-                    {(file.total_kopecks / 100).toLocaleString("ru-RU", {
-                      style: "currency",
-                      currency: "RUB"
-                    })}
+                    Заказ {file.order_id} · {orderMoney(file.total_kopecks)}
                   </strong>
                   <p>
                     Позиций — {file.line_count}. Проверено {file.size_bytes} байт.
@@ -274,9 +306,31 @@ export function OrderInboxPanel({
                     <summary>Контрольная сумма SHA-256</summary>
                     <code>{file.sha256}</code>
                   </details>
-                  <button type="button" disabled={busy} onClick={() => download(file)}>
-                    Скачать JSON
-                  </button>
+                  <div className={styles.orderActions}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-expanded={opened?.fileId === file.file_id}
+                      onClick={() => {
+                        if (opened?.fileId === file.file_id) {
+                          setOpened(null);
+                          setNotice("");
+                        } else access(file, "open");
+                      }}
+                    >
+                      {opened?.fileId === file.file_id ? "Закрыть сверку" : "Сверить заказ"}
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => access(file, "json")}>
+                      Скачать JSON
+                    </button>
+                  </div>
+                  {opened?.fileId === file.file_id && opened.sha === file.sha256 && (
+                    <OrderReviewPanel
+                      order={opened.order}
+                      busy={busy}
+                      onExport={(snapshot) => access(file, "csv", snapshot)}
+                    />
+                  )}
                 </>
               ) : file.state === "cancelled" ? (
                 <span>Передача отменена · {file.file_id.slice(0, 8)}</span>
@@ -337,6 +391,7 @@ export function OrderInboxPanel({
               setCredential(null);
               void run(async (signal) => {
                 await call(base + "/" + feed.feed_id, signal, "DELETE");
+                setOpened(null);
                 setInbox({ feed: null, files: [] });
                 setNotice("Канал отозван, файлы удалены.");
               });

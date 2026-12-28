@@ -20,6 +20,37 @@
   accent-color: #7885e9;
   width: 100%;
 }
+.orderReview {
+  display: grid;
+  min-width: 0;
+  gap: 0.85rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.orderReview > p {
+  font-size: 0.875rem;
+  color: color-mix(in srgb, currentColor 78%, transparent);
+}
+.stockRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, min(8rem, 35%));
+  align-items: center;
+  gap: 0.6rem;
+  padding-block: 0.3rem;
+}
+.stockRow:first-child {
+  font-size: 0.875rem;
+}
+.orderReview .stockRow input[type="text"] {
+  padding: 0.45rem 0.55rem;
+  border-color: color-mix(in srgb, currentColor 32%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.orderReview .stockRow input[aria-invalid="true"] {
+  border-color: currentColor;
+  border-style: dashed;
+}
 .orderActions {
   display: flex;
   flex-wrap: wrap;

@@ -1,12 +1,11 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { orderByteLimit as maxFile, parseOrder } from "@cosmora/core/order-review";
 import type { DatabaseSync } from "node:sqlite";
 import type { CustomConnectorStore, CustomScope } from "./custom-connector-store.js";
 import type { CustomCredentialCipher } from "./custom-connector-credentials.js";
 
 export const orderChunk = 16_384;
-const maxFile = 262_144;
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const id = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/u;
 type Feed = {
   feed_id: string;
   owner_id: string;
@@ -61,39 +60,8 @@ function decode(bytes: Uint8Array): unknown {
 function verifyFile(bytes: Uint8Array, sha: string) {
   if (!bytes.length || bytes.length > maxFile || digest(bytes) !== sha)
     throw Error("ORDER_CHECKSUM");
-  const value = decode(bytes);
-  if (
-    !checkKeys(value, ["order_id", "currency", "items"]) ||
-    typeof value.order_id !== "string" ||
-    !id.test(value.order_id) ||
-    value.currency !== "RUB" ||
-    !Array.isArray(value.items) ||
-    !value.items.length ||
-    value.items.length > 3000
-  )
-    throw Error("ORDER_FORMAT");
-  let total = 0;
-  for (const line of value.items) {
-    if (
-      !checkKeys(line, ["sku", "quantity", "unit_price_kopecks"]) ||
-      typeof line.sku !== "string" ||
-      !id.test(line.sku) ||
-      !integer(line.quantity, 1, 1_000_000) ||
-      !integer(line.unit_price_kopecks, 0, 1_000_000_000)
-    )
-      throw Error("ORDER_FORMAT");
-    total += line.quantity * line.unit_price_kopecks;
-    if (!Number.isSafeInteger(total)) throw Error("ORDER_FORMAT");
-  }
-  // Only simple ASCII identifiers and decimal integers are allowed in v1.
-  // Reject ambiguous keys/encodings without reserializing the file on export.
-  if (
-    Buffer.from(bytes)
-      .toString("utf8")
-      .replace(/[ \r\n\t]/gu, "") !== JSON.stringify(value)
-  )
-    throw Error("ORDER_FORMAT");
-  return { order_id: value.order_id, line_count: value.items.length, total_kopecks: total };
+  const { order_id, line_count, total_kopecks } = parseOrder(bytes);
+  return { order_id, line_count, total_kopecks };
 }
 
 function parsePart(bytes: Buffer, feed: string, source: string, delivery: unknown) {
