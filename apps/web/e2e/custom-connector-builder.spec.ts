@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 test("custom connector import previews locally, requires review and saves a scoped revision", async ({
@@ -424,6 +426,319 @@ test("OpenAPI compatibility explains blocked operations and preserves review-onl
   await expect(preview).toHaveCount(0);
   expect(drafts).toEqual([]);
   expect(writes).toEqual([]);
+});
+
+test("owner binds nested order IDs to the declared reader and reviews the changed revision", async ({
+  page
+}) => {
+  const project = "mapped-order-fixture";
+  const base = "/api/v1/projects/" + project + "/integrations/custom";
+  const post = {
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            properties: { quantity: { type: "integer" } }
+          }
+        }
+      }
+    }
+  };
+  const get = {
+    parameters: [{ name: "orderId", in: "path", required: true, schema: { type: "string" } }]
+  };
+  const paths = { "/orders": { post }, "/orders/{orderId}": { get } };
+  const spec = { openapi: "3.0.3", paths };
+  const mapping = { parameter: "orderId", created_id: "data.id", read_id: "result.orderId" };
+  const previous = {
+    connector_id: "orders",
+    base_url: "https://api.example.com",
+    draft_sha256: "a".repeat(64),
+    operations: [
+      {
+        id: "op_post",
+        method: "POST",
+        path: "/orders",
+        parameters: [],
+        body: { fields: [{ name: "quantity" }] },
+        exact_auth: { kind: "none" }
+      },
+      {
+        id: "op_get",
+        method: "GET",
+        path: "/orders/{orderId}",
+        parameters: get.parameters,
+        body: null,
+        exact_auth: { kind: "none" }
+      }
+    ],
+    skipped: [],
+    execution_enabled: false
+  };
+  const after = {
+    ...previous,
+    draft_sha256: "b".repeat(64),
+    operations: [{ ...previous.operations[0], record_readback: mapping }, previous.operations[1]]
+  };
+  let previews = 0;
+  let writes = 0;
+  let stale = true;
+  const unexpected: string[] = [];
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === base && req.method() === "GET")
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              connector_id: "orders",
+              revision: writes + 1,
+              state: "draft",
+              draft_sha256: writes ? after.draft_sha256 : previous.draft_sha256
+            }
+          ]
+        }
+      });
+    if (path === base + "/orders" && req.method() === "GET")
+      return route.fulfill({ json: { revision: 1, state: "draft", draft: previous } });
+    if (path === base + "/preview" && req.method() === "POST") {
+      const doc = JSON.parse(req.postDataJSON().document);
+      const configured = doc.paths["/orders"].post["x-kosmora-readback"];
+      expect(doc).toEqual(
+        configured
+          ? {
+              ...spec,
+              paths: { ...paths, "/orders": { post: { ...post, "x-kosmora-readback": mapping } } }
+            }
+          : spec
+      );
+      previews++;
+      return route.fulfill({
+        json: {
+          ...(configured && !stale ? after : previous),
+          record_readers: [
+            { operation_id: "op_post", read_operation_id: "op_get", parameter: "orderId" }
+          ],
+          compatibility: { can_save: true, issues: [] }
+        }
+      });
+    }
+    if (path === base + "/orders" && req.method() === "PUT") {
+      expect(req.postDataJSON()).toMatchObject({
+        expected_revision: 1,
+        reviewed_draft_sha256: after.draft_sha256
+      });
+      expect(
+        JSON.parse(req.postDataJSON().document).paths["/orders"].post["x-kosmora-readback"]
+      ).toEqual(mapping);
+      writes++;
+      return route.fulfill({ json: { revision: 2, state: "draft", draft: after } });
+    }
+    if (req.method() !== "GET") unexpected.push(req.method() + " " + path);
+    if (path.endsWith("/custom-mode"))
+      return route.fulfill({ json: { grants: [], proposals: [], execution_enabled: false } });
+    if (path.endsWith("/custom-readiness"))
+      return route.fulfill({ json: { wiring: { http: false } } });
+    return route.fulfill({ json: { items: [], available: false } });
+  });
+  await page.goto("/custom-integrations/" + project);
+  await page.getByLabel("Идентификатор").fill("orders");
+  await page.getByLabel("Базовый HTTPS URL").fill(previous.base_url);
+  const source = page.getByLabel("JSON спецификации");
+  await source.fill(JSON.stringify(spec));
+  await page.getByRole("button", { name: "Проверить спецификацию" }).click();
+  const preview = page.getByRole("region", { name: "Предпросмотр" });
+  const review = preview.getByRole("checkbox");
+  const save = preview.getByRole("button", { name: "Сохранить черновик" });
+  const panel = preview.getByRole("region", { name: "Сверка /orders" });
+  await review.check();
+  await panel.getByRole("button", { name: "Настроить сверку" }).click();
+  await expect(review).not.toBeChecked();
+  await expect(review).toBeDisabled();
+  await expect(save).toBeDisabled();
+  const check = panel.getByRole("button", { name: "Проверить схему" });
+  const created = panel.getByLabel("ID в ответе на создание");
+  await created.fill("rows[0].id");
+  await expect(check).toBeDisabled();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  expect(previews).toBe(1);
+  await created.fill(mapping.created_id);
+  await panel.getByLabel("ID в ответе на чтение").fill(mapping.read_id);
+  await expect(panel).toContainText("GET /orders/{orderId}");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1050 });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    expect(await preview.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (process.env.KOSMORA_CAPTURE_IMPORT)
+      await preview.screenshot({
+        path: process.env.KOSMORA_CAPTURE_IMPORT + "/readback-" + width + ".png",
+        animations: "disabled"
+      });
+  }
+  await check.click();
+  await expect(page.getByText(/Действие не завершено/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(source).toHaveValue(JSON.stringify(spec));
+  stale = false;
+  await check.click();
+  await expect(preview.getByText(/сверка записи/)).toBeVisible();
+  await expect(review).not.toBeChecked();
+  await expect(save).toBeDisabled();
+  const edit = panel.getByRole("button", { name: "Изменить сверку" });
+  await edit.click();
+  await expect(created).toHaveValue(mapping.created_id);
+  await panel.getByRole("button", { name: "Убрать сверку" }).click();
+  await expect(source).toHaveValue(JSON.stringify(spec));
+  await panel.getByRole("button", { name: "Настроить сверку" }).click();
+  await created.fill(mapping.created_id);
+  await panel.getByLabel("ID в ответе на чтение").fill(mapping.read_id);
+  await check.click();
+  await expect(review).toBeEnabled();
+  expect(writes).toBe(0);
+  await review.check();
+  await save.click();
+  await expect(preview).toHaveCount(0);
+  expect(writes).toBe(1);
+  expect(previews).toBe(5);
+  expect(unexpected).toEqual([]);
+});
+
+test("local API persists the owner mapping and reimports the downloaded package without a grant", async ({
+  page,
+  request
+}) => {
+  const project = randomUUID();
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Сверка заказов", client_project_id: project }
+  });
+  expect(created.status()).toBe(201);
+  const schema = {
+    openapi: "3.0.3",
+    info: { title: "Order verification fixture", version: "1.0" },
+    paths: {
+      "/orders": {
+        post: {
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["quantity"],
+                  properties: { quantity: { type: "integer" } }
+                }
+              }
+            }
+          },
+          responses: { "201": { description: "Created" } }
+        }
+      },
+      "/orders/{orderId}": {
+        get: {
+          parameters: [{ name: "orderId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "Order" } }
+        }
+      }
+    }
+  };
+  const expected = { parameter: "orderId", created_id: "data.id", read_id: "result.orderId" };
+  const base = "/api/v1/projects/" + project + "/integrations/custom";
+  const methods: string[] = [];
+  const recipient = randomUUID();
+  const otherBase = "/api/v1/projects/" + recipient + "/integrations/custom";
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (req.method() === "GET") return;
+    if (url.pathname.startsWith(base))
+      methods.push(req.method() + " " + url.pathname.slice(base.length));
+    if (url.pathname.startsWith(otherBase))
+      methods.push(req.method() + " recipient" + url.pathname.slice(otherBase.length));
+  });
+  await page.goto("/custom-integrations/" + project);
+  const form = page.getByRole("region", { name: "Новый коннектор" });
+  await form.getByLabel("Идентификатор").fill("orders");
+  await form.getByLabel("Базовый HTTPS URL").fill("https://api.example.com");
+  await form.getByLabel("JSON спецификации").fill(JSON.stringify(schema));
+  const preview = page.getByRole("region", { name: "Предпросмотр" });
+  const check = page.waitForResponse((r) => r.url().endsWith(base + "/preview"));
+  await form.getByRole("button", { name: "Проверить спецификацию" }).click();
+  expect((await check).status()).toBe(200);
+  await preview.getByRole("button", { name: "Настроить сверку" }).click();
+  await preview.getByLabel("ID в ответе на создание").fill(expected.created_id);
+  await preview.getByLabel("ID в ответе на чтение").fill(expected.read_id);
+  await preview.getByRole("button", { name: "Проверить схему" }).click();
+  await expect(preview.getByText(/Сверка ID/)).toContainText(
+    "data.id → {orderId} → result.orderId"
+  );
+  await preview.getByRole("checkbox").check();
+  await preview.getByRole("button", { name: "Сохранить черновик" }).click();
+  const library = page.getByRole("region", { name: "Библиотека интеграций" });
+  await expect(library.getByText("orders · v1 · черновик")).toBeVisible();
+  await page.reload();
+  await library.getByRole("button", { name: "Открыть", exact: true }).click();
+  const saved = JSON.parse(await library.locator("pre").innerText());
+  expect(saved).toMatchObject({
+    connector_id: "orders",
+    execution_enabled: false,
+    operations: [
+      { method: "POST", record_readback: expected },
+      { method: "GET", path: "/orders/{orderId}" }
+    ]
+  });
+  expect(saved).not.toHaveProperty("record_readers");
+  page.once("dialog", (dialog) => dialog.accept());
+  const pending = page.waitForEvent("download");
+  await library.getByRole("button", { name: "Экспорт пакета" }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("orders.kosmora.json");
+  const packagePath = await download.path();
+  const raw = await readFile(packagePath, "utf8");
+  const portable = JSON.parse(raw);
+  expect(portable.executable).toBe(false);
+  expect(JSON.parse(portable.document).paths["/orders"].post["x-kosmora-readback"]).toEqual(
+    expected
+  );
+  const second = await request.post("/api/v1/projects/empty", {
+    data: { title: "Другой проект", client_project_id: recipient }
+  });
+  expect(second.status()).toBe(201);
+  await page.goto("/custom-integrations/" + recipient);
+  await expect(library.getByText("Пока нет черновиков.")).toBeVisible();
+  await form.getByLabel("Источник").selectOption("portable");
+  await form.getByLabel("JSON пакета").fill(raw);
+  await form.getByRole("button", { name: "Проверить пакет" }).click();
+  await expect(preview.getByText(/Сверка ID/)).toContainText(
+    "data.id → {orderId} → result.orderId"
+  );
+  await expect(preview.getByRole("checkbox")).not.toBeChecked();
+  await expect(preview.getByRole("button", { name: "Сохранить черновик" })).toBeDisabled();
+  await preview.getByRole("checkbox").check();
+  await preview.getByRole("button", { name: "Сохранить черновик" }).click();
+  await expect(library.getByText("orders · v1 · черновик")).toBeVisible();
+  const imported = JSON.parse(await library.locator("pre").innerText());
+  expect(imported).toMatchObject({
+    operations: saved.operations,
+    execution_enabled: false,
+    credentials_imported: false
+  });
+  expect(methods).toEqual([
+    "POST /preview",
+    "POST /preview",
+    "PUT /orders",
+    "POST recipient/portable-preview",
+    "PUT recipient/orders"
+  ]);
+  if (process.env.KOSMORA_CAPTURE_IMPORT) {
+    await mkdir(process.env.KOSMORA_CAPTURE_IMPORT, { recursive: true });
+    await download.saveAs(process.env.KOSMORA_CAPTURE_IMPORT + "/orders.kosmora.json");
+  }
 });
 
 test("custom API infers a nested request locally and sends only a schema for review", async ({

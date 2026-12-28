@@ -1,3 +1,5 @@
+import { recordMapping, type RecordMapping } from "@cosmora/core/connector-records";
+import { findRecordReader } from "./custom-connector-created-record.js";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import {
@@ -512,7 +514,19 @@ export function compileCustomConnectorDraft(input: CustomConnectorDraftInput) {
 export function previewCustomConnectorDraft(input: CustomConnectorDraftInput) {
   const issues: Array<ReturnType<typeof compatibilityIssue>> = [];
   const draft = compile(input, issues);
-  return { ...draft, compatibility: { can_save: !connectorImportError(draft), issues } };
+  const recordReaders = draft.skipped.length
+    ? []
+    : draft.operations.flatMap((op) => {
+        const reader = findRecordReader(draft.base_url, draft.operations, op);
+        return reader
+          ? [{ operation_id: op.id, read_operation_id: reader.id, parameter: reader.parameter }]
+          : [];
+      });
+  return {
+    ...draft,
+    ...(recordReaders.length ? { record_readers: recordReaders } : {}),
+    compatibility: { can_save: !connectorImportError(draft), issues }
+  };
 }
 
 // A small document can repeat the same local reference in hundreds of fields.
@@ -555,10 +569,12 @@ function compile(
     body: ReturnType<typeof requestBody>;
     auth_kinds: Auth[];
     exact_auth: ExactAuth | null;
+    record_readback?: RecordMapping;
     proposed_kind: "read" | "write";
     confirmation_required: true;
     enabled: false;
   }> = [];
+  const mappings = new Map<string, { index: number; path: string | null; field: string }>();
   const skipped: Array<{ operation_index: number; reason: string }> = [];
   let choiceBudget = 256_000;
   let count = 0;
@@ -623,6 +639,14 @@ function compile(
         if (bytes > 16_384 || bytes > choiceBudget)
           throw new ConnectorFieldError("CUSTOM_ENUM_EXPANSION_LIMIT", operationField);
         choiceBudget -= bytes;
+        const id = "op_" + digest(method + " " + path).slice(0, 24);
+        const binding = recordMapping(operation["x-kosmora-readback"]);
+        if (Object.hasOwn(operation, "x-kosmora-readback")) {
+          const field = operationField + ".x-kosmora-readback";
+          if (method !== "post" || !binding || !auth || !body || values.length)
+            throw new ConnectorFieldError("CUSTOM_RECORD_MAPPING_INVALID", field);
+          mappings.set(id, { index: count, path: displayPath, field });
+        }
         if (!auth)
           issues?.push(
             compatibilityIssue(
@@ -634,7 +658,8 @@ function compile(
             )
           );
         operations.push({
-          id: "op_" + digest(method + " " + path).slice(0, 24),
+          id,
+          ...(binding ? { record_readback: binding } : {}),
           method: method.toUpperCase() as Method,
           path,
           parameters: values,
@@ -672,13 +697,26 @@ function compile(
       );
     }
   }
+  // Resolve only after all paths are known. A stale package or ambiguous route
+  // must never silently discard the owner's readback rule and save a write.
+  const resolved = operations.filter((op) => {
+    const info = mappings.get(op.id);
+    if (!info) return true;
+    const match = findRecordReader(selectedBase, operations, op);
+    if (match && match.parameter === op.record_readback?.parameter) return true;
+    const reason = "CUSTOM_RECORD_READER_MISSING";
+    skipped.push({ operation_index: info.index, reason });
+    issues?.push(compatibilityIssue(info.index, op.method, info.path, info.field, reason));
+    return false;
+  });
+  skipped.sort((a, b) => a.operation_index - b.operation_index);
   const draft = {
     format: "kosmora.custom-connector-draft.v1",
     connector_id: input.connectorId,
     base_url: selectedBase,
     source_format: swagger ? "swagger-2-json" : "openapi-3-json",
     source_sha256: digest(input.document),
-    operations,
+    operations: resolved,
     skipped,
     review_required: true,
     destination_verified: false,

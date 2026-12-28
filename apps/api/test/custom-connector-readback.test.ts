@@ -15,43 +15,58 @@ const ownerId = "owner-orders";
 const origin = "https://app.example.com";
 const headers = { origin, "x-kosmora-integration-consent": "explicit" };
 const base = "https://inventory.example.com";
-const document = JSON.stringify({
-  openapi: "3.0.3",
-  paths: {
-    "/orders/{id}": {
-      parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-      get: {},
-      patch: {
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                additionalProperties: false,
-                required: ["lines", "assignee"],
-                properties: {
-                  assignee: { type: "string" },
-                  priority: { type: "integer" },
-                  lines: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      additionalProperties: false,
-                      required: ["sku", "qty"],
-                      properties: { sku: { type: "string" }, qty: { type: "integer" } }
-                    }
-                  }
-                }
-              }
+const orderRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["lines", "assignee"],
+        properties: {
+          assignee: { type: "string" },
+          priority: { type: "integer" },
+          lines: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["sku", "qty"],
+              properties: { sku: { type: "string" }, qty: { type: "integer" } }
             }
           }
         }
       }
     }
   }
+};
+const document = JSON.stringify({
+  openapi: "3.0.3",
+  paths: {
+    "/orders/{id}": {
+      parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+      get: {},
+      patch: { requestBody: orderRequestBody }
+    }
+  }
 });
 
+const mappedDocument = JSON.stringify({
+  openapi: "3.0.3",
+  paths: {
+    "/orders": {
+      post: {
+        requestBody: orderRequestBody,
+        "x-kosmora-readback": { parameter: "order", created_id: "order.id", read_id: "item.id" }
+      }
+    },
+    "/orders/{order}": {
+      get: {
+        parameters: [{ name: "order", in: "path", required: true, schema: { type: "integer" } }]
+      }
+    }
+  }
+});
 const readbackScenarios = ["matching", "ignored", "lost", "revoked", "write-only"] as const;
 const snapshotScenarios = [
   "protected",
@@ -62,7 +77,12 @@ const snapshotScenarios = [
 ] as const;
 
 async function orderFixture(
-  scenario: (typeof readbackScenarios)[number] | (typeof snapshotScenarios)[number] | "read-only"
+  scenario:
+    | (typeof readbackScenarios)[number]
+    | (typeof snapshotScenarios)[number]
+    | "read-only"
+    | "mapped"
+    | "mapped-mismatch"
 ) {
   const db = openDatabase(":memory:");
   const server = Fastify();
@@ -77,9 +97,14 @@ async function orderFixture(
   const projects = new ProjectStore(db.sqlite);
   const projectId = projects.createEmptyProject("fixture", "Orders", ownerId, "ACTIVE").id;
   const scope = { ownerId, projectId };
-  const source = { connectorId: "inventory", baseUrl: base, document };
+  const mapped = scenario === "mapped" || scenario === "mapped-mismatch";
+  const source = {
+    connectorId: "inventory",
+    baseUrl: base,
+    document: mapped ? mappedDocument : document
+  };
   const draft = compileCustomConnectorDraft(source);
-  const write = draft.operations.find((op) => op.method === "PATCH")!.id;
+  const write = draft.operations.find((op) => op.method === (mapped ? "POST" : "PATCH"))!.id;
   const read = draft.operations.find((op) => op.method === "GET")!.id;
   const drafts = new CustomConnectorStore(db.sqlite);
   drafts.save(scope, source, 0, draft.draft_sha256);
@@ -137,12 +162,16 @@ async function orderFixture(
       { sku: "blue", qty: 4 }
     ]
   });
-  const pair = scenario !== "matching" && scenario !== "conflict";
+  const pair = !mapped && scenario !== "matching" && scenario !== "conflict";
   modes.propose(
     scope,
     mode.generation,
     write,
-    { path: { id: "A1" }, body: body(2), ...(pair ? { alternative_body: body(5) } : {}) },
+    {
+      ...(mapped ? {} : { path: { id: "A1" } }),
+      body: body(2),
+      ...(pair ? { alternative_body: body(5) } : {})
+    },
     id
   );
   const calls: string[] = [];
@@ -154,8 +183,28 @@ async function orderFixture(
     async (input) => {
       await Promise.resolve();
       input.assertActive();
-      expect(input.plan.url).toBe(base + "/orders/A1");
       calls.push(input.plan.method);
+      if (mapped) {
+        if (input.plan.method === "POST") {
+          expect(input.plan.url).toBe(base + "/orders");
+          expect(JSON.parse(input.plan.body!)).toEqual(body(2));
+          return {
+            status: 201,
+            body: { order: { id: 0, ...body(2) }, unrelated: "private-readback-note" }
+          };
+        }
+        expect(input.plan.method).toBe("GET");
+        expect(input.plan.url).toBe(base + "/orders/0");
+        return {
+          status: 200,
+          body: {
+            item: { id: scenario === "mapped" ? 0 : "0", lines: body(2).lines },
+            assignee: "case-owner",
+            unrelated: "private-readback-note"
+          }
+        };
+      }
+      expect(input.plan.url).toBe(base + "/orders/A1");
       if (input.plan.method === "GET") {
         expect(input.plan.body).toBeUndefined();
         expect(input.ifMatch).toBeUndefined();
@@ -329,6 +378,66 @@ it("hides expired snapshot confirmation IDs on refresh and resubmission", async 
     clock.mockRestore();
   }
 });
+
+it.each(["mapped", "mapped-mismatch"] as const)(
+  "Chat verifies a nested ID of zero with an independent, typed GET (%s)",
+  async (scenario) => {
+    const { post, review, approve, calls, admitted, revoke } = await orderFixture(scenario);
+    const plan = await post("/execution-preview");
+    const write = {
+      reviewed_plan_sha256: plan.json<{ reviewed_plan_sha256: string }>().reviewed_plan_sha256
+    };
+    const send = () => post("/execute", write);
+    expect((await send()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    expect(calls).toEqual([]);
+    approve();
+    const response = await send();
+    expect(response.json()).toMatchObject({
+      status: "EXECUTED",
+      created_record_id: 0,
+      response_available: false
+    });
+    expect((await review()).json()).toMatchObject({ decision: { created_record_id: 0 } });
+    const read = await post("/readback-preview");
+    expect(read.json()).toMatchObject({
+      plan: { method: "GET", url: base + "/orders/0" },
+      network_dispatched: false
+    });
+    expect((await post("/readback", write)).statusCode).toBe(409);
+    const verify = () =>
+      post("/readback", {
+        reviewed_plan_sha256: read.json<{ reviewed_plan_sha256: string }>().reviewed_plan_sha256
+      });
+    expect((await verify()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    expect(calls).toEqual(["POST"]);
+    approve();
+    const checked = await verify();
+    const comparison =
+      scenario === "mapped"
+        ? { state: "partial", missing: ["assignee"] }
+        : { state: "unavailable" };
+    expect(checked.json()).toMatchObject({ response_comparison: comparison });
+    const saved = (await review()).json<unknown>();
+    const receipt =
+      scenario === "mapped"
+        ? { state: "partial", missing: 1, different: 0 }
+        : { state: "unavailable", identity_unconfirmed: true, missing: 0, different: 0 };
+    expect(checked.json()).toMatchObject({ receipt: { readback: receipt } });
+    expect(saved).toMatchObject({ readback: { replayed: true, receipt: { readback: receipt } } });
+    if (scenario === "mapped") {
+      expect(saved).toMatchObject({ readback: { response_comparison: comparison } });
+      expect(saved).not.toHaveProperty("readback.receipt.readback.identity_unconfirmed");
+    } else {
+      expect(saved).not.toHaveProperty("readback.response_comparison");
+    }
+    expect((await send()).json()).toMatchObject({ replayed: true, created_record_id: 0 });
+    expect(admitted()).toBe(2);
+    revoke();
+    expect((await review()).json()).not.toHaveProperty("decision.created_record_id");
+    expect((await post("/readback-preview")).statusCode).toBe(409);
+    expect(calls).toEqual(["POST", "GET"]);
+  }
+);
 
 it.each(readbackScenarios)(
   "reconciles an order through an independent approved GET (%s)",

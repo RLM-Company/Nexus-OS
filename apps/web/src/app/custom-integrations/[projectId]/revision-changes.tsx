@@ -18,6 +18,7 @@ export function revisionChanges(previous: Draft, draft: Draft) {
     const fields = [
       ...(different(auth(old), auth(op)) ? ["доступ"] : []),
       ...(different(old.parameters, op.parameters) ? ["параметры"] : []),
+      ...(different(old.record_readback, op.record_readback) ? ["сверка записи"] : []),
       ...(different(old.body, op.body) ? ["поля запроса"] : [])
     ];
     if (fields.length)
@@ -33,7 +34,16 @@ function Fields({ label, op }: { label: string; op: Operation }) {
     <>
       <strong>{label}</strong>
       <pre>
-        {JSON.stringify({ auth: auth(op), parameters: op.parameters, body: op.body }, null, 2)}
+        {JSON.stringify(
+          {
+            auth: auth(op),
+            parameters: op.parameters,
+            body: op.body,
+            record_readback: op.record_readback
+          },
+          null,
+          2
+        )}
       </pre>
     </>
   );

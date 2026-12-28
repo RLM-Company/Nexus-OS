@@ -9,6 +9,11 @@
       "types": "./src/order-review.ts",
       "default": "./dist/order-review.js"
     },
+    "./connector-records": {
+      "development": "./src/connector-records.ts",
+      "types": "./src/connector-records.ts",
+      "default": "./dist/connector-records.js"
+    },
     "./connector-ranking": {
       "development": "./src/connector-ranking.ts",
       "types": "./src/connector-ranking.ts",

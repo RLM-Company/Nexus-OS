@@ -59,6 +59,7 @@ export function exportCustomConnectorPackage(draft: CustomConnectorDraft) {
       paths[op.path] ?? (paths[op.path] = Object.create(null) as Record<string, unknown>);
     item[op.method.toLowerCase()] = {
       security,
+      ...(op.record_readback ? { "x-kosmora-readback": op.record_readback } : {}),
       parameters: op.parameters.map((param) => ({
         name: param.name,
         in: param.location,

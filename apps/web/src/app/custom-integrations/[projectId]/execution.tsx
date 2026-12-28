@@ -129,6 +129,7 @@ type Readback = Outcome & {
       state: "matching" | "different" | "partial" | "unavailable";
       missing: number;
       different: number;
+      identity_unconfirmed?: boolean;
     };
   };
 };
@@ -1249,7 +1250,9 @@ export function ProposalHandoff({
                     matching: "Все поля совпадают с записью в сервисе",
                     different: "Значения в сервисе отличаются",
                     partial: "Запись подтверждена частично",
-                    unavailable: "Сервис не вернул данные для сравнения"
+                    unavailable: readSummary.identity_unconfirmed
+                      ? "Не удалось подтвердить ID записи. Поля не сравнивались."
+                      : "Сервис не вернул данные для сравнения"
                   }[readSummary.state]
                 }
               </strong>

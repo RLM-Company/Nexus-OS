@@ -119,11 +119,11 @@ export class CustomConnectorHandoff {
     if (!operation) throw Error("CUSTOM_READBACK_UNAVAILABLE");
     const decision = this.execution.decision(scope, id, proposalId, binding, grantGeneration);
     const record =
-      creation?.parameter === "id" && decision && "created_record_id" in decision
+      creation?.kind === "record" && decision && "created_record_id" in decision
         ? decision.created_record_id
         : undefined;
     const number =
-      creation?.parameter === "id"
+      creation?.kind === "record"
         ? record
         : creation?.parameter === "issue_iid"
           ? decision && "gitlab_issue_iid" in decision
@@ -192,6 +192,7 @@ export class CustomConnectorHandoff {
       attempt,
       variant,
       record,
+      mapping: creation?.kind === "record" ? creation.mapping : undefined,
       preview: {
         ...preview,
         request_id: proposalId,
@@ -294,7 +295,12 @@ export class CustomConnectorHandoff {
         variant: read.variant,
         binding: read.binding,
         verifyBody: read.body,
-        ...(read.record !== undefined ? { expectedRecord: read.record } : {}),
+        ...(read.record !== undefined
+          ? {
+              expectedRecord: read.record,
+              ...(read.mapping ? { recordMapping: read.mapping } : {})
+            }
+          : {}),
         readAttempt: read.attempt
       }
     );
@@ -366,8 +372,11 @@ export class CustomConnectorHandoff {
       {
         variant: variant ?? "single",
         binding,
-        ...(creation?.parameter === "id"
-          ? { recordCreation: { numeric: creation.numeric } }
+        ...(creation?.kind === "record"
+          ? {
+              recordCreation: { numeric: creation.numeric },
+              ...(creation.mapping ? { recordMapping: creation.mapping } : {})
+            }
           : { issueCreation: !!creation })
       }
     );

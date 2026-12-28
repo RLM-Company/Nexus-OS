@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// The browser and the API's exact origin check must use the same local address.
+const webOrigin = "http://127.0.0.1:3000";
 const production = ["1", "true"].includes(process.env.KOSMORA_E2E_PRODUCTION ?? "");
 
 export default defineConfig({
@@ -21,7 +23,7 @@ export default defineConfig({
   workers: 2,
   reporter: process.env.CI ? "github" : "list",
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: webOrigin,
     trace: "retain-on-failure"
   },
   webServer: [
@@ -36,6 +38,7 @@ export default defineConfig({
       env: {
         ...process.env,
         NODE_ENV: "development",
+        WEB_ORIGIN: webOrigin,
         LOG_LEVEL: "error",
         MODEL_PROVIDER: "mock",
         KOSMORA_GRAPH_WORKSPACE_ENABLED: "true",
@@ -48,7 +51,7 @@ export default defineConfig({
       command: production
         ? "pnpm --filter @cosmora/contracts build && pnpm build && pnpm start"
         : "pnpm dev",
-      url: "http://127.0.0.1:3000",
+      url: webOrigin,
       reuseExistingServer: false,
       timeout: production ? 180_000 : 60_000,
       env: {

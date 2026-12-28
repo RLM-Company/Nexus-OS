@@ -365,11 +365,11 @@ export class CustomConnectorModeStore {
   // existing approval or the digest a Stars critic reviewed.
   creationRead(scope: CustomScope, generation: string, operationId: string) {
     const { saved } = this.active(scope, generation, operationId);
-    return (
-      githubCreationRead(saved.draft, operationId) ??
-      gitlabCreationRead(saved.draft, operationId) ??
-      createdRecordRead(saved.draft, operationId)
-    );
+    const issue =
+      githubCreationRead(saved.draft, operationId) ?? gitlabCreationRead(saved.draft, operationId);
+    if (issue) return { ...issue, kind: "issue" as const };
+    const record = createdRecordRead(saved.draft, operationId);
+    return record ? { ...record, kind: "record" as const } : undefined;
   }
 
   review(scope: CustomScope, generation: string, proposalId: string) {

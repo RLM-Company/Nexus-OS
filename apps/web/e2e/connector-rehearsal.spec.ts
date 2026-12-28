@@ -430,6 +430,7 @@ for (const [provider, method] of [
   ["GitLab", "POST"],
   ["GitLab", "PUT"],
   ["Orders", "POST"],
+  ["Nested", "POST"],
   ["Unknown", "POST"]
 ] as const)
   test(
@@ -443,7 +444,9 @@ for (const [provider, method] of [
       const { project, first } = await createChat(page, request, "Проверь назначение исполнителя");
       const base = "/api/v1/projects/" + project + "/integrations/custom";
       const gitlab = provider === "GitLab";
-      const generic = provider === "Orders" || provider === "Unknown";
+      const nested = provider === "Nested";
+      const generic = provider === "Orders" || provider === "Unknown" || nested;
+      const recordId = nested ? 0 : "ORD-37";
       const name = provider.toLowerCase();
       const assignment = generic ? "assignee" : gitlab ? "assignee_ids" : "assignees";
       const account = generic ? undefined : { provider, id: 81, login: "sample-user" };
@@ -463,7 +466,7 @@ for (const [provider, method] of [
           ? "https://gitlab.com/api/v4/projects/724/issues"
           : "https://api.github.com/repos/acme/demo/issues";
       const create = method === "POST";
-      const target = issues + (generic ? "/ORD-37" : "/37");
+      const target = issues + (generic ? "/" + recordId : "/37");
       const plan = {
         method,
         url: create ? issues : target,
@@ -476,8 +479,8 @@ for (const [provider, method] of [
         grant_generation: grant
       };
       const number = generic
-        ? provider === "Orders"
-          ? { created_record_id: "ORD-37" }
+        ? provider === "Orders" || nested
+          ? { created_record_id: recordId }
           : {}
         : create
           ? gitlab
@@ -499,12 +502,24 @@ for (const [provider, method] of [
           missing: create && !generic ? [] : [assignment]
         }
       };
-      const failed = create
-        ? { status: "FAILED" }
-        : {
+      const failed = nested
+        ? {
             status: "EXECUTED",
-            receipt: { readback: { state: "unavailable", missing: 0, different: 0 } }
-          };
+            receipt: {
+              readback: {
+                state: "unavailable",
+                identity_unconfirmed: true,
+                missing: 0,
+                different: 0
+              }
+            }
+          }
+        : create
+          ? { status: "FAILED" }
+          : {
+              status: "EXECUTED",
+              receipt: { readback: { state: "unavailable", missing: 0, different: 0 } }
+            };
       let writes = 0,
         checks = 0,
         previews = 0;
@@ -598,7 +613,7 @@ for (const [provider, method] of [
       const link = panel.getByRole("link", { name: "Открыть задачу #37 на GitHub" });
       const assertTarget = async () => {
         if (generic) {
-          await expect(panel.getByText("ID записи · ORD-37")).toBeVisible();
+          await expect(panel.getByText("ID записи · " + recordId)).toBeVisible();
           await expect(panel.getByText(/wrong\.example/)).toHaveCount(0);
           return;
         }
@@ -666,20 +681,38 @@ for (const [provider, method] of [
               )
             : panel.getByRole("button", { name: "Повторить только чтение" });
         await expect(result).toBeVisible();
+        const identityWarning = panel.getByText(/Не удалось подтвердить ID записи/);
+        if (nested) await expect(identityWarning).toHaveCount(checks === 2 ? 1 : 0);
         await page.reload();
         await open.click();
         await expect(result).toBeVisible();
         await assertTarget();
+        if (nested) {
+          await expect(identityWarning).toHaveCount(checks === 2 ? 1 : 0);
+          if (checks === 2) {
+            for (const width of [1440, 390]) {
+              await page.setViewportSize({ width, height: 1100 });
+              expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+              if (process.env.KOSMORA_CAPTURE_IMPORT)
+                await panel.screenshot({
+                  path: process.env.KOSMORA_CAPTURE_IMPORT + "/unconfirmed-" + width + ".png",
+                  animations: "disabled"
+                });
+            }
+          }
+        }
         await expect(panel.getByRole("button", { name: "Проверить внешний план" })).toHaveCount(0);
       }
       await expect(panel.getByText("Запись подтверждена частично")).toBeVisible();
       await expect(panel.getByText(/Показана последняя сверка/)).toBeVisible();
       expect({ writes, checks, previews }).toEqual({ writes: 2, checks: 4, previews: 3 });
-      const capture = generic
-        ? process.env.KOSMORA_CAPTURE_ORDER
-        : gitlab
-          ? process.env.KOSMORA_CAPTURE_GITLAB
-          : process.env.KOSMORA_CAPTURE_GITHUB;
+      const capture = nested
+        ? undefined
+        : generic
+          ? process.env.KOSMORA_CAPTURE_ORDER
+          : gitlab
+            ? process.env.KOSMORA_CAPTURE_GITLAB
+            : process.env.KOSMORA_CAPTURE_GITHUB;
       if (create && capture) {
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: 1100 });

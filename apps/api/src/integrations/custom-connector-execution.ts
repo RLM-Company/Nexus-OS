@@ -4,7 +4,8 @@ import type { CapabilityGrant } from "@cosmora/contracts";
 import type { PolicyStore } from "@cosmora/db";
 import { GuardedToolRuntime } from "@cosmora/tool-runtime";
 import { accountOperation, providerAccount, parseAccount } from "./custom-connector-account.js";
-import { createdRecordId, recordId, sameRecord } from "./custom-connector-created-record.js";
+import type { RecordMapping } from "@cosmora/core/connector-records";
+import { createdRecordId, recordId, recordFields } from "./custom-connector-created-record.js";
 import {
   checkedGitlabIid,
   compareGitlabIssue,
@@ -59,6 +60,7 @@ type Selection = {
   issueCreation?: boolean;
   recordCreation?: { numeric: boolean };
   expectedRecord?: string | number;
+  recordMapping?: RecordMapping;
   readAttempt?: number;
 };
 const requestKey = (id: string, request: string) => "custom:" + id + ":" + request;
@@ -115,7 +117,15 @@ export function compareReturnedFields(
 }
 
 type Check = ReturnType<typeof compareReturnedFields>;
-function readReceipt(status: number | null, url: string, checked: Check, verifiedBody?: string) {
+function readReceipt(
+  status: number | null,
+  url: string,
+  checked: Check,
+  {
+    verifiedBody,
+    identityUnconfirmed
+  }: { verifiedBody?: string; identityUnconfirmed?: boolean } = {}
+) {
   const missing = "missing" in checked ? checked.missing : undefined;
   const different = "different" in checked ? checked.different : undefined;
   const missingNames = githubMismatchFields(url, missing) ?? gitlabMismatchFields(url, missing);
@@ -140,6 +150,7 @@ function readReceipt(status: number | null, url: string, checked: Check, verifie
     external_effect_verified: false,
     readback: {
       state: checked.state,
+      ...(identityUnconfirmed ? { identity_unconfirmed: true } : {}),
       missing: missing?.length ?? 0,
       different: different?.length ?? 0
     },
@@ -775,36 +786,47 @@ export class CustomConnectorExecution {
           };
         if (verify) {
           const record = requestedSelection?.expectedRecord;
-          if (record !== undefined && !sameRecord(result.status, result.body, record)) {
+          const fields =
+            record === undefined
+              ? result.body
+              : recordFields(result.body, record, requestedSelection?.recordMapping);
+          if (record !== undefined && (result.status !== 200 || !fields)) {
             comparison = { state: "unavailable" };
-            return readReceipt(result.status, reviewed.plan.url, comparison);
+            return readReceipt(result.status, reviewed.plan.url, comparison, {
+              identityUnconfirmed: result.status === 200
+            });
           }
-          const checked = compareReturnedFields(
-            verify,
-            result.status,
-            result.body,
-            reviewed.plan.url
-          );
+          const checked = compareReturnedFields(verify, result.status, fields, reviewed.plan.url);
           comparison = checked;
-          return readReceipt(result.status, reviewed.plan.url, checked, verify);
+          return readReceipt(result.status, reviewed.plan.url, checked, { verifiedBody: verify });
         }
-        transient = result.body;
-        if (reviewed.plan.body && ["POST", "PATCH", "PUT"].includes(reviewed.plan.method))
-          comparison = compareReturnedFields(
-            reviewed.plan.body,
-            result.status,
-            result.body,
-            reviewed.plan.url
-          );
+        const mapping = selection?.recordMapping;
+        // A custom envelope may contain unrelated account or service metadata.
+        // Return only the reviewed ID and comparison for explicitly mapped operations.
+        if (!mapping) transient = result.body;
         const record =
           selection?.recordCreation && reviewed.plan.method === "POST" && reviewed.plan.body
             ? createdRecordId(
                 result.status,
                 result.body,
                 selection.recordCreation.numeric,
-                reviewed.plan.body
+                reviewed.plan.body,
+                mapping
               )
             : undefined;
+        if (reviewed.plan.body && ["POST", "PATCH", "PUT"].includes(reviewed.plan.method)) {
+          const fields = mapping
+            ? record === undefined
+              ? undefined
+              : recordFields(result.body, record, mapping, "created")
+            : result.body;
+          comparison = compareReturnedFields(
+            reviewed.plan.body,
+            result.status,
+            fields,
+            reviewed.plan.url
+          );
+        }
         const iid =
           selection?.issueCreation && reviewed.plan.method === "POST"
             ? checkedGitlabIid(reviewed.plan.url, result.status, result.body)
@@ -977,8 +999,11 @@ export class CustomConnectorExecution {
               )
             : receipt,
         replayed: outcome.replayed,
-        ...(outcome.replayed
-          ? { response_available: false }
+        ...(outcome.replayed || requestedSelection?.recordMapping
+          ? {
+              response_available: false,
+              ...(!outcome.replayed && comparison ? { response_comparison: comparison } : {})
+            }
           : {
               response_available: true,
               response: transient,

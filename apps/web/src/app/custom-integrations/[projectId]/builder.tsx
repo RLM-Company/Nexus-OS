@@ -8,6 +8,8 @@ import styles from "./builder.module.css";
 import { PublicationPreview } from "./publication";
 import { ModeProposals } from "./mode-proposals";
 import { ConnectorGrant } from "./execution";
+import { RecordReadbackEditor } from "./record-readback";
+import { recordMapping, type RecordMapping } from "@cosmora/core/connector-records";
 import { Compatibility, saveBlocker, type Draft, type Preview } from "./compatibility";
 import { RevisionChanges } from "./revision-changes";
 import { OrderInboxPanel } from "./order-inbox";
@@ -71,6 +73,7 @@ export function ConnectorBuilder({
   const [auth, setAuth] = useState("unknown");
   const [header, setHeader] = useState("");
   const [consent, setConsent] = useState(false);
+  const [editingRecord, setEditingRecord] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -140,6 +143,7 @@ export function ConnectorBuilder({
   }, [path, catalogPath]);
 
   function invalidate() {
+    setEditingRecord(null);
     setPreview(null);
     setReviewed(false);
     setConsent(false);
@@ -189,6 +193,7 @@ export function ConnectorBuilder({
     }
     signal.throwIfAborted();
     setReviewed(false);
+    setEditingRecord(null);
     const compared = { ...result, previous };
     setPreview(compared);
     return compared;
@@ -196,6 +201,7 @@ export function ConnectorBuilder({
 
   function prepare() {
     if (!items) return;
+    setEditingRecord(null);
     setPreview(null);
     setReviewed(false);
     if (mode === "ai") setConsent(false);
@@ -314,8 +320,39 @@ export function ConnectorBuilder({
   const blocker = preview ? saveBlocker(preview, mode === "import") : "";
   const reviewOnly = preview?.draft.operations.some((operation) => !operation.exact_auth);
 
+  function updateReadback(op: Draft["operations"][number], mapping?: RecordMapping) {
+    if (!preview || mode !== "import" || editingRecord !== op.id || blocker) return;
+    void run(async (signal) => {
+      const spec = JSON.parse(preview.document) as {
+        paths: Record<string, { post?: Record<string, unknown> }>;
+      };
+      const post = spec.paths[op.path]?.post;
+      if (!post || op.method !== "POST") throw Error("missing post");
+      if (mapping) post["x-kosmora-readback"] = mapping;
+      else delete post["x-kosmora-readback"];
+      const document = JSON.stringify(spec);
+      const draft = await json<Draft>(path + "/preview", signal, "POST", {
+        connector_id: preview.draft.connector_id,
+        base_url: preview.draft.base_url,
+        document
+      });
+      signal.throwIfAborted();
+      const verified = draft.operations.find((item) => item.id === op.id);
+      if (
+        !verified ||
+        !draft.record_readers?.some((pair) => pair.operation_id === op.id) ||
+        JSON.stringify(recordMapping(verified.record_readback)) !==
+          JSON.stringify(recordMapping(mapping))
+      )
+        throw Error("unverified mapping");
+      await showPreview({ ...preview, draft, document }, signal);
+      setSource(document);
+      setMessage("Схема проверена. Проверьте изменения и подтвердите сохранение черновика.");
+    });
+  }
+
   function save() {
-    if (!preview || !reviewed || blocker) return;
+    if (!preview || !reviewed || blocker || editingRecord) return;
     void run(async (signal) => {
       const result = await json<Saved>(
         path + "/" + encodeURIComponent(preview.draft.connector_id),
@@ -624,18 +661,34 @@ export function ConnectorBuilder({
               </p>
             )}
           <Compatibility draft={preview.draft} evidence={preview.evidence} />
+          {mode === "import" && !blocker && (
+            <RecordReadbackEditor
+              draft={preview.draft}
+              busy={busy}
+              editing={editingRecord}
+              select={(id) => {
+                setReviewed(false);
+                setEditingRecord(id);
+              }}
+              apply={updateReadback}
+            />
+          )}
           <label>
             <input
               type="checkbox"
               checked={reviewed}
-              disabled={busy || !!blocker}
+              disabled={busy || !!blocker || !!editingRecord}
               onChange={(event) => setReviewed(event.target.checked)}
             />{" "}
             {reviewOnly
               ? "Проверил операции и адрес. Понимаю, что операции с пометкой «Только просмотр» нельзя вызвать."
               : "Проверил операции и адрес. Сохраняю только черновик."}
           </label>
-          <button type="button" disabled={busy || !reviewed || !!blocker} onClick={save}>
+          <button
+            type="button"
+            disabled={busy || !reviewed || !!blocker || !!editingRecord}
+            onClick={save}
+          >
             Сохранить черновик
           </button>
         </section>

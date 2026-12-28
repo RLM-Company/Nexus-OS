@@ -70,7 +70,19 @@ const orgNodes = (projA: string) => [
   }
 ];
 describe("real model agents run a Stars mission through WorkDAG", () => {
-  it("delegates dependent work, verifies and accepts the same supplier fixture visible through developer API", async () => {
+  it(
+    "delegates dependent work, verifies and accepts the same supplier fixture visible through developer API",
+    () => supplierMission(false),
+    120_000
+  );
+  it(
+    "reads a nested order through the reviewed parameter without a second write",
+    () => supplierMission(true),
+    120_000
+  );
+  async function supplierMission(mapped: boolean) {
+    const parameter = mapped ? "orderId" : "id";
+    const mapping = { parameter, created_id: "data.id", read_id: "result.orderId" };
     const requestBody = {
       required: true,
       content: {
@@ -91,10 +103,14 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         openapi: "3.0.3",
         paths: {
           "/orders/A1": { patch: { requestBody } },
-          "/orders": { post: { requestBody } },
-          "/orders/{id}": {
+          "/orders": {
+            post: { requestBody, ...(mapped ? { "x-kosmora-readback": mapping } : {}) }
+          },
+          ["/orders/{" + parameter + "}"]: {
             get: {
-              parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }]
+              parameters: [
+                { name: parameter, in: "path", required: true, schema: { type: "string" } }
+              ]
             }
           }
         }
@@ -197,7 +213,9 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     );
 
     // Owner and chief authorize both delegated zones through the full manager chain.
-    const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", { nodes: orgNodes(projA) });
+    const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", {
+      nodes: orgNodes(projA)
+    });
     expect(orgResponse.statusCode, orgResponse.body).toBe(201);
     // Mission brief on project A with a responsible chief and acceptance rules.
     const missionResponse = await post(app, "/api/v1/stars/missions", {
@@ -428,7 +446,11 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         expected_version: current.version
       });
       expect(response.statusCode, response.body).toBe(200);
-      return response.json<{ stage: string; version: number; accepted_by_human: string | null }>();
+      return response.json<{
+        stage: string;
+        version: number;
+        accepted_by_human: string | null;
+      }>();
     };
     const crossWorker = await post(app, events, {
       type: "result",
@@ -486,7 +508,9 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect((accepted as unknown as { accepted_by_human: string | null }).accepted_by_human).toBe(
       "owner"
     );
-    const proofDir = process.env.STARS_RUNTIME_PROOF_DIR;
+    const proofDir = mapped
+      ? process.env.KOSMORA_REST_PROOF_DIR
+      : process.env.STARS_RUNTIME_PROOF_DIR;
     if (proofDir) {
       await mkdir(proofDir, { recursive: true });
       await writeFile(join(proofDir, csvName), recoveredDownload.rawPayload);
@@ -660,12 +684,20 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
           expect(input.plan.body).toBe('{"quantity":8}');
           return Promise.resolve({
             status: 201,
-            body: { id: "ORD-37", url: "https://wrong.example/untrusted" }
+            body: {
+              ...(mapped
+                ? { data: { id: "ORD-37", quantity: 8 }, account: "unrelated-metadata" }
+                : { id: "ORD-37" }),
+              url: "https://wrong.example/untrusted"
+            }
           });
         }
+        const id = external.length === 2 ? "ORD-38" : "ORD-37";
         return Promise.resolve({
           status: 200,
-          body: { id: external.length === 2 ? "ORD-38" : "ORD-37", quantity: 8 }
+          body: mapped
+            ? { quantity: 3, result: { orderId: id, quantity: 8 }, account: "unrelated-metadata" }
+            : { id, quantity: 8 }
         });
       }
     );
@@ -724,6 +756,13 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const sent = await sendOrder();
     expect(sent).toMatchObject({ created_record_id: "ORD-37" });
     expect(JSON.stringify(sent)).not.toContain("sealed_record");
+    if (mapped) {
+      expect(sent).toMatchObject({
+        response_available: false,
+        response_comparison: { state: "matching" }
+      });
+      expect(JSON.stringify(sent)).not.toMatch(/unrelated-metadata|wrong\.example/u);
+    }
     const stored = JSON.stringify(
       policy.getOperation(projA, "custom:orders:" + authorized.proposal_id)
     );
@@ -739,11 +778,16 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     });
     expect(() => writeOnly.previewReadback(...orderKey)).toThrow("READ_NOT_GRANTED");
     expect(external).toEqual(["POST https://api.example.com/orders"]);
+    const comparisons: unknown[] = [];
     for (const state of ["unavailable", "matching"]) {
       const preview = bridge.previewReadback(...orderKey);
       const check = () => bridge.verify(...orderKey, preview.reviewed_plan_sha256, () => {});
       approveExternal(await check());
-      expect(await check()).toMatchObject({ response_comparison: { state } });
+      const verified = await check();
+      expect(verified).toMatchObject({ response_comparison: { state } });
+      expect(JSON.stringify(verified)).not.toContain("unrelated-metadata");
+      if (!("response_comparison" in verified)) throw new Error("Missing readback comparison");
+      comparisons.push(verified.response_comparison);
     }
     const restrictedReview = writeOnly.review(scope, authorized.generation, authorized.proposal_id);
     expect(restrictedReview).not.toHaveProperty("readback");
@@ -755,6 +799,24 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect(revoked).toMatchObject({ decision: { variant: "alternative" } });
     expect(revoked).not.toHaveProperty("decision.created_record_id");
     expect(() => bridge.previewReadback(...orderKey)).toThrow();
+    const decision = "decision" in revoked ? revoked.decision : null;
+    if (!decision || typeof decision !== "object") throw new Error("Missing decision");
+    if (mapped && proofDir)
+      await writeFile(
+        join(proofDir, "mapped-readback.json"),
+        JSON.stringify(
+          {
+            fixture:
+              "Synthetic supplier, simulated provider and REST transport, real Stars and policy stores",
+            mapping,
+            requests: external,
+            comparisons,
+            receipt_after_revocation_contains_id: "created_record_id" in decision
+          },
+          null,
+          2
+        )
+      );
     const receiptUrl = first.base + "/execution/accept";
     const receipt = await post(app, receiptUrl, { expected_version: final.version });
     expect(receipt.statusCode, receipt.body).toBe(200);
@@ -802,5 +864,5 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const downloaded = await app.inject({ url: file.download_url, headers });
     expect(downloaded.statusCode, downloaded.body).toBe(200);
     expect(downloaded.rawPayload).toEqual(businessDownload.rawPayload);
-  }, 120_000);
+  }
 });

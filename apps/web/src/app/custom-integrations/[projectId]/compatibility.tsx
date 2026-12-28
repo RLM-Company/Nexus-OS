@@ -1,3 +1,4 @@
+import type { RecordMapping } from "@cosmora/core/connector-records";
 import styles from "./builder.module.css";
 
 type Issue = {
@@ -22,7 +23,9 @@ export type Draft = {
   connector_id: string;
   base_url: string;
   draft_sha256: string;
+  record_readers?: { operation_id: string; read_operation_id: string; parameter: string }[];
   operations: {
+    record_readback?: RecordMapping;
     id: string;
     method: string;
     path: string;
@@ -156,6 +159,13 @@ export function Compatibility({ draft, evidence }: Pick<Preview, "draft" | "evid
                   <p key={entry.method + entry.path}>Источник: {entry.excerpt}</p>
                 ))}
             </details>
+            {operation.record_readback && (
+              <p>
+                Сверка ID · <bdi>{operation.record_readback.created_id}</bdi> →{" "}
+                <bdi>{"{" + operation.record_readback.parameter + "}"}</bdi> →{" "}
+                <bdi>{operation.record_readback.read_id}</bdi>
+              </p>
+            )}
             {issue ? (
               <Explanation issue={issue} />
             ) : !access ? (

@@ -13,6 +13,14 @@ export function connectorImportError(draft: Draft) {
 // Only compiler-generated codes, schema keywords and safe identifiers may be
 // shown. Never include a rejected value, example, auth name, $ref or exception.
 const fixes = {
+  CUSTOM_RECORD_MAPPING_INVALID: [
+    "Не удалось определить поле идентификатора записи.",
+    "Укажите параметр пути и два коротких пути к ID, например data.id и result.id. Привязка доступна только для POST с JSON без параметров."
+  ],
+  CUSTOM_RECORD_READER_MISSING: [
+    "Нет однозначного маршрута сверки созданной записи.",
+    "Проверьте, что есть один GET с указанным параметром пути и без других аргументов. У POST и GET должны совпадать требования к авторизации."
+  ],
   CUSTOM_UNSUPPORTED_METHOD: [
     "Метод HTTP не поддерживается.",
     "Оставьте в спецификации только операции GET, POST, PUT, PATCH или DELETE."
