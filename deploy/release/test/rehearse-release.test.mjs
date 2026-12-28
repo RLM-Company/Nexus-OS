@@ -7,6 +7,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { rollbackPreload } from "../../../scripts/rehearse-version-rollback.mjs";
+
+test("the rollback child loads the attestation module by file URL from another working directory", () => {
+  assert.equal(new URL(rollbackPreload).protocol, "file:");
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      rollbackPreload,
+      "--input-type=module",
+      "--eval",
+      `import { hasSubscribers } from "node:diagnostics_channel";
+       import assert from "node:assert/strict";
+       assert.ok(hasSubscribers("http.server.request.start"));`
+    ],
+    { cwd: tmpdir(), encoding: "utf8", timeout: 10_000 }
+  );
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test("rehearsal rejects a wrong SHA before creating its evidence directory", () => {
   const script = fileURLToPath(new URL("../../../scripts/rehearse-release.mjs", import.meta.url));

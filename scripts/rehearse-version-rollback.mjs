@@ -17,10 +17,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 const candidateRoot = resolve(import.meta.dirname, "..");
-const preload = fileURLToPath(new URL("rehearsal-api-attestation.mjs", import.meta.url));
+// --import resolves ESM specifiers. A Windows drive letter is not a URL scheme.
+export const rollbackPreload = new URL("rehearsal-api-attestation.mjs", import.meta.url).href;
 const owner = "rehearsal-owner";
 const editor = "rehearsal-editor";
 const outsider = "rehearsal-outsider";
@@ -124,7 +125,7 @@ async function start(version, file, port, output, saveChild) {
     version.expected_ledger
   );
   const challenge = randomUUID();
-  const child = spawn(process.execPath, ["--import", preload, "apps/api/dist/server.js"], {
+  const child = spawn(process.execPath, ["--import", rollbackPreload, "apps/api/dist/server.js"], {
     cwd: version.root,
     env: { ...controlledEnv(file, port, output), KOSMORA_REHEARSAL_CHALLENGE: challenge },
     stdio: "ignore"
