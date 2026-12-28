@@ -4476,12 +4476,30 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
     )!.instance_id;
     const replace = { node_id: failed.id, expected_instance_id: previous };
     const replacement = await post<RunFixture>(url + "/execution/replace", replace);
+    const recorded = (await app.inject(url)).json<{
+      replacement_history: { replaced_at: string }[];
+    }>().replacement_history;
+    const replacedAt = recorded[0]!.replaced_at;
+    expect(new Date(replacedAt).toISOString()).toBe(replacedAt);
+    expect(recorded).toEqual([
+      {
+        node_id: failed.id,
+        attempt: 1,
+        status: "failed",
+        review: failed.result?.review?.verdict ?? null,
+        published_files: failed.artifacts.filter((a) => a.published).length,
+        replaced_at: replacedAt
+      }
+    ]);
     const updated = replacement.runtime.nodes.find((node) => node.id === failed.id)!;
     expect(updated.instance_id).not.toBe(previous);
     expect(updated.attempts).toBe(1);
     expect((await post<RunFixture>(url + "/execution/replace", replace)).runtime).toEqual(
       replacement.runtime
     );
+    expect(
+      (await app.inject(url)).json<{ replacement_history: unknown[] }>().replacement_history
+    ).toEqual(recorded);
     // The node retains its original instructions, dependencies and failed attempt.
     graph = await post<WorkDag>(dagUrl + "/control", {
       version: graph.version,

@@ -61,21 +61,33 @@ export function createMemoryCheckpoint(input: {
   if (
     !input.id ||
     !input.mission_id ||
+    !input.owner_id ||
+    !input.step ||
+    !Number.isFinite(Date.parse(input.created_at)) ||
     !input.from_agent ||
     !input.to_agent ||
     !input.business_id ||
     !input.project_id
   )
     throw new AgentMemoryError("INVALID_CHECKPOINT");
-  const knowledge = input.knowledge
-    .filter((item) => !item.revoked)
-    .filter(
-      (item) =>
-        item.origin.owner_id === input.owner_id &&
-        (item.scope !== "business" || item.origin.business_id === input.business_id) &&
-        (item.scope !== "project" || item.origin.project_id === input.project_id)
-    )
-    .map((item) => ({ ...item }));
+  // Filter before serialization. A restart may keep the same agent's own
+  // knowledge, but a transfer must not carry either agent's private notes.
+  const allowed = buildAgentContext(input.knowledge, {
+    agent_id: input.to_agent,
+    replacing_agent_id: input.to_agent,
+    owner_id: input.owner_id,
+    business_id: input.business_id,
+    project_id: input.project_id,
+    step: input.step,
+    query: input.step,
+    max_bytes: Number.MAX_SAFE_INTEGER,
+    allowed_scopes:
+      input.from_agent === input.to_agent
+        ? ["personal", "team", "business", "project"]
+        : ["team", "business", "project"],
+    now: input.created_at
+  });
+  const knowledge = allowed.items.map((item) => ({ ...item, origin: { ...item.origin } }));
   if (!knowledge.length) throw new AgentMemoryError("INVALID_CHECKPOINT");
   const at = input.created_at;
   return {
@@ -102,7 +114,13 @@ export function resumeFromCheckpoint(input: ReplacementInput): AgentContextBundl
   const { checkpoint, replacement_agent_id, request, revoked_sources = [] } = input;
   if (checkpoint.format !== "kosmora.stars-agent-memory.v1")
     throw new AgentMemoryError("INVALID_CHECKPOINT");
-  if (checkpoint.to_agent !== replacement_agent_id || checkpoint.owner_id !== request.owner_id)
+  if (
+    checkpoint.to_agent !== replacement_agent_id ||
+    request.agent_id !== replacement_agent_id ||
+    (request.replacing_agent_id !== undefined &&
+      request.replacing_agent_id !== replacement_agent_id) ||
+    checkpoint.owner_id !== request.owner_id
+  )
     throw new AgentMemoryError("FOREIGN_CHECKPOINT");
   if (
     checkpoint.business_id !== request.business_id ||
@@ -114,20 +132,16 @@ export function resumeFromCheckpoint(input: ReplacementInput): AgentContextBundl
   const revoked = new Set(revoked_sources);
   // Apply exclusion at replay time: a previously valid checkpoint must not
   // leak a source whose access was revoked in the meantime.
-  const knowledge = checkpoint.knowledge.map((item) =>
-    item.origin.source_id && revoked.has(item.origin.source_id) ? { ...item, revoked: true } : item
-  );
-  const bundle = buildAgentContext(knowledge, request);
-  if (bundle.requirements_sha256 !== checkpoint.requirements_sha256) {
-    // Revoked *constraints* are a real requirement loss: fail closed.
-    const lost = checkpoint.knowledge.some(
-      (item) =>
-        (item.kind === "constraint" || item.kind === "decision") &&
-        item.origin.source_id &&
-        revoked.has(item.origin.source_id)
+  const knowledge = checkpoint.knowledge
+    .filter((item) => checkpoint.from_agent === checkpoint.to_agent || item.scope !== "personal")
+    .map((item) =>
+      item.origin.source_id && revoked.has(item.origin.source_id)
+        ? { ...item, revoked: true }
+        : item
     );
-    if (lost) throw new AgentMemoryError("REQUIREMENT_LOST");
-  }
+  const bundle = buildAgentContext(knowledge, input.now ? { ...request, now: input.now } : request);
+  if (bundle.requirements_sha256 !== checkpoint.requirements_sha256)
+    throw new AgentMemoryError("REQUIREMENT_LOST");
   return bundle;
 }
 

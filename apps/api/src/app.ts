@@ -42,7 +42,10 @@ import type {
 } from "./integrations/custom-connector-mode-store.js";
 import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
 import { CustomConnectorHandoff } from "./integrations/custom-connector-handoff.js";
-import { createStarsProposalGuard } from "./integrations/custom-connector-stars-guard.js";
+import {
+  createStarsProposalGuard,
+  createStarsToolGuard
+} from "./integrations/custom-connector-stars-guard.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -235,6 +238,7 @@ import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { resolveStarsContext } from "./stars-context-access.js";
 import { registerStarsAgentContextRoutes } from "./stars-agent-context-routes.js";
 import { registerStarsTriggerRoutes } from "./stars-trigger-routes.js";
 import { registerMeetingRoutes } from "./meeting-routes.js";
@@ -1103,6 +1107,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       },
       dependencies.orderInbox
     );
+  dependencies.customConnectorModeStore?.setStarsAuthority(createStarsToolGuard(dependencies));
   if (dependencies.customConnectorModeStore)
     registerCustomConnectorModeRoutes(
       app,
@@ -2202,35 +2207,21 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerStarsAgentContextRoutes({
       app,
       identityFor,
-      resolveMission: (ownerId, missionId) => {
-        const stored = dependencies.starsMissionStore!.get(missionId, ownerId);
-        if (!stored) return null;
-        const state = stored as unknown as {
-          id: string;
-          team_scope: string;
-          agents?: Array<{ id: string }>;
-        };
-        return {
-          agent_id: state.agents?.[0]?.id ?? "mission-manager",
-          business_id: state.team_scope,
-          project_id: state.team_scope
-        };
+      resolveMission: (ownerId, missionId, requested) => {
+        if (!projectSourceStore) return null;
+        const target = resolveStarsContext(dependencies, ownerId, missionId, requested);
+        if (!target || dependencies.emergencyStopStore?.getBlockingStop(target.project_id, ownerId))
+          return null;
+        return target;
       },
+      revokedSources: (ownerId, projectId) =>
+        projectSourceStore!.excludedSourceIds(projectId, ownerId),
       knowledge: (ownerId, businessId, projectId) =>
         dependencies
-          .generalChatStore!.contextMemory.list(ownerId)
-          .items.filter(
-            (item) =>
-              item.scope !== "project" || item.scope_id === null || item.scope_id === projectId
-          )
+          .generalChatStore!.contextMemory.projectContextEntries(projectId, ownerId)
           .map((item) => ({
             id: item.id,
-            scope:
-              item.scope === "personal"
-                ? "personal"
-                : item.scope === "project"
-                  ? "project"
-                  : "team",
+            scope: "project",
             kind:
               item.kind === "decision" || item.kind === "constraint"
                 ? item.kind

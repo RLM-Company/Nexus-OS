@@ -237,12 +237,65 @@ describe("Stars agent memory: restart, replacement, revocation", () => {
       knowledge: [...knowledge, personal],
       created_at: NOW
     });
+    expect(JSON.stringify(withPersonal)).not.toContain("Private");
+    expect(() =>
+      resumeFromCheckpoint({
+        checkpoint: withPersonal,
+        replacement_agent_id: "agent-b",
+        request: request({ agent_id: "agent-a", allowed_scopes: ["personal", "team"] })
+      })
+    ).toThrow("FOREIGN_CHECKPOINT");
     const after = resumeFromCheckpoint({
       checkpoint: withPersonal,
       replacement_agent_id: "agent-b",
       request: request({ agent_id: "agent-b", replacing_agent_id: "agent-b" })
     });
     expect(after.items.map((i) => i.id)).not.toContain("private");
+  });
+
+  it("keeps personal notes only on same-agent restarts and checks the named recipient", () => {
+    const privateNote = base("personal", "fact", "private note", "personal", "owner", "project-1", {
+      origin: { owner_id: "owner", agent_id: "agent-a" }
+    });
+    const checkpoint = createMemoryCheckpoint({
+      id: "restart",
+      mission_id: "mission-1",
+      step: "step-3",
+      from_agent: "agent-a",
+      to_agent: "agent-a",
+      owner_id: "owner",
+      business_id: "owner-biz",
+      project_id: "project-1",
+      knowledge: [
+        ...knowledge,
+        privateNote,
+        base("foreign", "fact", "unrelated", "team", "owner", "project-1", {
+          origin: { owner_id: "owner", business_id: "other-business" }
+        })
+      ],
+      created_at: NOW
+    });
+    expect(checkpoint.knowledge.map((item) => item.id)).toContain("personal");
+    expect(checkpoint.knowledge.map((item) => item.id)).not.toContain("handoff");
+    expect(checkpoint.knowledge.map((item) => item.id)).not.toContain("foreign");
+    const restart = {
+      checkpoint,
+      replacement_agent_id: "agent-a",
+      request: request({ allowed_scopes: ["personal", "team", "business", "project"] })
+    };
+    expect(resumeFromCheckpoint(restart).items.map((item) => item.id)).toContain("personal");
+    expect(() =>
+      resumeFromCheckpoint({
+        ...restart,
+        request: request({ replacing_agent_id: "agent-b" })
+      })
+    ).toThrow("FOREIGN_CHECKPOINT");
+    expect(() =>
+      resumeFromCheckpoint({
+        ...restart,
+        request: request({ allowed_scopes: ["project"] })
+      })
+    ).toThrow("REQUIREMENT_LOST");
   });
 
   it("revokes a source after checkpoint publication and stops using it", () => {

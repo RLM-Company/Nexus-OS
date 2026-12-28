@@ -213,6 +213,21 @@ describe("AgentTeamRunStore", () => {
       const firstWorker = first.parts.find((part) => part.node_id === worker.id)!;
       worker.status = "failed";
       dag.save(firstGraph, "Fixture worker failed");
+      const scope = [env.owner, env.projectId, composition, first.graph_id, worker.id] as const;
+      const foreign = second.parts.find((part) => part.node_id === worker.id)!;
+      expect(() => runs.replaceFailedPart(...scope, foreign.instance_id)).toThrow(
+        "Team part was not found"
+      );
+      expect(() =>
+        runs.replaceFailedPart(...scope, firstWorker.instance_id, () => {
+          throw Error("history conflict");
+        })
+      ).toThrow("history conflict");
+      expect(
+        runs
+          .parts(env.owner, env.projectId, composition, first.graph_id)
+          .parts.find((p) => p.node_id === worker.id)?.instance_id
+      ).toBe(firstWorker.instance_id);
       const replacement = runs.replaceFailedPart(
         env.owner,
         env.projectId,
@@ -222,6 +237,10 @@ describe("AgentTeamRunStore", () => {
         firstWorker.instance_id
       );
       expect(replacement.instance_id).not.toBe(firstWorker.instance_id);
+      expect(runs.replaceFailedPart(...scope, firstWorker.instance_id)).toEqual(replacement);
+      expect(() => runs.replaceFailedPart(...scope, foreign.instance_id)).toThrow(
+        "Team part was not found"
+      );
       expect(
         runs.parts(env.owner, env.projectId, composition, first.graph_id).parts
       ).toContainEqual(

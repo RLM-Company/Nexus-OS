@@ -266,7 +266,8 @@ export class AgentTeamRunStore {
     compositionId: string,
     graphId: string,
     nodeId: string,
-    expectedInstance: string
+    expectedInstance: string,
+    recordResult?: (workId: string | null, replacedAt: string) => void
   ): { instance_id: string } {
     // Claim and replace the canonical part together. An identical retry after
     // a lost response observes the already-created instance.
@@ -276,16 +277,26 @@ export class AgentTeamRunStore {
       const part = this.#sqlite
         .prepare(
           `SELECT instance_id FROM agent_team_parts
-         WHERE owner_id=? AND project_id=? AND composition_id=? AND graph_id=? AND node_id=?`
+         WHERE owner_id=? AND project_id=? AND composition_id=? AND graph_id=? AND node_id=?
+           AND status='active'`
         )
         .get(...scope) as { instance_id: string } | undefined;
       if (!part) throw new AgentTeamRunNotFoundError("Team part was not found");
       const current = this.#instances.getInstance(identity, projectId, part.instance_id);
-      const expected = this.#instances.getInstance(identity, projectId, expectedInstance);
-      if (!current || !expected || rosterLine(current.blueprint) !== rosterLine(expected.blueprint))
-        throw new AgentTeamRunNotFoundError("Agent instance was not found");
+      if (!current) throw new AgentTeamRunNotFoundError("Agent instance was not found");
       let result = part;
-      if (part.instance_id === expectedInstance) {
+      if (part.instance_id !== expectedInstance) {
+        // A matching blueprint alone cannot establish that this was a retry:
+        // other missions may have independent instances of the same blueprint.
+        const replaced = this.#sqlite
+          .prepare(
+            `SELECT 1 FROM agent_team_parts
+             WHERE owner_id=? AND project_id=? AND composition_id=? AND graph_id=? AND node_id=?
+               AND instance_id=? AND status='failed'`
+          )
+          .get(...scope, expectedInstance);
+        if (!replaced) throw new AgentTeamRunNotFoundError("Team part was not found");
+      } else {
         const node = this.#graph
           .nodesOf(graphId, identity.owner_id, projectId)
           .find(({ id }) => id === nodeId);
@@ -295,12 +306,24 @@ export class AgentTeamRunStore {
           project_id: projectId,
           blueprint_ref: { id: current.blueprint.blueprint_id, version: current.blueprint.version }
         });
+        const at = this.#timestamp();
         this.#sqlite
           .prepare(
-            `UPDATE agent_team_parts SET instance_id=?, updated_at=?
-           WHERE owner_id=? AND project_id=? AND composition_id=? AND graph_id=? AND node_id=?`
+            `UPDATE agent_team_parts SET status='failed', updated_at=?
+             WHERE owner_id=? AND project_id=? AND composition_id=? AND graph_id=? AND node_id=?
+               AND instance_id=? AND status='active'`
           )
-          .run(replacement.instance_id, this.#timestamp(), ...scope);
+          .run(at, ...scope, expectedInstance);
+        this.#sqlite
+          .prepare(
+            `INSERT INTO agent_team_parts
+               (owner_id, project_id, composition_id, graph_id, node_id, instance_id,
+                status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+          )
+          .run(...scope, replacement.instance_id, at, at);
+        // Keep the mission's result summary and the new binding in one SQLite commit.
+        recordResult?.(node.workId, at);
         result = { instance_id: replacement.instance_id };
       }
       this.#sqlite.exec("COMMIT");
@@ -321,7 +344,7 @@ export class AgentTeamRunStore {
       .prepare(
         `SELECT p.graph_id FROM agent_team_parts p
        LEFT JOIN work_dags d ON d.id=p.graph_id AND d.owner_id=p.owner_id AND d.project_id=p.project_id
-       WHERE p.owner_id=? AND p.project_id=? AND p.composition_id=?
+       WHERE p.owner_id=? AND p.project_id=? AND p.composition_id=? AND p.status='active'
          AND (d.client_request_id=? OR (d.id IS NULL AND ?=1))
        LIMIT 1`
       )
@@ -359,7 +382,8 @@ export class AgentTeamRunStore {
     const rows = this.#sqlite
       .prepare(
         `SELECT instance_id, node_id, updated_at FROM agent_team_parts
-         WHERE owner_id = ? AND project_id = ? AND composition_id = ? AND graph_id = ? ORDER BY node_id`
+         WHERE owner_id = ? AND project_id = ? AND composition_id = ? AND graph_id = ?
+           AND status='active' ORDER BY node_id`
       )
       .all(identity.owner_id, projectId, compositionId, graphId) as Array<{
       instance_id: string;

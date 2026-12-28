@@ -1,3 +1,4 @@
+import type { StarsToolGuard } from "./custom-connector-stars-guard.js";
 import type { ManagerWork } from "@cosmora/contracts";
 import { orderConnectorTools } from "@cosmora/core/connector-ranking";
 import { proposalRequestId, workIntegrationTarget } from "./custom-connector-runtime-modes.js";
@@ -44,6 +45,11 @@ const validateMode = (mode: CustomMode, subject: string) => {
 const ids = (row: ModeGrant) => JSON.parse(row.operation_ids_json) as string[];
 
 export class CustomConnectorModeStore {
+  private starsAuthority?: StarsToolGuard;
+  setStarsAuthority(guard: StarsToolGuard) {
+    this.starsAuthority = guard;
+  }
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly drafts: CustomConnectorStore,
@@ -249,6 +255,15 @@ export class CustomConnectorModeStore {
     if (!uuid.test(requestId)) throw Error("CUSTOM_MODE_REQUEST_INVALID");
     return this.tx(scope, () => {
       const planned = this.plan(scope, generation, operation, args);
+      if (
+        planned.row.mode === "stars" &&
+        !this.starsAuthority?.(scope, planned.row.subject_id, {
+          connector: planned.row.connector_id,
+          operation,
+          method: planned.plan.method
+        })
+      )
+        throw Error("CUSTOM_MODE_CHANGED");
       const existing = this.db
         .prepare(
           "SELECT * FROM kosmora_custom_connector_mode_proposals WHERE generation=? AND proposal_id=?"
@@ -325,8 +340,16 @@ export class CustomConnectorModeStore {
       .filter(
         (row) => row.mode === "stars" && row.subject_id === work.id && ids.has(row.proposal_id)
       )
-      .map((row) => {
+      .flatMap((row) => {
         const proposal = this.review(scope, row.generation, row.proposal_id);
+        if (
+          !this.starsAuthority?.(scope, work.id, {
+            connector: proposal.connector_id,
+            operation: proposal.operation_id,
+            method: proposal.plan.method
+          })
+        )
+          return [];
         return {
           hash: integrationArgumentHash([row.generation, proposal]),
           input: {
@@ -408,6 +431,14 @@ export class CustomConnectorModeStore {
         for (const operation of ids(row)) {
           const { saved } = this.active(scope, row.generation, operation);
           const op = saved.draft.operations.find((candidate) => candidate.id === operation)!;
+          const permitted = () =>
+            mode !== "stars" ||
+            this.starsAuthority?.(scope, subject, {
+              connector: row.connector_id,
+              operation,
+              method: op.method
+            }) === true;
+          if (!permitted()) continue;
           const pathFields = op.parameters.filter((field) => field.location === "path");
           const queryFields = op.parameters.filter((field) => field.location === "query");
           const compare = op.body && ["POST", "PUT", "PATCH"].includes(op.method);
@@ -430,7 +461,7 @@ export class CustomConnectorModeStore {
           };
           const active = () => {
             try {
-              if (!allowed()) return false;
+              if (!allowed() || !permitted()) return false;
               this.active(scope, row.generation, operation);
               return true;
             } catch {

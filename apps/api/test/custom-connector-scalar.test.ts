@@ -203,10 +203,17 @@ it("orders only scoped proposal tools, validates both alternatives and fences re
       expected_generation: null,
       lifetime_seconds: 60
     });
+    let authorized = true;
+    store.setStarsAuthority((_, subject) => authorized && subject === "job-1");
     const tools = (task: string, subject = "job-1") =>
       store.tools(scope, "stars", () => true, subject, task);
     const ordered = tools("Измени заказ 8");
     const patch = ordered[0]!;
+    authorized = false;
+    expect(tools("Измени заказ 8")).toEqual([]);
+    expect(patch.active?.()).toBe(false);
+    await expect(patch.invoke({}, "revoked")).rejects.toThrow("CUSTOM_MODE_CHANGED");
+    authorized = true;
     expect(patch.definition.function.description).toContain("PATCH /orders");
     expect(tools("Покажи заказ 8")[0]!.definition.function.description).toContain("GET /orders");
     expect(ordered).toHaveLength(2);

@@ -159,7 +159,102 @@ describe("Stars team mission", () => {
     expect(replacement?.handoff).toBe("извлечь");
     expect(state.dependencies.a2).toEqual(["a1b"]);
     expect(canReadContext(state, "a1", "a1-private")).toBe(false);
-    expect(canReadContext(state, "a1b", "a1-private")).toBe(true);
+    expect(replacement?.context_scopes).toEqual(["team-stars"]);
+    expect(canReadContext(state, "a1b", "a1-private")).toBe(false);
+    expect(canReadContext(state, "a1b", "team-stars")).toBe(true);
+    const legacy = structuredClone(state);
+    legacy.agents.find((a) => a.id === "a1b")!.context_scopes = ["a1-private"];
+    expect(canReadContext(legacy, "a1b", "a1-private")).toBe(false);
+    expect(
+      applyStarsMissionEvent(state, {
+        type: "handoff",
+        from: "a1",
+        to: "a1b",
+        task: "stale request"
+      })
+    ).toBe(state);
+    expect(
+      applyStarsMissionEvent(state, {
+        type: "message",
+        from: "manager",
+        to: "a1",
+        text: "late message"
+      })
+    ).toBe(state);
+    expect(plan(state)).toBe(state);
+  });
+
+  it("preserves rejected work and its reviewer through a replacement and restart", () => {
+    let state = plan(brief("Сравнить предложения"));
+    state = applyStarsMissionEvent(state, {
+      type: "handoff",
+      from: "manager",
+      to: "a2",
+      task: "check totals"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a1",
+      summary: "input",
+      artifact_ref: "input-v1"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a1",
+      verified_by: "manager",
+      verdict: "verified"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2",
+      summary: "old report",
+      artifact_ref: "attempt-1"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2",
+      verified_by: "manager",
+      verdict: "rejected"
+    });
+    const history = structuredClone(state.results);
+    state = applyStarsMissionEvent(state, {
+      type: "fail",
+      agent_id: "a2",
+      reason: "INVALID_OUTPUT"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "replace",
+      failed_agent_id: "a2",
+      replacement_id: "a2b"
+    });
+    state = JSON.parse(JSON.stringify(state)) as typeof state;
+    expect(state.agents.find((member) => member.id === "a2b")?.task).toBe("check totals");
+    expect(state.history.at(-1)).toContain("a2 -> a2b");
+    expect(state.dependencies.a2b).toEqual(["a1"]);
+    expect(
+      applyStarsMissionEvent(state, {
+        type: "verify",
+        agent_id: "a2",
+        verified_by: "manager",
+        verdict: "verified"
+      })
+    ).toBe(state);
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "a2b",
+      summary: "corrected report",
+      artifact_ref: "attempt-2"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "a2b",
+      verified_by: "manager",
+      verdict: "verified"
+    });
+    state = applyStarsMissionEvent(state, { type: "combine", summary: "corrected totals" });
+    expect(state.stage).toBe("completed");
+    expect(state.results.slice(0, 2)).toEqual(history);
+    expect(state.results[2]).toMatchObject({ agent_id: "a2b", artifact_ref: "attempt-2" });
   });
 
   it("requires verification before the senior combines the result", () => {

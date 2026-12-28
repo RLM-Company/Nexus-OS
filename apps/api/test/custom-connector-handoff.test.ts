@@ -122,6 +122,10 @@ it.each([undefined, "primary", "alternative"] as const)(
         ]
       });
       if (variant) {
+        expect(proposals.tools(scope, "stars", () => true, "work-123")).toEqual([]);
+        proposals.setStarsAuthority(
+          (_, subject, action) => subject === "work-123" && action.method === "PATCH"
+        );
         const tool = proposals.tools(scope, "stars", () => true, "work-123")[0]!;
         expect(proposals.tools(scope, "stars", () => true, "other")).toEqual([]);
         expect(tool.definition.function.parameters).toHaveProperty("properties.alternative_body");

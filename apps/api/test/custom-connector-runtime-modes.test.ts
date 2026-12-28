@@ -44,6 +44,13 @@ it("scopes every task mode to its exact subject and invalidates stale captured t
     drafts.save(scope, source, 0, draft.draft_sha256);
     const store = new CustomConnectorModeStore(db.sqlite, drafts);
     const operations = [draft.operations[0]!.id];
+    store.setStarsAuthority(
+      (_, subject, action) =>
+        subject === "subject-a" &&
+        action.connector === "crm" &&
+        action.method === "GET" &&
+        operations.includes(action.operation)
+    );
     for (const mode of ["work", "koscode", "stars", "automation"] as const) {
       const input = {
         mode,

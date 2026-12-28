@@ -1,3 +1,4 @@
+import type { StarsConnectorAction } from "./custom-connector-stars-guard.js";
 import type { CustomScope } from "./custom-connector-store.js";
 import type { CustomConnectorModeStore } from "./custom-connector-mode-store.js";
 import type { CustomConnectorExecution } from "./custom-connector-execution.js";
@@ -30,24 +31,51 @@ export class CustomConnectorHandoff {
   constructor(
     private readonly proposals: CustomConnectorModeStore,
     private readonly execution: CustomConnectorExecution,
-    private readonly assertStars: (scope: CustomScope, subjectId: string, digest: string) => void
+    private readonly assertStars: (
+      scope: CustomScope,
+      subjectId: string,
+      digest: string,
+      action: StarsConnectorAction
+    ) => void
   ) {}
 
-  private current(scope: CustomScope, generation: string, proposalId: string) {
+  private current(scope: CustomScope, generation: string, proposalId: string, reading = false) {
     const original = this.proposals.review(scope, generation, proposalId);
     const binding = integrationArgumentHash([generation, original]);
-    if (original.mode === "stars") this.assertStars(scope, original.subject_id, binding);
+    if (original.mode === "stars")
+      this.assertStars(scope, original.subject_id, binding, {
+        connector: original.connector_id,
+        operation: original.operation_id,
+        method: original.plan.method
+      });
     const creation =
       original.plan.method === "POST" && original.plan.body && !original.plan.url.includes("?")
         ? this.proposals.creationRead(scope, generation, original.operation_id)
         : undefined;
     const proposal = creation ? { ...original, readback_operation_id: creation.id } : original;
-    return { proposal, binding, creation };
+    const assertRead = () => {
+      if (proposal.mode === "stars" && proposal.readback_operation_id)
+        this.assertStars(scope, proposal.subject_id, binding, {
+          connector: proposal.connector_id,
+          operation: proposal.readback_operation_id,
+          method: "GET"
+        });
+    };
+    if (reading) assertRead();
+    return { proposal, binding, creation, assertRead };
   }
 
   review(scope: CustomScope, generation: string, proposalId: string) {
-    const { proposal, binding } = this.current(scope, generation, proposalId);
+    const { proposal, binding, assertRead } = this.current(scope, generation, proposalId);
     if (!proposal.alternative_plan && !proposal.readback_operation_id) return proposal;
+    try {
+      assertRead();
+    } catch {
+      // A write-only grant must not expose the prior GET comparison or its snapshot.
+      const { readback_operation_id: hidden, ...write } = proposal;
+      void hidden;
+      return write;
+    }
     const decision = this.execution.decision(scope, proposal.connector_id, proposalId, binding);
     const snapshot =
       proposal.readback_operation_id && proposal.plan.method !== "POST"
@@ -86,7 +114,7 @@ export class CustomConnectorHandoff {
     grantGeneration: string,
     snapshot = false
   ) {
-    const { proposal, binding, creation } = this.current(scope, generation, proposalId);
+    const { proposal, binding, creation } = this.current(scope, generation, proposalId, true);
     const id = proposal.connector_id;
     const operation = proposal.readback_operation_id;
     if (!operation) throw Error("CUSTOM_READBACK_UNAVAILABLE");
@@ -201,7 +229,7 @@ export class CustomConnectorHandoff {
       { ...read.call, request_id: proposalId, reviewed_plan_sha256: digest },
       () => {
         assertContext();
-        if (this.current(scope, generation, proposalId).binding !== read.binding)
+        if (this.current(scope, generation, proposalId, true).binding !== read.binding)
           throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
       },
       { variant: "single", binding: read.binding, snapshot: true }
@@ -260,7 +288,7 @@ export class CustomConnectorHandoff {
       { ...read.call, request_id: proposalId, reviewed_plan_sha256: digest },
       () => {
         assertContext();
-        if (this.current(scope, generation, proposalId).binding !== read.binding)
+        if (this.current(scope, generation, proposalId, true).binding !== read.binding)
           throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
       },
       {

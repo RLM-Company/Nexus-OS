@@ -22,7 +22,10 @@ it("runs a Stars mission through failure, replacement, verification and combined
     registerStarsMissionRoutes({
       app,
       store: new StarsMissionStore(db.sqlite),
-      identityFor: identity("owner-a")
+      identityFor: (request) =>
+        request.headers["x-fixture-agent"]
+          ? { ...identity("owner-a")(), actor_id: "worker", actor_kind: "agent" }
+          : identity("owner-a")()
     });
     const requestId = randomUUID();
     const created = await app.inject({
@@ -37,6 +40,23 @@ it("runs a Stars mission through failure, replacement, verification and combined
     expect(created.statusCode).toBe(200);
     const mission = created.json<{ id: string; version: number }>();
     const url = "/api/v1/stars/missions/" + mission.id + "/events";
+    const headers = { "x-fixture-agent": "worker" };
+    expect((await app.inject({ url: "/api/v1/stars/missions", headers })).json()).toEqual({
+      items: []
+    });
+    expect(
+      (await app.inject({ url: "/api/v1/stars/missions/" + mission.id, headers })).statusCode
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url,
+          headers,
+          payload: { type: "cancel", expected_version: mission.version }
+        })
+      ).statusCode
+    ).toBe(403);
     const send = async (body: Record<string, unknown>) => {
       const response = await app.inject({ method: "POST", url, payload: body });
       expect(response.statusCode).toBe(200);

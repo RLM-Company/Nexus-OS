@@ -46,7 +46,8 @@ export function delegateMission(
   const skipped: DelegationPlan["skipped"] = [];
   const prefix = briefLine(mission);
   for (const member of mission.agents) {
-    if (member.role !== "executor") continue;
+    // A previous roster may still resolve a replaced executor by its old zone.
+    if (member.role !== "executor" || !["assigned", "working"].includes(member.status)) continue;
     const zone = zoneByAgent[member.id];
     const assignee = manager && zone ? resolveAssignee(org, manager.id, zone, projectId) : null;
     if (!assignee || assignee.id !== member.id) {

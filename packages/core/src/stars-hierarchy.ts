@@ -35,6 +35,33 @@ export type StarsOrgSnapshot = {
   nodes: StarsOrgNode[];
   checksum: string;
 };
+/** A reporting line is valid only while every supervisor is active.
+ * Both stored rosters and core snapshots use this check. */
+export function starsReportingChain<
+  T extends Pick<StarsOrgNode, "id" | "manager_id" | "status" | "effective_from"> & { role: string }
+>(org: { nodes: T[] }, agentId: string, at = Date.now()): T[] | null {
+  const members = new Map(org.nodes.map((member) => [member.id, member]));
+  if (!agentId || members.size !== org.nodes.length) return null;
+  const chain: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = agentId;
+  while (cursor !== null) {
+    const member: T | undefined = members.get(cursor);
+    if (
+      !member ||
+      seen.has(cursor) ||
+      member.status !== "active" ||
+      !(Date.parse(member.effective_from) <= at) ||
+      (chain.length > 0 && !["owner", "chief", "submanager"].includes(member.role))
+    )
+      return null;
+    seen.add(cursor);
+    chain.push(member);
+    cursor = member.manager_id;
+  }
+  return ["owner", "chief"].includes(chain.at(-1)?.role ?? "") ? chain : null;
+}
+
 export class StarsOrgConflict extends Error {
   constructor(readonly code: "STALE_VERSION" | "DOUBLE_OWNER" | "INVALID_ORG" | "UNKNOWN_MANAGER") {
     super(code);

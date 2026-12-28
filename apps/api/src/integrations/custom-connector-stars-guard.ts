@@ -1,10 +1,35 @@
 import { createHash } from "node:crypto";
 import { organizationAssignments } from "@cosmora/core";
-import type { ManagerWork, WorkDag, WorkDagNode } from "@cosmora/contracts";
+import { connectorToolId } from "@cosmora/tool-runtime";
+import {
+  starsActiveInstances,
+  starsAuthorityChain,
+  type StarsTeamStores
+} from "../stars-authority.js";
+import type { AgentGrant, ManagerWork, WorkDag, WorkDagNode } from "@cosmora/contracts";
 import type { ManagerWorkStore, StarsMissionStore, StarsOrgStore } from "@cosmora/db";
 import type { CustomScope } from "./custom-connector-store.js";
 
-type Stores = {
+export type StarsConnectorAction = { connector: string; operation: string; method: string };
+export type StarsToolGuard = (
+  scope: CustomScope,
+  subjectId: string,
+  action: StarsConnectorAction
+) => boolean;
+
+export function starsGrantAllows(grant: AgentGrant, action: StarsConnectorAction) {
+  // Generic HTTP plans have no independent proof of a restricted object or data segment.
+  return (
+    grant.budget.operations > 0 &&
+    grant.object_ids.length === 0 &&
+    grant.data_scope_ids.length === 0 &&
+    grant.tool_ids.includes(connectorToolId(action.connector, action.operation)) &&
+    grant.capability_ids.includes("integration.private.use") &&
+    (action.method === "GET" || grant.capability_ids.includes("external.communicate"))
+  );
+}
+
+type Stores = StarsTeamStores & {
   managerWorkStore?: ManagerWorkStore;
   starsMissionStore?: StarsMissionStore;
   starsOrgStore?: StarsOrgStore;
@@ -51,7 +76,12 @@ function currentOrganizationTask(
   });
 }
 
-function currentMission(stores: Stores, graph: WorkDag, node: WorkDagNode) {
+function currentMission(
+  stores: Stores,
+  graph: WorkDag,
+  node: WorkDagNode,
+  action: StarsConnectorAction
+) {
   const missions = stores.starsMissionStore;
   if (!missions || graph.nodes.some((step) => step.status === "cancelled")) return false;
   const delegation = /^stars-delegation:(.+):(\d+):(\d+)$/u.exec(graph.client_request_id);
@@ -74,13 +104,23 @@ function currentMission(stores: Stores, graph: WorkDag, node: WorkDagNode) {
       }
     | undefined;
   if (run?.project_id !== graph.project_id || run.graph_id !== graph.id) return false;
-  if (!delegation) return mission.team_scope === graph.project_id;
+  if (!delegation) {
+    if (mission.team_scope !== graph.project_id) return false;
+    const members = starsActiveInstances(stores, graph.owner_id, run, node.id);
+    return !!members && members.every((member) => starsGrantAllows(member.blueprint.grant, action));
+  }
   const org = stores.starsOrgStore?.current(mission.team_scope, graph.owner_id);
+  const chain = org && starsAuthorityChain(org, graph.project_id, node.id);
+  const tool = connectorToolId(action.connector, action.operation);
   return (
     run.mission_version === Number(delegation[2]) &&
     run.composition_version === Number(delegation[3]) &&
     org?.version === run.composition_version &&
-    org.nodes.some((agent) => agent.id === node.id && agent.status === "active") &&
+    chain?.[0]?.role === "executor" &&
+    chain.every(
+      (member) =>
+        member.agent_config?.tools === undefined || member.agent_config.tools.includes(tool)
+    ) &&
     Array.isArray(mission.agents) &&
     mission.agents.some(
       (agent: { id: string; role: string; status: string; task: string }) =>
@@ -94,8 +134,15 @@ function currentMission(stores: Stores, graph: WorkDag, node: WorkDagNode) {
 
 // Proposals are saved at draft time. Re-read all authority at preview and
 // transport boundaries, including after an owner has approved an earlier view.
-export function createStarsProposalGuard(stores: Stores) {
-  return ({ ownerId, projectId }: CustomScope, subjectId: string, digest: string): void => {
+function authorized(
+  stores: Stores,
+  { ownerId, projectId }: CustomScope,
+  subjectId: string,
+  action: StarsConnectorAction,
+  digest?: string
+): boolean {
+  try {
+    if (!action?.operation || !action.connector || !action.method) return false;
     const works = stores.managerWorkStore;
     const work = works?.get(subjectId, ownerId);
     const binding = work?.dag_binding;
@@ -111,10 +158,13 @@ export function createStarsProposalGuard(stores: Stores) {
       work.owner_id !== ownerId ||
       work.actor_id !== ownerId ||
       work.project_id !== projectId ||
-      work.status !== "completed" ||
-      work.stage !== "done" ||
-      work.review?.verdict !== "PASS" ||
-      !work.reviewed_proposal_hashes?.includes(digest) ||
+      (digest === undefined
+        ? work.status !== "running" || !["draft", "review"].includes(work.stage)
+        : !digest ||
+          work.status !== "completed" ||
+          work.stage !== "done" ||
+          work.review?.verdict !== "PASS" ||
+          !work.reviewed_proposal_hashes?.includes(digest)) ||
       !binding?.bound ||
       !graph ||
       graph.id !== binding.graph_id ||
@@ -124,9 +174,11 @@ export function createStarsProposalGuard(stores: Stores) {
       graph.archived_at ||
       graph.mode !== "active" ||
       (graph.execution && ["paused", "stopped", "failed"].includes(graph.execution.status)) ||
-      node?.status !== "completed" ||
+      !node ||
+      (digest === undefined
+        ? ["completed", "failed", "cancelled"].includes(node.status)
+        : node.status !== "completed" || node.result?.review?.verdict !== "PASS") ||
       node.goal !== work.request.goal ||
-      node.result?.review?.verdict !== "PASS" ||
       latest?.work_id !== subjectId ||
       latest.number !== binding.attempt ||
       JSON.stringify(latest.organization_reassignment) !==
@@ -135,8 +187,28 @@ export function createStarsProposalGuard(stores: Stores) {
       !works.starsInputsAllowed(projectId, ownerId, node.stars_input_grants) ||
       !(graph.organization_stage || binding.organization_dispatch
         ? currentOrganizationTask(works, graph, node, binding)
-        : currentMission(stores, graph, node))
+        : currentMission(stores, graph, node, action))
     )
+      return false;
+    return true;
+  } catch {
+    // A missing binding or unavailable version is never a grant.
+    return false;
+  }
+}
+
+export function createStarsToolGuard(stores: Stores): StarsToolGuard {
+  return (scope, subject, action) => authorized(stores, scope, subject, action);
+}
+
+export function createStarsProposalGuard(stores: Stores) {
+  return (
+    scope: CustomScope,
+    subjectId: string,
+    digest: string,
+    action: StarsConnectorAction
+  ): void => {
+    if (!digest || !authorized(stores, scope, subjectId, action, digest))
       throw Error("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
   };
 }

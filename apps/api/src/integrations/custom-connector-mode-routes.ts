@@ -169,7 +169,10 @@ export function registerCustomConnectorModeRoutes(
       const owned = scope(req, reply, req.params.projectId, false);
       if (!owned) return;
       try {
-        return (handoff ?? store).review(owned, req.params.generation, req.params.proposalId);
+        if (handoff) return handoff.review(owned, req.params.generation, req.params.proposalId);
+        const plan = store.review(owned, req.params.generation, req.params.proposalId);
+        if (plan.mode === "stars") throw Error("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+        return plan;
       } catch (value) {
         return error(reply, value);
       }

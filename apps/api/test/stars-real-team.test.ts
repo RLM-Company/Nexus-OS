@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/require-await -- the local model adapter is deterministic. */
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Fastify inject() returns a loosely-typed response; assertions would be stripped by the same lint rule. */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadServerConfig } from "@cosmora/config";
 import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
 import {
+  GeneralChatStore,
   AgentBlueprintStore,
   AgentInstanceStore,
   AgentTeamStore,
@@ -22,7 +23,7 @@ import {
   runMigrations
 } from "@cosmora/db";
 import { ModelGateway, ModelRegistry, ModelRouter } from "@cosmora/model-gateway";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
 import { createStarsProposalGuard } from "../src/integrations/custom-connector-stars-guard.js";
 import { CustomConnectorModeStore } from "../src/integrations/custom-connector-mode-store.js";
@@ -125,7 +126,8 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const accounts = new OwnerAccounts(db.sqlite);
     accounts.migrate();
     const projects = new ProjectStore(db.sqlite);
-    const projA = projects.createProject("Проект А", "proj-a", owner).project.id;
+    // Do not start a parallel chat run while seeding project memory.
+    const projA = projects.createEmptyProject(randomUUID(), "Проект А", owner, "ACTIVE").id;
     const policy = new PolicyStore(db.sqlite);
     policy.ensureProfile(projA);
     policy.updateProfile({
@@ -280,7 +282,29 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       instances,
       graph: new TeamGraphAdapter(coordinator.dag, works)
     });
+    const chatStore = new GeneralChatStore(db.sqlite);
+    const projectMemory = {
+      scope: "project" as const,
+      scope_id: projA,
+      kind: "fact" as const,
+      title: "Project condition",
+      content: "project-only-condition",
+      pinned: false,
+      expires_at: null,
+      source: null
+    };
+    const memory = chatStore.contextMemory.create(projectMemory, owner);
+    const other = projects.createEmptyProject(randomUUID(), "Проект Б", owner, "ACTIVE");
+    chatStore.contextMemory.create(
+      { ...projectMemory, scope_id: other.id, content: "other-project-detail" },
+      owner
+    );
+    chatStore.contextMemory.create(
+      { ...projectMemory, scope: "personal", scope_id: null, content: "private-user-detail" },
+      owner
+    );
     const app = buildApp({
+      generalChatStore: chatStore,
       config,
       database: db,
       modelGateway: runtime.gateway,
@@ -288,6 +312,8 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       projectStore: projects,
       managerWorkStore: works,
       managerWorkCoordinator: coordinator,
+      customConnectorModeStore: customModes,
+      agentInstanceStore: instances,
       developerApiStore: keys,
       starsMissionStore: new StarsMissionStore(db.sqlite),
       agentTeamRunStore: teamRuns,
@@ -378,6 +404,17 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     });
     expect(delegated.statusCode, delegated.body).toBe(200);
     const graphId = delegated.json().delegation.graph_id;
+    const contextPath =
+      "/api/v1/stars/missions/" + missionId + "/agent-context?step=check&agent_id=";
+    const visible = await app.inject(contextPath + "ex-a");
+    expect(visible.statusCode, visible.body).toBe(200);
+    expect(visible.json()).toMatchObject({
+      target: { project_id: projA, agent_id: "ex-a" },
+      items: [{ id: memory.id }]
+    });
+    expect(visible.body).not.toContain("private-user-detail");
+    expect(visible.body).not.toContain("other-project-detail");
+    expect((await app.inject(contextPath + "outsider")).statusCode).toBe(404);
     const events = `/api/v1/stars/missions/${missionId}/events`;
     const forged = await post(app, events, {
       type: "result",
@@ -419,12 +456,20 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
 
     const admitted = coordinator.dag.get(graphId, owner, projA)!;
     const initialAttempt = admitted.nodes[0]!.attempts[0]!.work_id;
+    const action = (method: string) => ({
+      connector: "orders",
+      method,
+      operation: draft.operations.find((op) => op.method === method)!.id
+    });
+    const patchAction = action("PATCH");
     const guardProposal = createStarsProposalGuard({
+      agentInstanceStore: instances,
+      agentTeamRunStore: teamRuns,
       managerWorkStore: works,
       starsMissionStore: new StarsMissionStore(db.sqlite),
       starsOrgStore: new StarsOrgStore(db.sqlite)
     });
-    expect(() => guardProposal(scope, initialAttempt, "unverified")).toThrow(
+    expect(() => guardProposal(scope, initialAttempt, "unverified", patchAction)).toThrow(
       "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
     );
     expect(admitted.nodes[0]!.attempts).toHaveLength(1);
@@ -479,21 +524,21 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const finished = coordinator.dag.get(graphId, owner, projA)!;
     expect(finished.nodes.map((node) => node.status)).toEqual(["completed", "completed"]);
     expect(finished.nodes.map((node) => node.attempts.length)).toEqual([2, 1]);
-    expect(() => guardProposal(scope, initialAttempt, proposalDigest(initialAttempt))).toThrow(
-      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
-    );
+    expect(() =>
+      guardProposal(scope, initialAttempt, proposalDigest(initialAttempt), patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
     const corrected = finished.nodes[0]!.attempts.at(-1)!.work_id;
     const approved = proposalDigest(corrected);
-    expect(() => guardProposal(scope, corrected, approved)).not.toThrow();
-    expect(() => guardProposal(scope, corrected, proposalDigest(initialAttempt))).toThrow(
-      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
-    );
-    expect(() => guardProposal({ ...scope, ownerId: "other" }, corrected, approved)).toThrow(
-      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
-    );
-    expect(() => guardProposal({ ...scope, projectId: "unrelated" }, corrected, approved)).toThrow(
-      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
-    );
+    expect(() => guardProposal(scope, corrected, approved, patchAction)).not.toThrow();
+    expect(() =>
+      guardProposal(scope, corrected, proposalDigest(initialAttempt), patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+    expect(() =>
+      guardProposal({ ...scope, ownerId: "other" }, corrected, approved, patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+    expect(() =>
+      guardProposal({ ...scope, projectId: "unrelated" }, corrected, approved, patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
     expect(finished.nodes[0]!.attempts[1]?.repair).toEqual({
       rejected_attempt: 1,
       reason: revisionReason
@@ -635,6 +680,25 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       );
     }
 
+    // A changed manager invalidates a previously PASS-reviewed proposal and its context.
+    const changed = await post(app, "/api/v1/stars/org/stars-wave/change", {
+      expected_version: 1,
+      changes: [
+        {
+          op: "update",
+          node: {
+            ...orgNodes(projA).find((member) => member.id === "research-manager")!,
+            status: "paused"
+          }
+        }
+      ]
+    });
+    expect(changed.statusCode, changed.body).toBe(200);
+    expect(() => guardProposal(scope, corrected, approved, patchAction)).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
+    expect((await app.inject(contextPath + "ex-a")).statusCode).toBe(404);
+
     const agentFunction = patterns.createFunction(identity, {
       project_id: projA,
       name: "Оценка поставки",
@@ -658,11 +722,13 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         model_profile_ref: { id: "cosmora-mars", version: 1 },
         grant: {
           project_id: projA,
-          capability_ids: [],
-          tool_ids: [],
+          capability_ids: ["integration.private.use", "external.communicate"],
+          tool_ids: ["POST", "GET"].map(
+            (method) => "integration.orders." + action(method).operation
+          ),
           data_scope_ids: [],
           object_ids: [],
-          budget: { currency: "USD", money_minor: 0, tokens: 10000, operations: 0 },
+          budget: { currency: "USD", money_minor: 0, tokens: 10000, operations: 3 },
           delegation_depth: 0,
           valid_until: new Date(Date.now() + 10 * 60_000).toISOString()
         },
@@ -715,7 +781,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         base,
         state: bound.json<{
           execution: { graph_id: string };
-          runtime: { version: number; nodes: { instance_id: string }[] };
+          runtime: { version: number; nodes: { id: string; instance_id: string }[] };
         }>()
       };
     };
@@ -774,12 +840,33 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect(missionCalls).toContain(csvName);
     const final = coordinator.dag.get(actualGraphId, owner)!;
     expect(final.nodes.every((node) => node.status === "completed")).toBe(true);
+    const limited = await app.inject(
+      first.base + "/agent-context?step=review&agent_id=" + final.nodes[0]!.id
+    );
+    expect(limited.statusCode, limited.body).toBe(200);
+    expect(limited.json()).toMatchObject({ items: [] });
+    expect(
+      (await app.inject(first.base + "/agent-context?step=review&agent_id=worker-a")).statusCode
+    ).toBe(404);
     const authorized = customModes
       .proposals(scope)
       .find((row) => final.nodes.some((step) => step.attempts.at(-1)?.work_id === row.subject_id))!;
     expect(() =>
-      guardProposal(scope, authorized.subject_id, proposalDigest(authorized.subject_id))
+      guardProposal(
+        scope,
+        authorized.subject_id,
+        proposalDigest(authorized.subject_id),
+        action("POST")
+      )
     ).not.toThrow();
+    expect(() =>
+      guardProposal(
+        scope,
+        authorized.subject_id,
+        proposalDigest(authorized.subject_id),
+        patchAction
+      )
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
     const critics = calls
       .slice(newCalls)
       .filter(
@@ -852,6 +939,31 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       bridge.invoke(...orderKey, selected.reviewed_plan_sha256, () => {}, "alternative");
     approveExternal(await sendOrder());
     expect(external).toEqual([]);
+    // Approval is not a permanent capability. Simulate expiry on the manager only.
+    const lookup = vi.spyOn(instances, "getInstance");
+    const originalLookup = AgentInstanceStore.prototype.getInstance.bind(instances);
+    try {
+      const managerNode = final.nodes.find((node) => node.depends_on.length === 2)!;
+      const managerId = first.state.runtime.nodes.find(
+        (part) => part.id === managerNode.id
+      )!.instance_id;
+      lookup.mockImplementation((...params) => {
+        const instance = originalLookup(...params);
+        if (instance?.instance_id === managerId)
+          return {
+            ...instance,
+            blueprint: {
+              ...instance.blueprint,
+              grant: { ...instance.blueprint.grant, valid_until: "2000-01-01T00:00:00.000Z" }
+            }
+          };
+        return instance;
+      });
+      expect(sendOrder).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+      expect(external).toEqual([]);
+    } finally {
+      lookup.mockRestore();
+    }
     const sent = await sendOrder();
     expect(sent).toMatchObject({ created_record_id: "ORD-37" });
     expect(JSON.stringify(sent)).not.toContain("sealed_record");
@@ -864,12 +976,21 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       decision: { variant: "alternative", created_record_id: "ORD-37" }
     });
     const getOrder = "GET https://api.example.com/orders/ORD-37";
+    const writeOnly = new CustomConnectorHandoff(customModes, exec, (...args) => {
+      guardProposal(...args);
+      if (args[3].method === "GET") throw Error("READ_NOT_GRANTED");
+    });
+    expect(() => writeOnly.previewReadback(...orderKey)).toThrow("READ_NOT_GRANTED");
+    expect(external).toEqual(["POST https://api.example.com/orders"]);
     for (const state of ["unavailable", "matching"]) {
       const preview = bridge.previewReadback(...orderKey);
       const check = () => bridge.verify(...orderKey, preview.reviewed_plan_sha256, () => {});
       approveExternal(await check());
       expect(await check()).toMatchObject({ response_comparison: { state } });
     }
+    const restrictedReview = writeOnly.review(scope, authorized.generation, authorized.proposal_id);
+    expect(restrictedReview).not.toHaveProperty("readback");
+    expect(restrictedReview).not.toHaveProperty("readback_operation_id");
     expect(await sendOrder()).toMatchObject({ replayed: true, created_record_id: "ORD-37" });
     expect(external).toEqual(["POST https://api.example.com/orders", getOrder, getOrder]);
     grants.revoke(scope, "orders", grant.generation);
