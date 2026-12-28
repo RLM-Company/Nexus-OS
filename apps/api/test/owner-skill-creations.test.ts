@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { loadServerConfig } from "@cosmora/config";
 import { IdentityStore, OwnerSkillStore, openDatabase, runMigrations } from "@cosmora/db";
 import { expect, it } from "vitest";
@@ -102,6 +102,52 @@ it("authenticates scopes and receipts, returns the accepted identity on create/i
     expect((await call("a", "POST", "", draft, key)).statusCode).toBe(410);
     expect((await call("a", "GET", `/creations/${key}`)).statusCode).toBe(410);
     expect((await call("b", "POST", "", draft, key)).statusCode).toBe(201);
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
+it("rejects known credentials in each portable field and refuses hidden grants without creating receipts", async () => {
+  const { db, app, call } = await fixture();
+  try {
+    const key = randomUUID();
+    const clean = exportOwnerSkillPackage(draft);
+    for (const change of [
+      { name: "API_KEY=fixture-only" },
+      { summary: "Авторизация Bearer example-fake" },
+      { instructions: "client_secret=fixture-private-value" },
+      { instructions: "-----BEGIN PRIVATE KEY-----" },
+      { instructions: "https://user:fixture@example.invalid" },
+      { instructions: "api_\u200bkey: fixture" }
+    ]) {
+      const bad = { ...draft, ...change };
+      const personal = await call("a", "POST", "", bad);
+      expect(personal.statusCode, personal.body).toBe(201);
+      const exported = await call(
+        "a",
+        "GET",
+        "/" + personal.json<{ id: string }>().id + "/package"
+      );
+      const sha256 = createHash("sha256")
+        .update(JSON.stringify([bad.name, bad.summary, bad.instructions]))
+        .digest("hex");
+      const imported = await call("b", "POST", "/import", { ...clean, ...bad, sha256 }, key);
+      for (const rejected of [imported, exported]) {
+        expect(rejected.statusCode, rejected.body).toBe(400);
+        expect(rejected.json()).toEqual({ error: { code: "SKILL_CONTAINS_CREDENTIAL" } });
+      }
+    }
+    for (const fields of [
+      { api_key: "example" },
+      { permissions: ["write"] },
+      { execution: "active" },
+      { origin: {} }
+    ])
+      expect((await call("b", "POST", "/import", { ...clean, ...fields }, key)).statusCode).toBe(
+        400
+      );
+    expect((await call("b", "GET", "")).json()).toEqual({ items: [] });
+    expect((await call("b", "POST", "/import", clean, key)).statusCode).toBe(201);
   } finally {
     await app.close();
     db.close();

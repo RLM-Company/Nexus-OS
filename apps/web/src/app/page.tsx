@@ -839,6 +839,12 @@ export default function Home() {
   };
   // No confirmed browser owner is a usable in-memory scope, not a pending lookup.
   const attachmentOwner = draftOwnerScope === undefined ? "pending" : (draftOwnerScope ?? "memory");
+  const tabProjectId =
+    privateChatDraft || attachmentOwner === "pending" || (activeLocalChatId && !activeLocalChat)
+      ? null
+      : (activeProject?.id ??
+        (activeLocalChatId ? activeLocalChat?.project_id : pendingProjectId) ??
+        null);
   const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
   const chatAttachments = useChatAttachments(attachmentScope);
   const origin =
@@ -3302,15 +3308,10 @@ export default function Home() {
             )}
             {surface === "manager" && (
               <ChatTabs
-                key={JSON.stringify([
-                  attachmentOwner,
-                  draftEpoch,
-                  privateChatDraft,
-                  activeProject?.id
-                ])}
+                key={JSON.stringify([attachmentOwner, draftEpoch, privateChatDraft, tabProjectId])}
                 messages={activeProject ? messages : localChatMessages}
                 files={chatAttachments.files}
-                project={activeProject?.id ?? activeLocalChat?.project_id ?? null}
+                project={tabProjectId}
                 chat={activeLocalChatId ?? chatId}
                 busy={
                   sending ||

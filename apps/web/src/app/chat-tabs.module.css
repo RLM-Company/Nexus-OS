@@ -242,6 +242,27 @@ button.trigger {
   margin-right: auto;
   max-width: 100%;
 }
+.conflict {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  background: var(--surface);
+}
+.conflict pre {
+  max-height: 18vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.dock .conflict button {
+  justify-self: start;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
 .content textarea,
 .content iframe {
   flex: 1;

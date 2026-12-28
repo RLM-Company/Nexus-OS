@@ -126,7 +126,8 @@ export class ChatSkillStore {
       JOIN general_chat_messages u ON u.run_id=r.id AND u.role='user' AND u.chat_id=c.id
       JOIN general_chat_messages a ON a.run_id=r.id AND a.role='assistant' AND a.chat_id=c.id
       LEFT JOIN chat_run_skill_snapshots s ON s.run_id=r.id
-      WHERE target.id=? AND c.owner_id=? AND c.confidential=0 AND r.status='succeeded'
+      WHERE target.id=? AND c.owner_id=? AND c.confidential=0 AND c.project_id IS NULL
+        AND u.owner_id=c.owner_id AND a.owner_id=c.owner_id AND r.status='succeeded'
         AND length(a.content)<=8000 AND a.status='completed' AND u.status='completed' AND u.attachments_json='[]'
         AND u.web_search=0 AND u.text_action_json IS NULL
       ORDER BY r.rowid DESC LIMIT 12`

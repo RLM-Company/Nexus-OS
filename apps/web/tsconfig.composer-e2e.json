@@ -3,6 +3,7 @@
   "compilerOptions": { "incremental": false, "noEmit": true },
   "include": [
     "e2e/personal-tools.spec.ts",
+    "e2e/b7-project-continuity.spec.ts",
     "e2e/stars-experience.spec.ts",
     "e2e/stars-watch.spec.ts",
     "e2e/chat-reliability.spec.ts",

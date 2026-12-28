@@ -65,7 +65,7 @@ for (const width of [1440, 390]) {
 test("repeated work produces a reusable private tool, without a separate chat run", async ({
   page,
   request
-}) => {
+}, info) => {
   const secret = randomUUID();
   const seed = await request.post("/api/v1/chats", {
     data: { initial_message: "Составь план работ для " + secret, client_message_id: randomUUID() }
@@ -98,7 +98,40 @@ test("repeated work produces a reusable private tool, without a separate chat ru
   await personal.getByRole("button", { name: /План действий/ }).click();
   await expect(personal.locator("pre")).toContainText("Раздели работу на этапы");
   await expect(personal.locator("pre")).not.toContainText(secret);
+  await personal.getByText("Как создан навык").click();
+  await expect(personal.locator("time")).toHaveCount(2);
+  await expect(personal).not.toContainText(secret);
+  const pack = await request.get("/api/v1/owner-skills/" + result.skill.id + "/package");
+  expect(pack.ok()).toBeTruthy();
+  const body: unknown = await pack.json();
+  expect(body).toMatchObject({ permissions: [], execution: "disabled" });
+  expect(body).not.toHaveProperty("origin");
+  expect(JSON.stringify(body)).not.toContain(secret);
   expect(sends).toHaveLength(1);
+  await page.goto("/skills");
+  await page
+    .getByRole("complementary", { name: "Мои Skills" })
+    .getByRole("button", { name: "План действий Версия 1", exact: true })
+    .click();
+  const editor = page.getByRole("region", { name: "Редактор Skill", exact: true });
+  await editor.getByText("Как создан навык").click();
+  await expect(editor.locator("time")).toHaveCount(2);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const origin = editor.locator("details").filter({ hasText: "Как создан навык" });
+    await origin.scrollIntoViewIfNeeded();
+    await expect(origin).toBeVisible();
+    expect(await origin.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await origin.screenshot({
+      path: info.outputPath("skill-origin-" + width + ".png"),
+      animations: "disabled"
+    });
+  }
+  await editor
+    .getByRole("textbox", { name: "Инструкция", exact: true })
+    .fill("api_key = " + "synthetic-only-123456789");
+  await editor.getByRole("button", { name: "Скачать черновик" }).click();
+  await expect(page.getByText(/Удалите из инструкции ключи/)).toBeVisible();
 });
 
 for (const width of [1440, 390])

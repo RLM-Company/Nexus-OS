@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { skillCommand, type ChatSkillSnapshot } from "@cosmora/contracts";
+import { skillCommand, skillContainsCredential, type ChatSkillSnapshot } from "@cosmora/contracts";
 import { OwnerSkillError, type GeneralChatStore, type OwnerSkillStore } from "@cosmora/db";
 
 type Sample = ReturnType<GeneralChatStore["skills"]["experience"]>[number];
@@ -93,7 +93,9 @@ function authored(raw: string, parents: ChatSkillSnapshot[]): Recipe | undefined
 function automatic(current: Sample, history: Sample[]) {
   const pattern = fingerprint(current);
   if (!pattern) return;
-  const previous = history.find((old) => fingerprint(old)?.signature === pattern.signature);
+  const previous = history.find(
+    (old) => old.id !== current.id && fingerprint(old)?.signature === pattern.signature
+  );
   if (!previous) return;
   const { category, parents, signature } = pattern;
   // Discover shared form only. Never copy a question, answer or embedded command.
@@ -123,6 +125,7 @@ function automatic(current: Sample, history: Sample[]) {
     .join("\n");
   return {
     key: "auto/" + signature,
+    completedRuns: [previous.id, current.id] as const,
     recipe: {
       name: (names ? title + " · " + names : title).slice(0, 80),
       summary: "Из опыта · два завершённых задания в одном чате. " + form,
@@ -143,7 +146,8 @@ export function learnTool(
   const parents = JSON.parse(row.skills) as ChatSkillSnapshot[];
   const auto = explicit ? undefined : automatic(row, history);
   const recipe = explicit ? authored(row.answer, parents) : auto?.recipe;
-  if (!recipe) return { status: explicit ? "needs_revision" : "insufficient" };
+  if (!recipe || parents.some(skillContainsCredential) || skillContainsCredential(recipe))
+    return { status: explicit ? "needs_revision" : "insufficient" };
   if (Buffer.byteLength(JSON.stringify(recipe)) > 14000) return { status: "too_large" };
   const id = receipt(auto?.key ?? "request/" + run);
   try {
@@ -156,7 +160,7 @@ export function learnTool(
       return { status: "changed" };
     if (!explicit && (all.length >= 45 || all.some((s) => s.name === recipe.name)))
       return { status: "skipped" };
-    return { status: "created", skill: library.create(owner, recipe, id) };
+    return { status: "created", skill: library.create(owner, recipe, id, auto?.completedRuns) };
   } catch (e) {
     if (e instanceof OwnerSkillError && e.code === "CREATION_DELETED") return { status: "deleted" };
     throw e;

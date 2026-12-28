@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { skillCommand } from "@cosmora/contracts/chat-skills";
 import { suggestTools, type Insight } from "./tool-suggestions";
 import { skillApi, writeSkillVersion, SkillApiError } from "./skills/skill-client";
+import { SkillOrigin } from "./skills/skill-origin";
 import type { Skill, Detail } from "./skills/skill-model";
 import { WorkspaceIcon } from "./workspace-icons";
 import styles from "./personal-tools.module.css";
@@ -387,6 +388,7 @@ export function PersonalMenu({ tools, compose }: { tools: PersonalTools; compose
                 <div className={styles.preview}>
                   <strong>{detail.skill.name}</strong>
                   <p>{detail.skill.summary}</p>
+                  <SkillOrigin origin={detail.origin} />
                   {suggestions.some((v) => v.skill.id === detail.skill.id) && (
                     <p>{suggestions.find((v) => v.skill.id === detail.skill.id)?.reason}</p>
                   )}

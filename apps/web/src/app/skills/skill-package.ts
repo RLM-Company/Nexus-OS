@@ -1,5 +1,10 @@
+import { skillContainsCredential } from "@cosmora/contracts/chat-skills";
 import { asDraft, draftKey, normalizeDraft, type Draft, type SkillPackage } from "./skill-model";
 export const SKILL_PACKAGE_BYTES = 64_000;
+function requirePortable(draft: Draft) {
+  if (skillContainsCredential(draft))
+    throw Error("Удалите из инструкции ключи, пароли и токены перед переносом.");
+}
 const digest = async (value: Draft): Promise<string> => {
   const bytes = new TextEncoder().encode(draftKey(value));
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
@@ -9,6 +14,7 @@ const digest = async (value: Draft): Promise<string> => {
 /** Same portable format as the server. This checksum is not an author signature. */
 export async function createSkillPackage(value: Draft): Promise<SkillPackage> {
   const draft = normalizeDraft(value);
+  requirePortable(draft);
   return {
     format: "kosmora.skill.v1",
     ...draft,
@@ -43,6 +49,7 @@ export async function readSkillPackage(
     throw Error("Некорректный пакет: нужны текстовая инструкция и пустые разрешения.");
   const raw = { name: v.name, summary: v.summary, instructions: v.instructions };
   const draft = normalizeDraft(raw);
+  requirePortable(draft);
   if ((await digest(raw)) !== v.sha256)
     throw Error("SHA-256 не совпадает. Пакет изменён или повреждён.");
   return {
@@ -57,6 +64,7 @@ export async function readSkillPackage(
   };
 }
 export function downloadSkillPackage(value: SkillPackage, name: string): void {
+  requirePortable(value);
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(value, null, 2) + "\n"], { type: "application/json" })
   );

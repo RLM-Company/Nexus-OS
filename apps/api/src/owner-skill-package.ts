@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { skillContainsCredential } from "@cosmora/contracts";
 import { OwnerSkillError, type SkillDraft } from "@cosmora/db";
 
 export type OwnerSkillPackage = SkillDraft & {
@@ -15,6 +16,7 @@ const digest = (draft: SkillDraft) =>
 
 /** The hash detects accidental changes; it is not an author signature. */
 export function exportOwnerSkillPackage(draft: SkillDraft): OwnerSkillPackage {
+  if (skillContainsCredential(draft)) throw new OwnerSkillError("SKILL_CONTAINS_CREDENTIAL");
   return {
     format: "kosmora.skill.v1",
     name: draft.name,
@@ -37,5 +39,6 @@ export function verifyOwnerSkillPackage(value: OwnerSkillPackage): SkillDraft {
     value.sha256 !== digest(value)
   )
     throw new OwnerSkillError("INVALID_SKILL");
+  if (skillContainsCredential(value)) throw new OwnerSkillError("SKILL_CONTAINS_CREDENTIAL");
   return { name: value.name, summary: value.summary, instructions: value.instructions };
 }

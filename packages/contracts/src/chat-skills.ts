@@ -1,4 +1,25 @@
 import { Type, type Static } from "typebox";
+import { memoryContainsCredential } from "./memory-sensitive.js";
+
+/** Only text is portable. Detect known credential forms, not arbitrary opaque strings. */
+export function skillContainsCredential(draft: {
+  name: string;
+  summary: string;
+  instructions: string;
+}): boolean {
+  const text = [draft.name, draft.summary, draft.instructions]
+    .join("\n")
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "");
+  return (
+    memoryContainsCredential(text) ||
+    /\b(?:sk-|gh[opsur]_|github_pat_|glpat-|xox[baprs]-|AIza)[a-z0-9_-]{8,}/iu.test(text) ||
+    /(?:authorization|cookie|api[ _-]?key|(?:access|refresh|id)[ _-]?token|token|password|passwd|(?:client[ _-]?)?secret|токен|пароль|ключ[ _-]?api)["']?\s*[:=]\s*\S/iu.test(
+      text
+    ) ||
+    /\b(?:bearer|basic)\s+[a-z0-9+/_.=-]{8,}|https?:\/\/[^/\s@]+:[^/\s@]+@/iu.test(text)
+  );
+}
 
 export const CHAT_SKILLS_MAX_COUNT = 3;
 export const CHAT_SKILLS_MAX_BYTES = 16_000;

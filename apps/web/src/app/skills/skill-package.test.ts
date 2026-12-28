@@ -18,6 +18,19 @@ const hash = (value: typeof draft) =>
     .update(JSON.stringify([value.name, value.summary, value.instructions]))
     .digest("hex");
 describe("portable Skill review", () => {
+  it("allows ordinary task-management terminology", async () => {
+    const clean = { ...draft, name: "Task-management checklist" };
+    expect((await createSkillPackage(clean)).name).toBe(clean.name);
+  });
+  it.each(["name", "summary", "instructions"])(
+    "blocks credentials in %s even with a valid checksum",
+    async (key) => {
+      const author = { ...draft, [key]: "api_key = " + "synthetic-only-123456789" };
+      await expect(createSkillPackage(author)).rejects.toThrow(/ключи/);
+      const pack = { ...(await createSkillPackage(draft)), ...author, sha256: hash(author) };
+      await expect(readSkillPackage(JSON.stringify(pack))).rejects.toThrow(/ключи/);
+    }
+  );
   it("uses the server's canonical digest and preserves internal Unicode/CRLF literally", async () => {
     const pack = await createSkillPackage(draft);
     expect(pack.sha256).toBe(hash(draft));
