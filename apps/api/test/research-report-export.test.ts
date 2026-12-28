@@ -158,6 +158,52 @@ it("resumes a temporarily unavailable source after restart without repeating ear
 }, 20000);
 
 describe("saved research report snapshots", () => {
+  it("blocks copies of an existing report when a project web source is excluded", async () => {
+    const db = openDatabase(":memory:");
+    await runMigrations(db);
+    const projects = new ProjectStore(db.sqlite);
+    projects.createEmptyProject("project", "Report", "owner");
+    const store = new ResearchStore(db.sqlite);
+    const run = store.create("owner", "owner", "project", "Проверка источника");
+    const url = "https://example.org/report";
+    store.update(run.id, "owner", ["queued"], (state) => {
+      state.status = "completed";
+      state.sources = [
+        {
+          url,
+          title: "Report",
+          snippet: "",
+          status: "read",
+          passages: ["WEB-PRIVATE"],
+          checked_at: run.created_at
+        }
+      ];
+    });
+    const excluded = new Set<string>();
+    const app = Fastify();
+    registerResearchRoutes({
+      app,
+      store,
+      projects,
+      policy: new PolicyStore(db.sqlite),
+      search: new WebSearch(),
+      excludedSourceIds: () => excluded,
+      identityFor: () => ({ ...LOCAL_DEVELOPMENT_IDENTITY, owner_id: "owner", actor_id: "owner" })
+    });
+    const base = "/api/v1/research/" + run.id;
+    try {
+      expect((await app.inject({ url: base + "/export/md" })).body).toContain("WEB-PRIVATE");
+      excluded.add(createHash("sha256").update(url).digest("hex"));
+      for (const path of ["/export/md", "/export/html", "/artifacts"]) {
+        const result = await app.inject({ url: base + path });
+        expect(result.statusCode).toBe(409);
+        expect(result.body).not.toContain("WEB-PRIVATE");
+      }
+    } finally {
+      await app.close();
+      db.close();
+    }
+  });
   it("exports exact owner content with a strong format-specific hash, stale protection and no model runs", async () => {
     const db = openDatabase(":memory:");
     await runMigrations(db);

@@ -267,12 +267,20 @@ export function registerDocumentLibraryRoutes(
     (request, reply) => {
       try {
         const terms = libraryTerms(request.body.question);
-        const rows = store.search(
-          request.params.projectId,
-          identityFor(request).owner_id,
-          terms,
-          request.body.file_ids
-        );
+        const project = request.params.projectId;
+        const owner = identityFor(request).owner_id;
+        const allFiles = store.list(project, owner);
+        const denied = new Set(excludedFileIds(project, owner));
+        const allowed = allFiles
+          .filter(
+            (file) =>
+              file.status === "ready" &&
+              !denied.has(file.id) &&
+              (!request.body.file_ids.length || request.body.file_ids.includes(file.id))
+          )
+          .map((file) => file.id);
+        // An empty filter means all documents to SQLite, never pass it after filtering.
+        const rows = allowed.length ? store.search(project, owner, terms, allowed) : [];
         return {
           hits: rankLibraryChunks(rows, request.body.question).map((hit) => ({
             ...hit,

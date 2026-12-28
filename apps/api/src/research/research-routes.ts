@@ -18,6 +18,7 @@ import type { IdentityContext } from "@cosmora/contracts";
 import type { ProjectStore, PolicyStore, EmergencyStopStore } from "@cosmora/db";
 import type { WebSearch } from "../web-search.js";
 import type { ResearchStore } from "./research-store.js";
+import { compareDocuments, type ResearchDocuments } from "./research-documents.js";
 import { ResearchCoordinator } from "./research-coordinator.js";
 import { validateResearchPlan } from "./search-planner.js";
 import { ResearchPageReader } from "./page-reader.js";
@@ -51,11 +52,27 @@ export function registerResearchRoutes(options: {
   gateway?: ModelGateway;
   manager?: ManagerService;
   ownerBudget?: ResearchOwnerBudget;
+  documents?: ResearchDocuments;
   excludedSourceIds?: ConstructorParameters<typeof ResearchCoordinator>[7];
 }): ResearchCoordinator {
   const { app, store, search, projects, policy, identityFor } = options;
-  const authorized = (run: ResearchRun): boolean => {
+  const unavailable = {
+    error: {
+      code: "RESEARCH_SOURCE_UNAVAILABLE",
+      message:
+        "Источник исключён, изменён или удалён. Проверьте выбор документов и запустите новое исследование."
+    }
+  };
+  const documentsFor = (run: ResearchRun) =>
+    run.project_documents?.length ? (options.documents?.read(run) ?? null) : [];
+  store.setExportGuard((run) => {
     if (!projects.getProject(run.project_id, run.owner_id)) return false;
+    const excluded = options.excludedSourceIds?.(run);
+    return !excluded?.size || !store.hasExcludedPage(run, excluded);
+  });
+  const authorized = (run: ResearchRun): boolean => {
+    if (!projects.getProject(run.project_id, run.owner_id) || documentsFor(run) === null)
+      return false;
     const profile = policy.ensureProfile(run.project_id);
     if (!profile) return false;
     const evaluatedAt = new Date().toISOString();
@@ -106,6 +123,32 @@ export function registerResearchRoutes(options: {
     store.get(request.params.id, identityFor(request).owner_id);
   const notFound = { error: { code: "RESEARCH_NOT_FOUND", message: "Исследование не найдено" } };
 
+  app.get<{ Params: { projectId: string } }>(
+    "/api/v1/research/projects/:projectId/documents",
+    {
+      schema: { params: Type.Object({ projectId: Type.String({ minLength: 1, maxLength: 120 }) }) }
+    },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const { owner_id } = identityFor(request);
+      if (!projects.getProject(request.params.projectId, owner_id))
+        return reply.code(404).send(notFound);
+      return { items: options.documents?.available(request.params.projectId, owner_id) ?? [] };
+    }
+  );
+  app.get<{ Params: Params }>(
+    "/api/v1/research/:id/project-evidence",
+    { schema: { params: idParams } },
+    (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const run = owned(request);
+      if (!run?.project_documents?.length) return reply.code(404).send(notFound);
+      if (!store.canExport(run)) return reply.code(409).send(unavailable);
+      const documents = documentsFor(run);
+      if (!documents) return reply.code(409).send(unavailable);
+      return compareDocuments(run, documents);
+    }
+  );
   app.get("/api/v1/research/status", () => ({
     available: search.configured,
     limits: RESEARCH_LIMITS,
@@ -120,6 +163,7 @@ export function registerResearchRoutes(options: {
       synthesize: boolean;
       search_mode?: ResearchSearchMode;
       planned_queries?: string[];
+      project_document_ids?: string[];
       scope?: ResearchScope;
       client_request_id?: string;
       parent_run_id?: string;
@@ -139,6 +183,13 @@ export function registerResearchRoutes(options: {
                 Type.Literal("deep_search"),
                 Type.Literal("deep_research")
               ])
+            ),
+            project_document_ids: Type.Optional(
+              Type.Array(Type.String({ minLength: 1, maxLength: 120 }), {
+                minItems: 1,
+                maxItems: 2,
+                uniqueItems: true
+              })
             ),
             planned_queries: Type.Optional(
               Type.Array(Type.String({ minLength: 3, maxLength: 240 }), {
@@ -220,18 +271,27 @@ export function registerResearchRoutes(options: {
         ((!search_mode || search_mode === "search") && question.length > 240)
       )
         return reply.code(400).send({ error: { code: "VALIDATION_ERROR" } });
+      const fileIds = request.body.project_document_ids;
+      if (fileIds && (search_mode !== "deep_research" || new Set(fileIds).size !== fileIds.length))
+        return reply.code(400).send({ error: { code: "RESEARCH_DOCUMENT_SELECTION_INVALID" } });
       const id = client_request_id
         ? researchRequestId(owner_id, actor_id, project_id, client_request_id)
         : randomUUID();
-      const replay = (previous: ResearchRun) =>
-        previous.question === question &&
-        JSON.stringify(previous.scope ?? null) === JSON.stringify(scope ?? null) &&
-        JSON.stringify(previous.planned_queries ?? null) ===
-          JSON.stringify(plannedQueries ?? null) &&
-        previous.initial_model_requested === synthesize &&
-        (previous.search_mode ?? "search") === (search_mode ?? "search") &&
-        previous.parent_run_id === parent_run_id &&
-        Boolean(previous.reuse_parent_evidence) === reuse_parent_evidence
+      const replay = (previous: ResearchRun) => {
+        if (!store.canExport(previous) || !documentsFor(previous))
+          return reply.code(409).send(unavailable);
+        const previousIds = previous.project_documents?.map((item) => item.file_id) ?? [];
+        const sameRequest =
+          JSON.stringify(previousIds) === JSON.stringify(fileIds ?? []) &&
+          previous.question === question &&
+          JSON.stringify(previous.scope ?? null) === JSON.stringify(scope ?? null) &&
+          JSON.stringify(previous.planned_queries ?? null) ===
+            JSON.stringify(plannedQueries ?? null) &&
+          previous.initial_model_requested === synthesize &&
+          (previous.search_mode ?? "search") === (search_mode ?? "search") &&
+          previous.parent_run_id === parent_run_id &&
+          Boolean(previous.reuse_parent_evidence) === reuse_parent_evidence;
+        return sameRequest
           ? reply.code(200).send(previous)
           : reply.code(409).send({
               error: {
@@ -239,6 +299,7 @@ export function registerResearchRoutes(options: {
                 message: "Этот запрос уже использован для другого исследования."
               }
             });
+      };
       if (client_request_id) {
         const previous = store.get(id, owner_id);
         if (previous) return replay(previous);
@@ -294,6 +355,8 @@ export function registerResearchRoutes(options: {
             message: "Для исследования требуется разрешённый веб-доступ проекта (A1+)"
           }
         });
+      const pins = fileIds ? options.documents?.pin(candidate, fileIds) : undefined;
+      if (fileIds && !pins) return reply.code(409).send(unavailable);
       let run: ResearchRun;
       try {
         run = store.create(
@@ -307,7 +370,8 @@ export function registerResearchRoutes(options: {
           reuse_parent_evidence,
           search_mode,
           plannedQueries,
-          scope
+          scope,
+          pins ?? undefined
         );
       } catch {
         if (client_request_id) {
@@ -517,6 +581,8 @@ export function registerResearchRoutes(options: {
     (request, reply) => {
       const run = owned(request);
       if (!run) return reply.code(404).send(notFound);
+      if (!store.canExport(run) || documentsFor(run) === null)
+        return reply.code(409).send(unavailable);
       return {
         items: (["md", "html"] as const).map((format) => ({
           artifact_id: `research:${run.id}:${format}`,
@@ -555,8 +621,13 @@ export function registerResearchRoutes(options: {
     (request, reply) => {
       const run = store.get(request.params.id, identityFor(request).owner_id);
       if (!run) return reply.code(404).send(notFound);
+      reply.header("Cache-Control", "private, no-store");
+      if (!store.canExport(run)) return reply.code(409).send(unavailable);
+      const documents = documentsFor(run);
+      if (!documents) return reply.code(409).send(unavailable);
+      const evidence = documents.length ? compareDocuments(run, documents) : undefined;
       const isHtml = request.params.format === "html";
-      const body = isHtml ? researchHtml(run) : researchMarkdown(run);
+      const body = isHtml ? researchHtml(run, evidence) : researchMarkdown(run, evidence);
       const revision = `"${createHash("sha256").update(body).digest("hex")}"`;
       if (
         (request.query.version !== undefined && request.query.version !== run.updated_at) ||

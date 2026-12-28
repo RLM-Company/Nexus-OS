@@ -4,6 +4,7 @@ import { useStudioBrief } from "../studio-agent";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import styles from "./research-workspace.module.css";
+import { ProjectDocumentPicker, ProjectDocumentReport } from "./research-project-documents";
 import { ReportCanvas } from "../canvas-editor/report-canvas";
 import { ResearchComparison, type ResearchSourceSnapshot } from "./research-comparison";
 import { ResearchSourceRecheck, type SourceRecheckResult } from "./research-source-recheck";
@@ -51,6 +52,7 @@ type Run = {
   scope?: ResearchScope;
   search_queries?: string[];
   planned_queries?: string[];
+  project_documents?: ResearchRun["project_documents"];
   parent_run_id?: string;
   activity?: NonNullable<ResearchRun["activity"]>;
   excluded_source_ids?: string[];
@@ -276,6 +278,8 @@ export function ResearchWorkspaceContent({
   });
   const questionInput = useRef<HTMLTextAreaElement>(null);
   const [synthesize, setSynthesize] = useState(false);
+  const [pickerRevision, resetPicker] = useState(0);
+  const documentProject = refinement?.project_id ?? projectId;
   const [runs, setRuns] = useState<Run[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRun = useRef<string | null>(null);
@@ -284,6 +288,9 @@ export function ResearchWorkspaceContent({
   const pendingStart = useRef<{ payload: string; id: string } | null>(null);
   const startInFlight = useRef(false);
   const current = runs.find((run) => run.id === selected) ?? null;
+  const showProjectDocuments =
+    !!current?.project_documents?.length &&
+    ["completed", "paused", "failed", "cancelled"].includes(current.status);
   const reportId = current?.id;
   useEffect(() => {
     if (!reportId) return;
@@ -437,7 +444,12 @@ export function ResearchWorkspaceContent({
     )
       return;
     startInFlight.current = true;
+    const documentIds =
+      searchMode === "deep_research"
+        ? new FormData(event.currentTarget).getAll("project_document").map(String)
+        : [];
     const body = {
+      ...(documentIds.length ? { project_document_ids: documentIds } : {}),
       project_id: destination,
       question: question.trim(),
       synthesize,
@@ -482,6 +494,7 @@ export function ResearchWorkspaceContent({
       pendingStart.current = null;
       if (refinement) saveRefinementDraft(refinement.id, null);
       selectRun(run.id);
+      resetPicker((n) => n + 1);
       setQuestion("");
       setRefinement(null);
       setSynthesize(false);
@@ -628,10 +641,17 @@ export function ResearchWorkspaceContent({
                   Deep Search · несколько циклов
                 </option>
                 <option value="deep_research" disabled={!availability?.profiles}>
-                  Deep Research · расширенное исследование
+                  Deep Research · веб и файлы
                 </option>
               </select>
             </label>
+            {searchMode === "deep_research" && documentProject && (
+              <ProjectDocumentPicker
+                key={JSON.stringify([documentProject, refinement?.id, pickerRevision])}
+                projectId={documentProject}
+                busy={busy}
+              />
+            )}
             <label>
               Вопрос
               <textarea
@@ -978,7 +998,10 @@ export function ResearchWorkspaceContent({
           )}
           {current && (
             <>
-              <nav className="research-links" aria-label="Разделы отчёта">
+              <nav className={"research-links " + styles.reportLinks} aria-label="Разделы отчёта">
+                {showProjectDocuments && (
+                  <a href={"#research-" + current.id + "-documents"}>Документы</a>
+                )}
                 {[
                   "Краткий ответ по источникам",
                   "Подтверждающие фрагменты",
@@ -1143,6 +1166,13 @@ export function ResearchWorkspaceContent({
                     </section>
                   );
                 })()}
+              {showProjectDocuments && (
+                <ProjectDocumentReport
+                  key={current.id + ":" + current.updated_at}
+                  runId={current.id}
+                  version={current.updated_at}
+                />
+              )}
               {current.search_mode === "deep_research" && (
                 <ResearchStructuredReport run={current} runId={current.id} />
               )}
@@ -1311,47 +1341,55 @@ export function ResearchWorkspaceContent({
                     Удалить
                   </button>
                 )}
-                <a
-                  download
-                  href={`/api/v1/research/${current.id}/export/md?version=${encodeURIComponent(current.updated_at)}`}
-                >
-                  Markdown ↓
-                </a>
-                <a
-                  download
-                  href={`/api/v1/research/${current.id}/export/html?version=${encodeURIComponent(current.updated_at)}`}
-                >
-                  HTML ↓
-                </a>
-                {["completed", "failed", "cancelled", "paused"].includes(current.status) && (
-                  <ReportCanvas
-                    key={`${current.id}:${current.updated_at}`}
-                    projectId={current.project_id}
-                    title={current.question}
-                    label="Открыть отчёт в Canvas"
-                    loadContent={async (signal) => {
-                      const response = await fetch(
-                        `/api/v1/research/${encodeURIComponent(current.id)}/export/md`,
-                        {
-                          cache: "no-store",
-                          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-                          headers: { "X-Research-Updated-At": current.updated_at }
-                        }
-                      );
-                      if (response.status === 412)
-                        throw new Error(
-                          "Исследование изменилось. Обновите отчёт перед созданием копии."
-                        );
-                      if (!response.ok)
-                        throw new Error(
-                          "Не удалось получить отчёт. Исходное исследование сохранено."
-                        );
-                      if (!response.headers.get("content-type")?.startsWith("text/markdown"))
-                        throw new Error("Сервер вернул другой формат. Проверьте вход и повторите.");
-                      return response.text();
-                    }}
-                  />
+                {!current.project_documents?.length && (
+                  <>
+                    {" "}
+                    <a
+                      download
+                      href={`/api/v1/research/${current.id}/export/md?version=${encodeURIComponent(current.updated_at)}`}
+                    >
+                      Markdown ↓
+                    </a>
+                    <a
+                      download
+                      href={`/api/v1/research/${current.id}/export/html?version=${encodeURIComponent(current.updated_at)}`}
+                    >
+                      HTML ↓
+                    </a>
+                  </>
                 )}
+                {!current.project_documents?.length &&
+                  ["completed", "failed", "cancelled", "paused"].includes(current.status) && (
+                    <ReportCanvas
+                      key={`${current.id}:${current.updated_at}`}
+                      projectId={current.project_id}
+                      title={current.question}
+                      label="Открыть отчёт в Canvas"
+                      loadContent={async (signal) => {
+                        const response = await fetch(
+                          `/api/v1/research/${encodeURIComponent(current.id)}/export/md`,
+                          {
+                            cache: "no-store",
+                            signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+                            headers: { "X-Research-Updated-At": current.updated_at }
+                          }
+                        );
+                        if (response.status === 412)
+                          throw new Error(
+                            "Исследование изменилось. Обновите отчёт перед созданием копии."
+                          );
+                        if (!response.ok)
+                          throw new Error(
+                            "Не удалось получить отчёт. Исходное исследование сохранено."
+                          );
+                        if (!response.headers.get("content-type")?.startsWith("text/markdown"))
+                          throw new Error(
+                            "Сервер вернул другой формат. Проверьте вход и повторите."
+                          );
+                        return response.text();
+                      }}
+                    />
+                  )}
               </div>
               {current.activity && (
                 <p className={styles.muted} aria-label="Действия исследования">
@@ -1371,7 +1409,7 @@ export function ResearchWorkspaceContent({
                     ` · подготовлено страниц: ${current.activity.warp.prepared_pages} · кэш планирования: ${current.activity.warp.planning_cache_hits ?? 0} · пакетов со сниженным лимитом: ${current.activity.warp.throttled_batches ?? 0}`}
                 </p>
               )}
-              {current.status === "completed" && (
+              {current.status === "completed" && !current.project_documents?.length && (
                 <ResearchWorkSnapshot key={`${current.id}:${current.updated_at}`} run={current} />
               )}
               {current.error_code && <p className={styles.notice}>Причина: {current.error_code}</p>}
@@ -1387,6 +1425,7 @@ export function ResearchWorkspaceContent({
                         : "вызова модели пока не было"}
                 </p>
               )}
+
               {current.answer && (
                 <section>
                   <h3>Исследовательский ответ</h3>

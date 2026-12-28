@@ -314,6 +314,7 @@ import type {
 } from "@cosmora/db";
 import { QuotaExceededError } from "./account-settings/account-store.js";
 import { registerResearchRoutes } from "./research/research-routes.js";
+import { ResearchDocuments } from "./research/research-documents.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
@@ -1530,6 +1531,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     const coordinator = registerResearchRoutes({
       app,
       store: dependencies.researchStore,
+      ...(dependencies.documentLibrary && projectSourceStore
+        ? {
+            documents: new ResearchDocuments(dependencies.documentLibrary, (project, owner) =>
+              projectSourceStore.excludedDocumentFileIds(project, owner)
+            )
+          }
+        : {}),
       ...(dependencies.modelGateway ? { gateway: dependencies.modelGateway } : {}),
       ...(dependencies.manager ? { manager: dependencies.manager } : {}),
       ...(dependencies.researchBudget ? { ownerBudget: dependencies.researchBudget } : {}),

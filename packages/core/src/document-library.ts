@@ -130,7 +130,7 @@ export function chunkLibraryPages(
 export function rankLibraryChunks<T extends LibraryChunk>(
   chunks: readonly T[],
   query: string,
-  limit = LIBRARY_LIMITS.maxHits
+  limit: number = LIBRARY_LIMITS.maxHits
 ): Array<T & { score: number }> {
   const terms = libraryTerms(query);
   if (!terms.length) return [];
