@@ -31,6 +31,7 @@ test("custom connector import previews locally, requires review and saves a scop
   let writes = 0;
   let modeGrants = 0;
   let externalGrant = false;
+  let staleReview = false;
   let confirmations = 0;
   let submissions = 0;
   const grantGeneration = "f0000003-0000-4000-8000-000000000003";
@@ -88,6 +89,11 @@ test("custom connector import previews locally, requires review and saves a scop
       return route.fulfill({
         json: {
           proposal_id: proposal,
+          project_id: project,
+          project_title: staleReview ? "Старый проект" : "Проект CRM",
+          generation: staleReview ? "stale" : generation,
+          mode: "chat",
+          subject_id: "",
           connector_id: "crm",
           revision: 1,
           operation_id: draft.operations[0]!.id,
@@ -261,6 +267,17 @@ test("custom connector import previews locally, requires review and saves a scop
   const handoff = modes.getByRole("region", { name: "Подтверждённое исполнение предложения" });
   await handoff.getByRole("button", { name: "Проверить внешний план" }).click();
   const invoke = handoff.getByRole("button", { name: "Запросить подтверждение операции" });
+  await expect(invoke).toBeDisabled();
+  await handoff.getByLabel(/Проверил точный план/).check();
+  staleReview = true;
+  await modes.getByRole("button", { name: "Проверить предложение" }).click();
+  await expect(modes.getByText(/Разрешение изменилось/)).toBeVisible();
+  await expect(modes.getByText(/Старый проект/)).toHaveCount(0);
+  await expect(handoff).toHaveCount(0);
+  expect(confirmations).toBe(0);
+  staleReview = false;
+  await modes.getByRole("button", { name: "Проверить предложение" }).click();
+  await handoff.getByRole("button", { name: "Проверить внешний план" }).click();
   await expect(invoke).toBeDisabled();
   await handoff.getByLabel(/Проверил точный план/).check();
   await invoke.click();

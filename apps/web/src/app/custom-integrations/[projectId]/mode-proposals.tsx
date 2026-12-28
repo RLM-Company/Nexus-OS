@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./builder.module.css";
 import { ProposalHandoff, type Review } from "./execution";
+import { matchesReview, type ProposalEntry } from "./proposal-review";
 import { proposalCapacity, suggestActions } from "./operation-match";
 
-type Mode = "chat" | "project_chat" | "work" | "koscode" | "stars" | "automation";
+type Mode = ProposalEntry["mode"];
 type Saved = {
   revision: number;
   state: string;
@@ -24,17 +25,8 @@ type Grant = {
   operations: string[];
   available: boolean;
 };
-type Proposal = {
-  connector_id: string;
-  mode: Mode;
-  subject_id?: string;
-  generation: string;
-  proposal_id: string;
-  variant_count?: number;
-  operation_id: string;
-};
 type Subject = { mode: Mode; subject_id: string; status: string; label?: string };
-type Inventory = { grants: Grant[]; proposals: Proposal[]; execution_enabled: false };
+type Inventory = { grants: Grant[]; proposals: ProposalEntry[]; execution_enabled: false };
 const labels: Record<Mode, string> = {
   chat: "Chat",
   project_chat: "Чат проекта",
@@ -455,7 +447,8 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
             disabled={busy}
             onClick={() =>
               void run(async (signal) => {
-                const value = await request<NonNullable<typeof detail>["proposal"]>(
+                setDetail(null);
+                const value = await request<Review>(
                   path +
                     "/proposals/" +
                     encodeURIComponent(proposal.generation) +
@@ -464,6 +457,7 @@ export function ModeProposals({ projectId, saved }: { projectId: string; saved: 
                   signal
                 );
                 signal.throwIfAborted();
+                if (!matchesReview(projectId, proposal, value)) throw Error("CUSTOM_MODE_CHANGED");
                 setDetail({ generation: proposal.generation, proposal: value });
               })
             }

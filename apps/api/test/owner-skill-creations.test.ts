@@ -116,7 +116,10 @@ it("rejects known credentials in each portable field and refuses hidden grants w
       { name: "API_KEY=fixture-only" },
       { summary: "Авторизация Bearer example-fake" },
       { instructions: "client_secret=fixture-private-value" },
-      { instructions: "-----BEGIN PRIVATE KEY-----" },
+      // Generate only synthetic PEM headers at runtime. The source scanner must reject literal headers.
+      ...["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY"].map(
+        (label) => ({ instructions: `-----BEGIN ${label}-----` })
+      ),
       { instructions: "https://user:fixture@example.invalid" },
       { instructions: "api_\u200bkey: fixture" }
     ]) {

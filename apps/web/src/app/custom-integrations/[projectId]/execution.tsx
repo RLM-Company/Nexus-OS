@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import styles from "./builder.module.css";
 import { ProposalComparison, type RequestPlan, type Variant } from "./comparison";
+import { modeLabels, type ProposalEntry } from "./proposal-review";
 
 type ExactAuth =
   | { kind: "none" }
@@ -62,6 +63,11 @@ type Snapshot = {
   confirmation_id?: string;
 };
 export type Review = {
+  project_id: string;
+  project_title?: string;
+  generation: string;
+  mode: ProposalEntry["mode"];
+  subject_id: string;
   readback_operation_id?: string;
   readback?: Readback;
   snapshot?: Snapshot;
@@ -939,10 +945,42 @@ export function ProposalHandoff({
               ? "Два варианта изменения"
               : "Передать предложение на исполнение"}
       </h3>
+      <dl className={styles.provenance} aria-label="Источник предложения">
+        <dt>Проект</dt>
+        <dd>
+          <bdi>{proposal.project_title || projectId}</bdi>
+        </dd>
+        <dt>Инициатор</dt>
+        <dd>
+          {modeLabels[proposal.mode]}
+          {proposal.subject_id && (
+            <>
+              {" "}
+              · <bdi>{proposal.subject_id}</bdi>
+            </>
+          )}
+        </dd>
+        <dt>Сервис</dt>
+        <dd>
+          <bdi>{service ?? proposal.connector_id}</bdi>
+          {chosen && (
+            <>
+              {" "}
+              · <bdi>{new URL(chosen.url).hostname}</bdi>
+            </>
+          )}
+        </dd>
+      </dl>
       {account ? (
         <VerifiedAccount account={account} />
       ) : (
-        service && preview && <p>Аккаунт {service} не проверен.</p>
+        (preview || outcome) && (
+          <p>
+            {service
+              ? `Аккаунт ${service} не проверен.`
+              : "У этого подключения нет подтверждённого аккаунта."}
+          </p>
+        )
       )}
       {proposal.alternative_plan && proposal.plan && (
         <ProposalComparison

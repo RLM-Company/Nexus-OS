@@ -67,7 +67,6 @@ export class CustomConnectorHandoff {
 
   review(scope: CustomScope, generation: string, proposalId: string) {
     const { proposal, binding, assertRead } = this.current(scope, generation, proposalId);
-    if (!proposal.alternative_plan && !proposal.readback_operation_id) return proposal;
     try {
       assertRead();
     } catch {
@@ -362,15 +361,15 @@ export class CustomConnectorHandoff {
         reviewed_plan_sha256: reviewedDigest
       },
       guard,
-      variant || proposal.readback_operation_id
-        ? {
-            variant: variant ?? "single",
-            binding,
-            ...(creation?.parameter === "id"
-              ? { recordCreation: { numeric: creation.numeric } }
-              : { issueCreation: !!creation })
-          }
-        : undefined
+      // The decision belongs to this proposal even without a second variant or
+      // an approved GET. An execution receipt is not a readback of external state.
+      {
+        variant: variant ?? "single",
+        binding,
+        ...(creation?.parameter === "id"
+          ? { recordCreation: { numeric: creation.numeric } }
+          : { issueCreation: !!creation })
+      }
     );
   }
 }

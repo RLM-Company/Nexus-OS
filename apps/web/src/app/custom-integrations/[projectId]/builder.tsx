@@ -764,11 +764,7 @@ export function ConnectorBuilder({
         />
       )}
       <ModeProposals
-        key={
-          saved
-            ? saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state
-            : "none"
-        }
+        key={JSON.stringify([projectId, saved?.draft.connector_id, saved?.revision, saved?.state])}
         projectId={projectId}
         saved={saved}
       />

@@ -249,6 +249,20 @@ it.each([undefined, "primary", "alternative"] as const)(
             "/" +
             proposal;
           const url = path + "/execution-preview";
+          const detail = await server.inject({ method: "GET", url: path });
+          expect(detail.headers["cache-control"]).toContain("no-store");
+          expect(detail.json()).toMatchObject({
+            project_id: scope.projectId,
+            project_title: "Fixture",
+            generation: mode.generation,
+            mode: "stars",
+            subject_id: "work-123",
+            execution_authorized: false
+          });
+          expect(
+            (await server.inject({ method: "GET", url: path.replace("/fixture/", "/other/") }))
+              .statusCode
+          ).toBe(404);
           const payload = { grant_generation: grant.generation, variant };
           const post = { method: "POST" as const, headers, url, payload };
           expect((await server.inject(post)).statusCode).toBe(403);
@@ -300,9 +314,12 @@ it.each([undefined, "primary", "alternative"] as const)(
           new CustomConnectorExecution(grants, policy, () => false, effect),
           checkStars
         ).review(scope, mode.generation, proposal);
+      const choice = variant ?? "single";
+      expect(reopen()).toMatchObject({
+        decision: { variant: choice, status: "WAITING_CONFIRMATION" }
+      });
+      expect(JSON.stringify(reopen())).not.toContain("challenge_nonce");
       if (variant) {
-        expect(reopen()).toMatchObject({ decision: { variant, status: "WAITING_CONFIRMATION" } });
-        expect(JSON.stringify(reopen())).not.toContain("challenge_nonce");
         eligible = false;
         expect(() => reopen()).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
         expect(() => invoke()).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
@@ -337,9 +354,10 @@ it.each([undefined, "primary", "alternative"] as const)(
           decidedAt: new Date().toISOString()
         }).status
       ).toBe("APPROVED");
-      if (variant) expect(reopen()).toMatchObject({ decision: { variant, status: "READY" } });
+      expect(reopen()).toMatchObject({ decision: { variant: choice, status: "READY" } });
       const sent = await invoke();
-      if (variant) expect(reopen()).toMatchObject({ decision: { variant, status: "SUCCEEDED" } });
+      expect(reopen()).toMatchObject({ decision: { variant: choice, status: "SUCCEEDED" } });
+      expect(effect).toHaveBeenCalledTimes(1);
       expect(sent).toMatchObject({
         status: "EXECUTED",
         response_available: true,

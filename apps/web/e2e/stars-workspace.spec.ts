@@ -301,6 +301,8 @@ test("Stars shows integration proposals only for the selected verified WorkDAG a
     return route.fulfill({
       json: {
         ...report,
+        project_id: mission.project,
+        project_title: "Проект команды",
         revision: 1,
         execution_authorized: false,
         plan: variant(50),
@@ -317,6 +319,9 @@ test("Stars shows integration proposals only for the selected verified WorkDAG a
   await expect(cards).toHaveText(["Сравнить два варианта · report"]);
   expect(reads).toEqual([]);
   await cards.press("Enter");
+  await expect(detail.locator("dl", { hasText: "Инициатор" })).toContainText(
+    "Stars · " + report.subject_id
+  );
   await expect(detail.getByRole("row", { name: "total 50 80" })).toBeVisible();
   await detail.getByRole("radio", { name: "Вариант Б" }).check();
   await expect(detail.getByRole("button", { name: "Проверить внешний план" })).toBeEnabled();

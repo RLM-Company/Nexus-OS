@@ -169,10 +169,17 @@ export function registerCustomConnectorModeRoutes(
       const owned = scope(req, reply, req.params.projectId, false);
       if (!owned) return;
       try {
-        if (handoff) return handoff.review(owned, req.params.generation, req.params.proposalId);
-        const plan = store.review(owned, req.params.generation, req.params.proposalId);
-        if (plan.mode === "stars") throw Error("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
-        return plan;
+        const plan = (handoff ?? store).review(owned, req.params.generation, req.params.proposalId);
+        if (!handoff && plan.mode === "stars") throw Error("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+        // Display metadata stays outside the immutable proposal and Stars review digest.
+        const project = deps.projects?.getProject(owned.projectId, owned.ownerId);
+        if (!project) throw Error("CUSTOM_MODE_PROPOSAL_NOT_FOUND");
+        return {
+          ...plan,
+          project_id: owned.projectId,
+          project_title: project.title,
+          generation: req.params.generation
+        };
       } catch (value) {
         return error(reply, value);
       }

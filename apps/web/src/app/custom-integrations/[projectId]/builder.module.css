@@ -163,6 +163,20 @@
   margin-top: 0.65rem;
   border-color: color-mix(in srgb, currentColor 22%, transparent);
 }
+.provenance {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 0.85rem;
+  margin: 0;
+  line-height: 1.45;
+}
+.provenance dt {
+  font-weight: 500;
+}
+.provenance dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .comparison {
   width: 100%;
   table-layout: fixed;

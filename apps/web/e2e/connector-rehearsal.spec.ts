@@ -19,6 +19,90 @@ async function createChat(page: Page, request: APIRequestContext, message: strin
   return { project, first };
 }
 
+test("a single POST without readback recovers a lost reply and never replays on reload", async ({
+  page,
+  request
+}) => {
+  const { project, first } = await createChat(page, request, "Создай контакт после проверки");
+  const base = "/api/v1/projects/" + project + "/integrations/custom";
+  const entry = {
+    connector_id: "crm",
+    mode: "chat",
+    subject_id: "",
+    proposal_id: first.run_id,
+    generation: randomUUID(),
+    operation_id: "add-contact",
+    variant_count: 1
+  };
+  const detail = base + "-mode/proposals/" + entry.generation + "/" + entry.proposal_id;
+  const plan = { method: "POST", url: "https://api.example.com/contacts" };
+  const grant = randomUUID();
+  const digest = "d".repeat(64);
+  let stale = true;
+  let attempts = 0;
+  let writes = 0;
+  await page.route("**" + base + "**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const send = (json: object) => route.fulfill({ json });
+    if (path === base + "-mode") return send({ grants: [], proposals: [entry] });
+    if (path === detail)
+      return send({
+        ...entry,
+        project_id: stale ? "another-project" : project,
+        project_title: stale ? "Чужой проект" : "Проект CRM",
+        revision: 1,
+        execution_authorized: false,
+        plan,
+        ...(writes ? { decision: { variant: "single", status: "SUCCEEDED" } } : {})
+      });
+    if (path === base + "/crm/grant")
+      return send({ grant: { generation: grant, revision: 1, operations: [entry.operation_id] } });
+    if (path === detail + "/execution-preview")
+      return send({
+        request_id: entry.proposal_id,
+        grant_generation: grant,
+        proposal_generation: entry.generation,
+        reviewed_plan_sha256: digest,
+        plan
+      });
+    if (path === detail + "/execute") {
+      attempts++;
+      expect(req.postDataJSON()).toEqual({ grant_generation: grant, reviewed_plan_sha256: digest });
+      if (attempts === 1) return send({ status: "WAITING_CONFIRMATION", confirmation_id: "one" });
+      writes++;
+      return route.abort("failed");
+    }
+    throw Error("Unexpected request " + path);
+  });
+  const open = page.getByText("Проверить предложение · crm", { exact: true });
+  const panel = page.getByRole("region", { name: "Подтверждённое исполнение предложения" });
+  await page.goto("/?chat=" + first.chat.id);
+  await open.click();
+  await expect(page.getByText(/Предложение недоступно/)).toBeVisible();
+  await expect(page.getByText(/Чужой проект/)).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  stale = false;
+  await page.reload();
+  await open.click();
+  await expect(panel.getByText("Проект CRM")).toBeVisible();
+  const prepare = panel.getByRole("button", { name: "Проверить внешний план" });
+  await prepare.click();
+  const consent = panel.getByLabel(/Проверил точный план/);
+  await consent.check();
+  await panel.getByRole("button", { name: "Запросить подтверждение операции" }).click();
+  await expect(panel.getByText(/Ожидается подтверждение/)).toBeVisible();
+  await consent.check();
+  await panel.getByRole("button", { name: "Продолжить после подтверждения" }).click();
+  await expect(panel.getByText(/Не создавайте новое предложение/)).toBeVisible();
+  await page.reload();
+  await open.click();
+  await expect(panel.getByText(/Запрос уже отправлен/)).toBeVisible();
+  await expect(prepare).toBeDisabled();
+  await expect(consent).toHaveCount(0);
+  expect({ attempts, writes }).toEqual({ attempts: 2, writes: 1 });
+});
+
 for (const guarded of [false, true])
   test(
     guarded
@@ -76,6 +160,8 @@ for (const guarded of [false, true])
           return route.fulfill({
             json: {
               ...entry,
+              project_id: project,
+              project_title: guarded ? "Поставки-" + "А".repeat(145) : "Тестовый проект",
               revision: 1,
               execution_authorized: false,
               readback_operation_id: "get-order",
@@ -207,6 +293,12 @@ for (const guarded of [false, true])
       expect(opens).toBe(0);
       await open.click();
       const panel = page.getByRole("region", { name: "Подтверждённое исполнение предложения" });
+      const origin = panel.locator("dl", { hasText: "Инициатор" });
+      await expect(origin).toContainText(
+        guarded ? "Поставки-" + "А".repeat(145) : "Тестовый проект"
+      );
+      await expect(origin).toContainText("Чат Kosmora");
+      await expect(origin).toContainText("api.example.com");
       await expect(panel.getByRole("row", { name: "quantity 5 8" })).toBeVisible();
       const a = panel.getByRole("radio", { name: "Вариант А" }),
         b = panel.getByRole("radio", { name: "Вариант Б" });
@@ -221,11 +313,20 @@ for (const guarded of [false, true])
       await expect
         .poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth))
         .toBeLessThanOrEqual(1);
-      if (!guarded && process.env.KOSMORA_CAPTURE_FILE)
+      // Exercise the real composer overlap before using a taller viewport to capture the entire card.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await prepare.click({ trial: true });
+      expect(previews).toBe(0);
+      if (!guarded && process.env.KOSMORA_CAPTURE_FILE) {
+        await page.setViewportSize({ width: 390, height: 1580 });
+        await panel.evaluate((element) =>
+          element.scrollIntoView({ block: "start", behavior: "instant" })
+        );
         await panel.screenshot({
           path: process.env.KOSMORA_CAPTURE_FILE.replace(/\.png$/u, "-narrow.png"),
           animations: "disabled"
         });
+      }
       await page.setViewportSize({ width: 1440, height: 1100 });
       await prepare.click();
       await consent.check();
@@ -416,6 +517,8 @@ for (const [provider, method] of [
         if (path === detail)
           return send({
             ...entry,
+            project_id: project,
+            project_title: "Тестовый проект",
             revision: 1,
             execution_authorized: false,
             readback_operation_id: "read-issue",

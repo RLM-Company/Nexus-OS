@@ -1,18 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { ProposalHandoff, type Review } from "./execution";
+import { matchesReview, type ProposalEntry } from "./proposal-review";
 import styles from "./builder.module.css";
 
 type Mode = "chat" | "project_chat" | "stars";
-type Entry = {
-  mode: Mode;
-  subject_id: string;
-  generation: string;
-  proposal_id: string;
-  connector_id: string;
-  operation_id: string;
-  variant_count?: number;
-};
+type Entry = ProposalEntry & { mode: Mode; subject_id: string };
 const base = (project: string) =>
   "/api/v1/projects/" + encodeURIComponent(project) + "/integrations/custom-mode";
 
@@ -68,7 +61,7 @@ function ProposalCard({ project, entry }: { project: string; entry: Entry }) {
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    void read<Review & { mode: Mode; subject_id: string }>(
+    void read<Review>(
       base(project) +
         "/proposals/" +
         encodeURIComponent(entry.generation) +
@@ -77,17 +70,7 @@ function ProposalCard({ project, entry }: { project: string; entry: Entry }) {
       controller.signal
     )
       .then((value) => {
-        if (
-          value.proposal_id !== entry.proposal_id ||
-          value.mode !== entry.mode ||
-          value.connector_id !== entry.connector_id ||
-          value.operation_id !== entry.operation_id ||
-          value.subject_id !== entry.subject_id ||
-          value.execution_authorized !== false ||
-          !value.plan ||
-          (entry.variant_count === 2) !== Boolean(value.alternative_plan)
-        )
-          throw Error("PROPOSAL_CHANGED");
+        if (!matchesReview(project, entry, value)) throw Error("PROPOSAL_CHANGED");
         if (!controller.signal.aborted) setDetail(value);
       })
       .catch(() => {

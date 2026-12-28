@@ -49,6 +49,18 @@ test("new non-ignored source containing a key fails without printing the key", (
     assert.ok(!result.stderr.includes(fixtureKey));
   }));
 
+test("a PEM header in a test file still blocks delivery without printing the header", () =>
+  repository(({ directory, git, scan }) => {
+    const header = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+    writeFileSync(join(directory, "fixture.test.ts"), JSON.stringify(header));
+    git("add", "fixture.test.ts");
+    writeFileSync(join(directory, "fixture.test.ts"), "export {};");
+    const result = scan();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /fixture\.test\.ts \(staged\): private key/);
+    assert.ok(!result.stderr.includes(header));
+  }));
+
 test("force-adding an ignored environment file still fails", () =>
   repository(({ directory, git, scan }) => {
     writeFileSync(join(directory, ".env"), `MODEL_API_KEY=${fixtureKey}\n`);
