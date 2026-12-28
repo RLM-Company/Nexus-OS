@@ -12,6 +12,7 @@ export function CodePatchEditor(props: {
   initialDiff: string;
   draftDiff?: string | undefined;
   disabled: boolean;
+  readOnly?: boolean;
   isCurrent: () => boolean;
   onDirty: () => Promise<void>;
   onDraftChange?: (draft: string | null) => void;
@@ -74,7 +75,8 @@ export function CodePatchEditor(props: {
           rows={10}
           spellCheck={false}
           value={text}
-          disabled={props.disabled || busy}
+          readOnly={props.readOnly}
+          disabled={!props.readOnly && (props.disabled || busy)}
           onChange={(e) => {
             version.current++;
             setText(e.target.value);

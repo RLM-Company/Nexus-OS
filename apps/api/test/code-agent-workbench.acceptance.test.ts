@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -624,13 +625,13 @@ describe("OC5 Koscode workbench local acceptance", () => {
       if (browserFixture) {
         const fixture = await f.listen();
         const code = await new Promise<number | null>((resolve, reject) => {
+          // Invoke the web workspace's own CLI without a shell or a Windows .cmd shim.
+          const web = new URL("../../web/", import.meta.url);
+          const cli = createRequire(new URL("package.json", web)).resolve("@playwright/test/cli");
           const child = spawn(
-            "pnpm",
+            process.execPath,
             [
-              "--filter",
-              "@cosmora/web",
-              "exec",
-              "playwright",
+              cli,
               "test",
               "-c",
               "playwright.code-agent.config.ts",
@@ -638,7 +639,7 @@ describe("OC5 Koscode workbench local acceptance", () => {
               "replays the real temporary Git fixture from Koscode"
             ],
             {
-              cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+              cwd: fileURLToPath(web),
               stdio: "inherit",
               env: { ...process.env, KOSCODE_UI_FIXTURE: fixture, KOSCODE_UI_PROJECT: f.project }
             }
@@ -741,6 +742,11 @@ describe("OC5 Koscode workbench local acceptance", () => {
       });
       const opened = await f.wait(imported.id, "proposed");
       expect(opened.base_sha).toBe(baseSha);
+      expect(imported.editor_scope).toMatch(/^[a-f0-9]{64}$/u);
+      const restored = await f.view(imported.id);
+      expect(restored.editor_scope).toBe(imported.editor_scope);
+      expect(restored).not.toHaveProperty("owner_id");
+      expect(restored).not.toHaveProperty("actor_id");
       expect(opened.issue_context).toEqual(issue);
       expect(opened.snapshot.map(({ path }) => path).sort()).toEqual([
         "src/add.mjs",
