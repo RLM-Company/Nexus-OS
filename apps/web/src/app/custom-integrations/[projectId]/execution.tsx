@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import styles from "./builder.module.css";
 import { ProposalComparison, type RequestPlan, type Variant } from "./comparison";
@@ -70,6 +70,7 @@ export type Review = {
   subject_id: string;
   readback_operation_id?: string;
   readback?: Readback;
+  conflict_check?: Readback;
   snapshot?: Snapshot;
   decision?: {
     account?: Account;
@@ -99,6 +100,7 @@ export type Review = {
 type Preview = {
   account?: Account;
   snapshot?: boolean;
+  conflict_check?: boolean;
   protected_write?: boolean;
   variant?: Variant | "single";
   plan: RequestPlan;
@@ -192,6 +194,14 @@ async function api<T>(url: string, signal: AbortSignal, data?: unknown): Promise
           body: JSON.stringify(data)
         })
   });
+  if (response.status === 409) {
+    // Surface only known retry conditions. Never display a remote error body.
+    const details = (await response.json().catch(() => null)) as {
+      error?: { code?: unknown };
+    } | null;
+    const code = details?.error?.code;
+    if (code === "CUSTOM_CONCURRENCY_LIMIT" || code === "CUSTOM_GRANT_LIMIT") throw Error(code);
+  }
   if (!response.ok) throw Error(String(response.status));
   return (await response.json()) as T;
 }
@@ -624,6 +634,52 @@ export function ConnectorGrant({
   );
 }
 
+// Scoped to the accepted manager step in Stars. Other inboxes offer copy only.
+export const ConflictDraftContext = createContext<((text: string) => void) | null>(null);
+
+function ConflictHandoff({
+  proposalId,
+  variant,
+  different,
+  missing
+}: {
+  proposalId: string;
+  variant: Variant | null;
+  different: number;
+  missing: number;
+}) {
+  const draft = useContext(ConflictDraftContext);
+  const [message, setMessage] = useState("");
+  const choice = variant ? (variant === "alternative" ? " (вариант Б)" : " (вариант А)") : "";
+  // Do not turn untrusted service data or field names into agent instructions.
+  const text = `Пересмотри предложение ${proposalId}${choice}. Сервис отклонил запись из-за смены версии. Расхождений — ${different}, отсутствующих полей — ${missing}. Проверь свежие данные, сохрани чужие изменения и подготовь отдельное предложение с проверкой версии. Передай его владельцу для подтверждения. Не повторяй прежнюю команду.`;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage("Поручение скопировано. Вставьте его в новую задачу.");
+    } catch {
+      setMessage("Выделите и скопируйте текст вручную.");
+    }
+  }
+  return (
+    <details>
+      <summary>Текст для нового поручения</summary>
+      <p className={styles.target}>{text}</p>
+      <div className={styles.choices}>
+        <button type="button" onClick={() => void copy()}>
+          Скопировать поручение
+        </button>
+        {draft && (
+          <button type="button" onClick={() => draft(text)}>
+            В черновик Koswork
+          </button>
+        )}
+      </div>
+      <small role="status">{message || "Автоматически ничего не отправляется."}</small>
+    </details>
+  );
+}
+
 function CurrentValues({
   before,
   plan
@@ -680,11 +736,17 @@ export function ProposalHandoff({
   const [readPlan, setReadPlan] = useState<Preview | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(proposal.snapshot ?? null);
   const [snapshotPlan, setSnapshotPlan] = useState<Preview | null>(null);
-  const [readResult, setReadResult] = useState<Readback | null>(proposal.readback ?? null);
+  const [readResult, setReadResult] = useState<Readback | null>(
+    (proposal.decision?.status === "VERSION_CONFLICT"
+      ? proposal.conflict_check
+      : proposal.readback) ?? null
+  );
   const [locked, setLocked] = useState(Boolean(proposal.decision));
   const selection = variant ? { variant } : {};
   const [preview, setPreview] = useState<Preview | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(proposal.decision ?? null);
+  const versionConflict = outcome?.status === "VERSION_CONFLICT";
+  const checkPath = path + (versionConflict ? "/conflict" : "/readback");
   const chosen = variant === "alternative" ? proposal.alternative_plan : proposal.plan;
   const service = chosen?.url.startsWith("https://api.github.com/repos/")
     ? "GitHub"
@@ -866,8 +928,33 @@ export function ProposalHandoff({
     });
   }
 
-  function prepareReadback() {
+  // Handle failures the same way before and after the read is approved.
+  // Busy requests never reached the service. Keep the approved plan for manual continuation.
+  function runRead(action: (signal: AbortSignal) => Promise<void>) {
     void run(async (signal) => {
+      try {
+        await action(signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        const code = error instanceof Error ? error.message : "";
+        if (code === "CUSTOM_CONCURRENCY_LIMIT") {
+          setNotice(
+            "Слишком много одновременных запросов. Продолжите сверку, когда один из них завершится."
+          );
+          return;
+        }
+        setReadPlan(null);
+        if (code === "CUSTOM_GRANT_LIMIT") {
+          setReadResult({ status: "LIMIT" });
+          return;
+        }
+        const changed = ["401", "403", "404", "409"].includes(code);
+        setReadResult({ status: changed ? "REVIEW_CHANGED" : "FAILED" });
+      }
+    });
+  }
+  function prepareReadback() {
+    runRead(async (signal) => {
       const { grant } = await api<Status>(grantPath, signal);
       if (
         !grant ||
@@ -879,14 +966,16 @@ export function ProposalHandoff({
         return;
       }
       if (grant.calls_admitted >= grant.max_calls) {
-        setNotice("Лимит запросов подключения исчерпан. Сверка не запущена.");
+        setReadPlan(null);
+        setReadResult({ status: "LIMIT" });
         return;
       }
-      const next = await api<Preview>(path + "/readback-preview", signal, {
+      const next = await api<Preview>(checkPath + "-preview", signal, {
         grant_generation: grant.generation
       });
       signal.throwIfAborted();
       if (
+        !!next.conflict_check !== versionConflict ||
         next.plan.method !== "GET" ||
         next.plan.body !== undefined ||
         !readUrl ||
@@ -904,12 +993,12 @@ export function ProposalHandoff({
     });
   }
   function checkRecord() {
-    if (!readPlan) return;
-    void run(async (signal) => {
-      const checked = await api<Readback>(path + "/readback", signal, {
+    if (!readPlan || !!readPlan.conflict_check !== versionConflict) return;
+    runRead(async (signal) => {
+      const checked = await api<Readback>(checkPath, signal, {
         grant_generation: readPlan.grant_generation,
         reviewed_plan_sha256: readPlan.reviewed_plan_sha256
-      }).catch(() => ({ status: "FAILED" }));
+      });
       signal.throwIfAborted();
       setReadResult(checked);
     });
@@ -920,9 +1009,11 @@ export function ProposalHandoff({
   const canCheck =
     proposal.readback_operation_id &&
     readUrl &&
-    ["SUCCEEDED", "EXECUTED", "RECOVERY_REQUIRED", "FAILED", "RESERVED"].includes(
-      outcome?.status ?? ""
-    );
+    (versionConflict
+      ? chosen?.method === "PUT" || chosen?.method === "PATCH"
+      : ["SUCCEEDED", "EXECUTED", "RECOVERY_REQUIRED", "FAILED", "RESERVED"].includes(
+          outcome?.status ?? ""
+        ));
   const comparison = outcome?.response_comparison;
   const needsVersion = !!snapshot && !snapshot.version_available;
   const canProtect = proposal.readback_operation_id && chosen?.method !== "POST";
@@ -934,17 +1025,18 @@ export function ProposalHandoff({
     !readUrl &&
     ["SUCCEEDED", "EXECUTED"].includes(outcome?.status ?? "");
   const showResult = showIssue || showRecord || noRecord;
-  const versionConflict = outcome?.status === "VERSION_CONFLICT";
   return (
     <section className={styles.panel} aria-label="Подтверждённое исполнение предложения">
       <h3>
-        {showRecord || noRecord
-          ? "Результат операции"
-          : showIssue
-            ? "Результат операции в " + issue.provider
-            : proposal.alternative_plan
-              ? "Два варианта изменения"
-              : "Передать предложение на исполнение"}
+        {versionConflict
+          ? "Конфликт версий"
+          : showRecord || noRecord
+            ? "Результат операции"
+            : showIssue
+              ? "Результат операции в " + issue.provider
+              : proposal.alternative_plan
+                ? "Два варианта изменения"
+                : "Передать предложение на исполнение"}
       </h3>
       <dl className={styles.provenance} aria-label="Источник предложения">
         <dt>Проект</dt>
@@ -988,7 +1080,8 @@ export function ProposalHandoff({
           first={proposal.plan}
           second={proposal.alternative_plan}
           selected={variant}
-          disabled={busy || locked}
+          disabled={busy}
+          locked={locked}
           onSelect={(choice) => {
             setVariant(choice);
             setPreview(null);
@@ -998,6 +1091,7 @@ export function ProposalHandoff({
         />
       )}
       {!showResult &&
+        !versionConflict &&
         (proposal.alternative_plan ? (
           <p>Для отправки нужен доступ к этой операции и подтверждение владельца.</p>
         ) : (
@@ -1080,11 +1174,11 @@ export function ProposalHandoff({
       )}
       {versionConflict && (
         <p role="alert">
-          Версия изменилась. Сервис отклонил запись. Сверьте актуальные данные и подготовьте новое
-          предложение.
+          Версия изменилась. Сервис отклонил запись. Повторной отправки не будет.
+          {!canCheck && " Проверьте данные в сервисе вручную."}
         </p>
       )}
-      {!showResult && (
+      {!showResult && !versionConflict && (
         <button
           type="button"
           disabled={
@@ -1204,7 +1298,11 @@ export function ProposalHandoff({
           {!readPlan &&
             (!readResult || ["READY", "WAITING_CONFIRMATION"].includes(readResult.status)) && (
               <button type="button" disabled={busy} onClick={prepareReadback}>
-                {readResult ? "Открыть план чтения" : "Сверить сохранённые поля"}
+                {readResult
+                  ? "Открыть план чтения"
+                  : versionConflict
+                    ? "Сверить актуальные поля"
+                    : "Сверить сохранённые поля"}
               </button>
             )}
           {readPlan && (
@@ -1247,9 +1345,13 @@ export function ProposalHandoff({
               <strong>
                 {
                   {
-                    matching: "Все поля совпадают с записью в сервисе",
+                    matching: versionConflict
+                      ? "На момент сверки поля уже совпадали с предложением. Отклонённая запись не применялась."
+                      : "Все поля совпадают с записью в сервисе",
                     different: "Значения в сервисе отличаются",
-                    partial: "Запись подтверждена частично",
+                    partial: versionConflict
+                      ? "Сервис вернул только часть полей для сравнения"
+                      : "Запись подтверждена частично",
                     unavailable: readSummary.identity_unconfirmed
                       ? "Не удалось подтвердить ID записи. Поля не сравнивались."
                       : "Сервис не вернул данные для сравнения"
@@ -1272,9 +1374,30 @@ export function ProposalHandoff({
           ) : (
             readResult &&
             !["READY", "WAITING_CONFIRMATION"].includes(readResult.status) && (
-              <p role="status">Не удалось прочитать запись. Изменение повторно не отправлено.</p>
+              <p role="status">
+                {readResult.status === "REVIEW_CHANGED"
+                  ? "Состояние операции или доступ изменились. Закройте и заново откройте предложение. Повторной записи не было."
+                  : readResult.status === "LIMIT"
+                    ? "Лимит запросов подключения исчерпан. Сверка не запущена."
+                    : "Не удалось прочитать запись. Изменение повторно не отправлено."}
+              </p>
             )
           )}
+          {versionConflict &&
+            readResult?.status === "EXECUTED" &&
+            readSummary &&
+            /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(proposal.proposal_id) &&
+            [readSummary.different, readSummary.missing].every(
+              (count) => Number.isSafeInteger(count) && count >= 0
+            ) &&
+            (readSummary.state === "different" || readSummary.state === "partial") && (
+              <ConflictHandoff
+                proposalId={proposal.proposal_id}
+                variant={variant}
+                different={readSummary.different}
+                missing={readSummary.missing}
+              />
+            )}
           {retryRead && (
             <button type="button" disabled={busy} onClick={prepareReadback}>
               Повторить только чтение

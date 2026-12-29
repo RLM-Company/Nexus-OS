@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import styles from "./stars.module.css";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ConflictDraftContext } from "../custom-integrations/[projectId]/execution";
 import { VoiceComposer } from "../voice/voice-composer";
 import { StarsStepDetails } from "./stars-step-details";
 import { StarsNodeMessages, type StarsNodeMessage } from "./stars-node-messages";
@@ -114,6 +115,7 @@ export function StarsExecution<Mission extends MissionExecution>({
   const [repair, setRepair] = useState(false);
   const limit = 3 * (1 + steps.length + Number(repair));
   const [nextGoal, setNextGoal] = useState("");
+  const nextGoalField = useRef<HTMLTextAreaElement>(null);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const runtime = mission.execution_status;
@@ -341,6 +343,27 @@ export function StarsExecution<Mission extends MissionExecution>({
       ? `/api/v1/projects/${project}/work-dags/${graph}/results.zip`
       : missionPath + "/project-results.zip";
     const node = runtime.nodes.find((item) => item.id === selected);
+    // Only the accepted manager's files are attached by continueWork.
+    // Never mix the text with a draft, extra steps or an existing repair setting.
+    const canDraftConflict =
+      isOwner &&
+      status === "completed" &&
+      mission.execution?.project_id === projectId &&
+      mission.execution.graph_id === graphId &&
+      mission.execution.manager_node_id === node?.id &&
+      mission.execution_acceptance?.graph_version === version &&
+      !mission.work_continuation &&
+      !pending &&
+      !nextGoal &&
+      !steps.length &&
+      !repair;
+    const draftConflict = (text: string) => {
+      const field = nextGoalField.current;
+      if (!canDraftConflict || !field || field.value) return;
+      setNextGoal(text);
+      field.focus();
+      setNotice("Поручение добавлено в черновик. Проверьте текст перед запуском.");
+    };
     const failedWorkers = runtime.nodes.filter((item) => item.status === "failed");
     const rejected = failedWorkers[0];
     const replaced = (item: (typeof runtime.nodes)[number]) =>
@@ -426,13 +449,15 @@ export function StarsExecution<Mission extends MissionExecution>({
               {node && (
                 <>
                   {isOwner ? (
-                    <StarsStepDetails
-                      key={node.id}
-                      project={projectId}
-                      graph={graphId}
-                      nodeId={node.id}
-                      version={version}
-                    />
+                    <ConflictDraftContext.Provider value={canDraftConflict ? draftConflict : null}>
+                      <StarsStepDetails
+                        key={node.id}
+                        project={projectId}
+                        graph={graphId}
+                        nodeId={node.id}
+                        version={version}
+                      />
+                    </ConflictDraftContext.Provider>
                   ) : (
                     <>
                       <p>{node.goal}</p>
@@ -630,6 +655,7 @@ export function StarsExecution<Mission extends MissionExecution>({
                         <label>
                           Следующее поручение
                           <textarea
+                            ref={nextGoalField}
                             rows={3}
                             maxLength={4000}
                             value={nextGoal}

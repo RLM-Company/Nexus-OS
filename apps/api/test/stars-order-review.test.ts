@@ -680,12 +680,12 @@ it.each(["on_hold", "ready"] as const)(
       operations: draft.operations.map((op) => op.id),
       credential: null,
       lifetime_seconds: 600,
-      max_calls: 5
+      max_calls: 6
     }).grant!;
     const journal: string[] = [];
     let version = 1,
       status = "received";
-    const open = () =>
+    const open = (allowRead = true) =>
       new CustomConnectorHandoff(
         customModes,
         new CustomConnectorExecution(
@@ -713,7 +713,10 @@ it.each(["on_hold", "ready"] as const)(
             return { status: 200, body: { id: example.order_id, status } };
           }
         ),
-        guardProposal
+        (...args) => {
+          guardProposal(...args);
+          if (!allowRead && args[3].method === "GET") throw Error("READ_NOT_GRANTED");
+        }
       );
     const bridge = open();
     const { approve, approvals } = orderApprovals(policy);
@@ -766,6 +769,48 @@ it.each(["on_hold", "ready"] as const)(
     expect(new Set(approvals).size).toBe(5);
     expect(journal).toEqual(['GET "v1"', 'GET "v1"', 'PATCH "v1"', 'PATCH "v1"', 'GET "v2"']);
     expect(grants.status(scope, "orders").grant?.calls_admitted).toBe(5);
+    expect(() => reopened.previewReadback(...a.key, "conflict")).toThrow(
+      "CUSTOM_READBACK_NOT_READY"
+    );
+    const fresh = reopened.previewReadback(...b.key, "conflict");
+    const compare = (digest = fresh.reviewed_plan_sha256) =>
+      open().verify(...b.key, digest, () => {}, "conflict");
+    expect(() => compare(snapshot.reviewed_plan_sha256)).toThrow("CUSTOM_PLAN_CHANGED");
+    approve(await compare());
+    expect(journal).toHaveLength(5);
+    const difference = await compare();
+    expect(difference).toMatchObject({
+      status: "EXECUTED",
+      response_comparison: { state: "different", different: ["status"] }
+    });
+    expect(JSON.stringify(difference)).not.toContain("private-shop-note");
+    expect(await compare()).toMatchObject({ status: "EXECUTED", replayed: true });
+    expect(await b.submit(open())).toMatchObject({ status: "VERSION_CONFLICT", replayed: true });
+    const restored = open().review(scope, b.key[1], b.key[2]);
+    expect(restored).toMatchObject({
+      decision: { status: "VERSION_CONFLICT" },
+      conflict_check: { response_comparison: { different: ["status"] } }
+    });
+    expect(restored).not.toHaveProperty("readback");
+    const restricted = open(false);
+    const hidden = restricted.review(scope, b.key[1], b.key[2]);
+    expect(hidden).toMatchObject({ decision: { status: "VERSION_CONFLICT" } });
+    for (const field of ["snapshot", "readback_operation_id", "readback", "conflict_check"])
+      expect(hidden).not.toHaveProperty(field);
+    expect(() => restricted.previewReadback(...b.key, "conflict")).toThrow("READ_NOT_GRANTED");
+    expect(() =>
+      restricted.verify(...b.key, fresh.reviewed_plan_sha256, () => {}, "conflict")
+    ).toThrow("READ_NOT_GRANTED");
+    expect(new Set(approvals).size).toBe(6);
+    expect(journal).toEqual([
+      'GET "v1"',
+      'GET "v1"',
+      'PATCH "v1"',
+      'PATCH "v1"',
+      'GET "v2"',
+      'GET "v2"'
+    ]);
+    expect(grants.status(scope, "orders").grant?.calls_admitted).toBe(6);
     expect({ version, status }).toEqual({ version: 2, status: winner });
     const proof = process.env.KOSMORA_ORDER_PROOF_DIR;
     if (proof) {
@@ -788,6 +833,8 @@ it.each(["on_hold", "ready"] as const)(
             final_version: version,
             final_status: status,
             conflict: refused.status,
+            conflict_check:
+              "response_comparison" in difference ? difference.response_comparison : undefined,
             readback:
               "response_comparison" in result ? result.response_comparison?.state : undefined
           },

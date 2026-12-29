@@ -188,7 +188,7 @@ export function registerCustomConnectorModeRoutes(
   type ProposalParams = Params & { generation: string; proposalId: string };
   const proposalParams = Type.Object({ projectId, generation: uuid, proposalId: uuid });
   const sha = Type.String({ pattern: "^[a-f0-9]{64}$" });
-  for (const stage of ["snapshot", "readback"] as const) {
+  for (const stage of ["snapshot", "readback", "conflict"] as const) {
     app.post<{ Params: ProposalParams; Body: { grant_generation: string } }>(
       path + "/proposals/:generation/:proposalId/" + stage + "-preview",
       {
@@ -203,12 +203,15 @@ export function registerCustomConnectorModeRoutes(
         if (!owned) return;
         if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
         try {
-          return handoff[stage === "snapshot" ? "previewSnapshot" : "previewReadback"](
+          const args = [
             owned,
             req.params.generation,
             req.params.proposalId,
             req.body.grant_generation
-          );
+          ] as const;
+          return stage === "snapshot"
+            ? handoff.previewSnapshot(...args)
+            : handoff.previewReadback(...args, stage);
         } catch (value) {
           return error(reply, value);
         }
@@ -234,14 +237,17 @@ export function registerCustomConnectorModeRoutes(
         if (!owned) return;
         if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
         try {
-          return await handoff[stage === "snapshot" ? "snapshot" : "verify"](
+          const args = [
             owned,
             req.params.generation,
             req.params.proposalId,
             req.body.grant_generation,
             req.body.reviewed_plan_sha256,
             () => deps.assertSessionCurrent?.(req)
-          );
+          ] as const;
+          return await (stage === "snapshot"
+            ? handoff.snapshot(...args)
+            : handoff.verify(...args, stage));
         } catch (value) {
           return error(reply, value);
         }

@@ -19,12 +19,14 @@ export function ProposalComparison({
   first,
   second,
   selected,
+  locked,
   disabled,
   onSelect
 }: {
   first: RequestPlan;
   second: RequestPlan;
   selected: Variant | null;
+  locked: boolean;
   disabled: boolean;
   onSelect: (choice: Variant) => void;
 }) {
@@ -44,8 +46,12 @@ export function ProposalComparison({
   const format = (values: Record<string, unknown>, key: string) =>
     Object.hasOwn(values, key) ? JSON.stringify(values[key]) : "Не передаётся";
   return (
-    <fieldset className={styles.form} disabled={disabled}>
-      <legend>Сравните изменения и выберите один вариант</legend>
+    <fieldset className={styles.form} disabled={disabled || locked}>
+      <legend>
+        {locked && selected
+          ? "Зафиксирован вариант " + (selected === "primary" ? "А" : "Б")
+          : "Сравните изменения и выберите один вариант"}
+      </legend>
       <code className={styles.target}>
         {first.method} {first.url}
       </code>
@@ -85,10 +91,12 @@ export function ProposalComparison({
           </label>
         ))}
       </div>
-      <small>
-        Выбор ничего не отправляет. После запроса подтверждения сменить вариант в этом поручении
-        нельзя.
-      </small>
+      {!locked && (
+        <small>
+          Выбор ничего не отправляет. После запроса подтверждения сменить вариант в этом поручении
+          нельзя.
+        </small>
+      )}
     </fieldset>
   );
 }

@@ -15,10 +15,9 @@ import {
   PolicyStore,
   ProjectStore,
   StarsMissionStore,
-  StarsOrgStore,
-  openDatabase,
-  runMigrations
+  StarsOrgStore
 } from "@cosmora/db";
+import { connectorDatabase } from "./isolated-connector-database.js";
 import { ModelGateway, ModelRegistry, ModelRouter } from "@cosmora/model-gateway";
 import { expect, onTestFinished } from "vitest";
 import { TeamGraphAdapter } from "../../src/team-graph-adapter.js";
@@ -59,9 +58,8 @@ export async function starsWorkRuntime(
   source: { baseUrl: string; connectorId: string; document: string },
   respond: (request: ModelRequest) => unknown
 ) {
-  const db = openDatabase(":memory:");
+  const db = await connectorDatabase();
   onTestFinished(() => db.close());
-  await runMigrations(db);
   const config = loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" });
   const accounts = new OwnerAccounts(db.sqlite);
   accounts.migrate();

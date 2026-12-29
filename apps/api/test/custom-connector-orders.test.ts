@@ -4,14 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { orderWorkBrief, parseOrder, reviewStock } from "@cosmora/core/order-review";
 import { loadServerConfig } from "@cosmora/config";
-import {
-  openDatabase,
-  ProjectStore,
-  IdentityStore,
-  runMigrations,
-  EmergencyStopStore,
-  StarsMissionStore
-} from "@cosmora/db";
+import { ProjectStore, IdentityStore, EmergencyStopStore, StarsMissionStore } from "@cosmora/db";
+import { connectorDatabase } from "./fixtures/isolated-connector-database.js";
 import { expect, it, onTestFinished } from "vitest";
 import { buildApp } from "../src/app.js";
 import { BearerSessionIdentityResolver } from "../src/identity.js";
@@ -83,8 +77,7 @@ function headers(
   };
 }
 async function fixture(filename = ":memory:", key = randomBytes(32), existing?: string) {
-  const db = openDatabase(filename);
-  await runMigrations(db);
+  const db = await connectorDatabase(filename);
   const projects = new ProjectStore(db.sqlite);
   const projectId =
     existing ?? projects.createEmptyProject("fixture", "Orders", ownerId, "ACTIVE").id;

@@ -6,6 +6,8 @@ import { integrationArgumentHash } from "../integration-request-key.js";
 
 export type ProposalVariant = "primary" | "alternative";
 
+type CheckStage = "readback" | "conflict";
+
 function select(
   proposal: ReturnType<CustomConnectorModeStore["review"]>,
   variant?: ProposalVariant
@@ -73,7 +75,12 @@ export class CustomConnectorHandoff {
       // A write-only grant must not expose the prior GET comparison or its snapshot.
       const { readback_operation_id: hidden, ...write } = proposal;
       void hidden;
-      return write;
+      // Keep a rejected write terminal even when the owner can no longer
+      // read the record. Do not expose a GET receipt, account or remote ID.
+      const decision = this.execution.decision(scope, proposal.connector_id, proposalId, binding);
+      return decision?.status === "VERSION_CONFLICT"
+        ? { ...write, decision: { status: decision.status, variant: decision.variant } }
+        : write;
     }
     const decision = this.execution.decision(scope, proposal.connector_id, proposalId, binding);
     const snapshot =
@@ -82,6 +89,7 @@ export class CustomConnectorHandoff {
         : null;
     const selectedBody =
       decision?.variant === "alternative" ? proposal.alternative_plan?.body : proposal.plan.body;
+    const conflictCheck = decision?.status === "VERSION_CONFLICT";
     const readback =
       proposal.readback_operation_id && decision
         ? this.execution.readProgress(
@@ -91,6 +99,7 @@ export class CustomConnectorHandoff {
             {
               binding,
               variant: decision.variant,
+              conflictCheck,
               ...(selectedBody ? { verifyBody: selectedBody } : {})
             },
             proposal.readback_operation_id
@@ -100,7 +109,7 @@ export class CustomConnectorHandoff {
       ...proposal,
       ...(decision ? { decision } : {}),
       ...(snapshot ? { snapshot } : {}),
-      ...(readback ? { readback } : {})
+      ...(readback ? (conflictCheck ? { conflict_check: readback } : { readback }) : {})
     };
   }
 
@@ -111,8 +120,10 @@ export class CustomConnectorHandoff {
     generation: string,
     proposalId: string,
     grantGeneration: string,
-    snapshot = false
+    stage: CheckStage | "snapshot"
   ) {
+    const snapshot = stage === "snapshot";
+    const conflictCheck = stage === "conflict";
     const { proposal, binding, creation } = this.current(scope, generation, proposalId, true);
     const id = proposal.connector_id;
     const operation = proposal.readback_operation_id;
@@ -134,11 +145,8 @@ export class CustomConnectorHandoff {
             : undefined;
     if (creation && (snapshot || decision?.status !== "SUCCEEDED" || number === undefined))
       throw Error("CUSTOM_READBACK_NOT_READY");
-    if (
-      snapshot
-        ? decision
-        : !decision || !["SUCCEEDED", "FAILED", "RESERVED"].includes(decision.status)
-    )
+    const allowed = conflictCheck ? ["VERSION_CONFLICT"] : ["SUCCEEDED", "FAILED", "RESERVED"];
+    if (snapshot ? decision : !decision || !allowed.includes(decision.status))
       throw Error("CUSTOM_READBACK_NOT_READY");
     const variant = decision?.variant ?? "single";
     const chosen = snapshot
@@ -169,11 +177,18 @@ export class CustomConnectorHandoff {
           scope,
           id,
           proposalId,
-          { binding, variant },
+          { binding, variant, conflictCheck },
           operation,
           grantGeneration
         ).attempt;
-    const preview = this.execution.plan(scope, id, call, undefined, attempt);
+    const preview = this.execution.plan(
+      scope,
+      id,
+      call,
+      undefined,
+      attempt,
+      conflictCheck ? binding : undefined
+    );
     const body = chosen.plan.body;
     if (
       !body ||
@@ -188,6 +203,7 @@ export class CustomConnectorHandoff {
       binding,
       call,
       body,
+      pendingWrite: decision?.status === "RESERVED",
       alternateBody: proposal.alternative_plan?.body,
       attempt,
       variant,
@@ -198,6 +214,7 @@ export class CustomConnectorHandoff {
         request_id: proposalId,
         proposal_generation: generation,
         grant_generation: grantGeneration,
+        ...(conflictCheck ? { conflict_check: true } : {}),
         ...(snapshot ? { snapshot: true } : { variant })
       }
     };
@@ -209,7 +226,7 @@ export class CustomConnectorHandoff {
     proposalId: string,
     grantGeneration: string
   ) {
-    return this.readback(scope, generation, proposalId, grantGeneration, true).preview;
+    return this.readback(scope, generation, proposalId, grantGeneration, "snapshot").preview;
   }
 
   async snapshot(
@@ -221,7 +238,7 @@ export class CustomConnectorHandoff {
     assertContext: () => void
   ) {
     assertContext();
-    const read = this.readback(scope, generation, proposalId, grantGeneration, true);
+    const read = this.readback(scope, generation, proposalId, grantGeneration, "snapshot");
     if (read.preview.reviewed_plan_sha256 !== digest) throw Error("CUSTOM_PLAN_CHANGED");
     const outcome = await this.execution.invoke(
       scope,
@@ -266,9 +283,10 @@ export class CustomConnectorHandoff {
     scope: CustomScope,
     generation: string,
     proposalId: string,
-    grantGeneration: string
+    grantGeneration: string,
+    stage: CheckStage = "readback"
   ) {
-    return this.readback(scope, generation, proposalId, grantGeneration).preview;
+    return this.readback(scope, generation, proposalId, grantGeneration, stage).preview;
   }
 
   verify(
@@ -277,10 +295,11 @@ export class CustomConnectorHandoff {
     proposalId: string,
     grantGeneration: string,
     digest: string,
-    assertContext: () => void
+    assertContext: () => void,
+    stage: CheckStage = "readback"
   ) {
     assertContext();
-    const read = this.readback(scope, generation, proposalId, grantGeneration);
+    const read = this.readback(scope, generation, proposalId, grantGeneration, stage);
     if (read.preview.reviewed_plan_sha256 !== digest) throw Error("CUSTOM_PLAN_CHANGED");
     return this.execution.invoke(
       scope,
@@ -290,11 +309,21 @@ export class CustomConnectorHandoff {
         assertContext();
         if (this.current(scope, generation, proposalId, true).binding !== read.binding)
           throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+        // A verification may have started while PATCH was still in flight.
+        // Recheck before dispatch and after transport so a late GET cannot
+        // present stale fields as evidence for a rejected write.
+        if (
+          read.pendingWrite &&
+          this.execution.decision(scope, read.id, proposalId, read.binding, grantGeneration)
+            ?.status === "VERSION_CONFLICT"
+        )
+          throw Error("CUSTOM_READBACK_NOT_READY");
       },
       {
         variant: read.variant,
         binding: read.binding,
         verifyBody: read.body,
+        conflictCheck: stage === "conflict",
         ...(read.record !== undefined
           ? {
               expectedRecord: read.record,

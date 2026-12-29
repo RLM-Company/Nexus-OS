@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { registerCustomConnectorModeRoutes } from "../src/integrations/custom-connector-mode-routes.js";
-import { openDatabase, PolicyStore, ProjectStore, runMigrations } from "@cosmora/db";
+import { PolicyStore, ProjectStore } from "@cosmora/db";
+import { connectorDatabase } from "./fixtures/isolated-connector-database.js";
 import { expect, it, vi } from "vitest";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
@@ -44,9 +45,8 @@ it("compares response fields without assuming success or exposing field values",
 it.each([undefined, "primary", "alternative"] as const)(
   "agent proposal %s requires a separate owner grant and exact confirmation, and replay cannot dispatch twice",
   async (variant) => {
-    const db = openDatabase(":memory:");
+    const db = await connectorDatabase();
     try {
-      await runMigrations(db);
       const project = new ProjectStore(db.sqlite).createEmptyProject(
         "fixture",
         "Fixture",

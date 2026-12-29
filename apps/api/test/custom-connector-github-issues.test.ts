@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { openDatabase, PolicyStore, ProjectStore, runMigrations } from "@cosmora/db";
+import { PolicyStore, ProjectStore } from "@cosmora/db";
+import { connectorDatabase } from "./fixtures/isolated-connector-database.js";
 import Fastify from "fastify";
 import { expect, it, onTestFinished } from "vitest";
 import { CustomCredentialCipher } from "../src/integrations/custom-connector-credentials.js";
@@ -85,13 +86,12 @@ type Options = {
 };
 
 async function fixture(options: Options = {}) {
-  const db = openDatabase(":memory:");
+  const db = await connectorDatabase();
   const server = Fastify();
   onTestFinished(async () => {
     await server.close();
     db.close();
   });
-  await runMigrations(db);
   const projects = new ProjectStore(db.sqlite);
   const projectId = projects.createEmptyProject("fixture", "Issues", ownerId, "ACTIVE").id;
   const scope = { ownerId, projectId };

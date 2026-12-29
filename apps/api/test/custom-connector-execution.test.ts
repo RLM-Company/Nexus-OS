@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { openDatabase, PolicyStore, ProjectStore, runMigrations } from "@cosmora/db";
+import { PolicyStore, ProjectStore } from "@cosmora/db";
+import { connectorDatabase } from "./fixtures/isolated-connector-database.js";
 import { expect, it, vi } from "vitest";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
@@ -81,9 +82,8 @@ it.each([
 ])(
   "manual custom $method calls require exact approval, consume one bounded admission and never replay external effects",
   async ({ source, method, original, changed }) => {
-    const db = openDatabase(":memory:");
+    const db = await connectorDatabase();
     try {
-      await runMigrations(db);
       const project = new ProjectStore(db.sqlite).createEmptyProject(
         "fixture",
         "Fixture",
@@ -205,9 +205,8 @@ it.each([
 );
 
 it("ambiguous authentication cannot become a grant and privacy erases sealed grants", async () => {
-  const db = openDatabase(":memory:");
+  const db = await connectorDatabase();
   try {
-    await runMigrations(db);
     const project = new ProjectStore(db.sqlite).createEmptyProject(
       "fixture",
       "Fixture",

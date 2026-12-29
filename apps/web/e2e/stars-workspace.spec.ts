@@ -342,6 +342,7 @@ test("Stars shows integration proposals only for the selected verified WorkDAG a
     body: JSON.stringify({ total })
   });
   const reads: string[] = [];
+  let restoredConflict = false;
   await page.route("**" + inbox + "**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     expect(route.request().method()).toBe("GET");
@@ -365,6 +366,17 @@ test("Stars shows integration proposals only for the selected verified WorkDAG a
         project_title: "Проект команды",
         revision: 1,
         execution_authorized: false,
+        ...(restoredConflict
+          ? {
+              readback_operation_id: "read-report",
+              decision: { status: "VERSION_CONFLICT", variant: "primary" },
+              conflict_check: {
+                status: "EXECUTED",
+                replayed: true,
+                receipt: { readback: { state: "matching", missing: 0, different: 0 } }
+              }
+            }
+          : {}),
         plan: variant(50),
         alternative_plan: variant(80)
       }
@@ -410,6 +422,156 @@ test("Stars shows integration proposals only for the selected verified WorkDAG a
   await expect(cards).toHaveText(["Сравнить два варианта · report"]);
   await cards.click();
   await expect(detail.getByRole("radio", { name: "Вариант Б" })).not.toBeChecked();
+
+  await cards.click();
+  restoredConflict = true;
+  await cards.click();
+  await expect(detail.getByText("Конфликт версий")).toBeVisible();
+  await expect(detail.getByText(/Отклонённая запись не применялась/)).toBeVisible();
+  await expect(detail.getByText(/Показана последняя сверка/)).toBeVisible();
+  await expect(detail.getByRole("radio", { name: "Вариант А" })).toBeChecked();
+  await expect(detail.getByRole("radio", { name: "Вариант Б" })).toBeDisabled();
+  await expect(detail.getByRole("button", { name: "Проверить внешний план" })).toHaveCount(0);
+  await expect(detail.getByText("Текст для нового поручения")).toHaveCount(0);
+  await map.getByRole("button", { name: worker.title }).click();
+  await expect(cards).toHaveText(["Сравнить два варианта · prices"]);
+  await expect(detail.getByText("Конфликт версий")).toHaveCount(0);
+  expect(reads).toEqual([target, target, target]);
+});
+
+test("Stars offers a conflict draft only for the accepted manager and waits for explicit Koswork launch", async ({
+  page,
+  request
+}) => {
+  const mission = await missionFixture(request, true);
+  await bindTeam(page, request, mission);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Запустить план команды" }).click();
+  const accept = page.getByRole("button", { name: "Принять результат команды" });
+  await expect(accept).toBeVisible({ timeout: 18000 });
+  const { execution } = (await (await request.get(mission.path)).json()) as {
+    execution: { graph_id: string; manager_node_id: string };
+  };
+  const root = "/api/v1/projects/" + mission.project;
+  const graph = (await (
+    await request.get(root + "/work-dags/" + execution.graph_id)
+  ).json()) as WorkDag;
+  const manager = graph.nodes.find((n) => n.id === execution.manager_node_id)!;
+  const worker = graph.nodes.find((n) => n.id !== manager.id)!;
+  const inbox = root + "/integrations/custom-mode";
+  const proposals = [manager, worker].map((n) => ({
+    mode: "stars",
+    subject_id: n.attempts.at(-1)!.work_id,
+    connector_id: "orders",
+    operation_id: "update",
+    proposal_id: crypto.randomUUID(),
+    generation: crypto.randomUUID(),
+    variant_count: 1
+  }));
+  let writes = 0;
+  page.on("request", (req) => {
+    if (
+      req.method() === "POST" &&
+      new URL(req.url()).pathname === mission.path + "/execution/continue-work"
+    )
+      writes++;
+  });
+  await page.route("**" + inbox + "**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    expect(route.request().method()).toBe("GET");
+    if (path === inbox) return route.fulfill({ json: { proposals } });
+    const entry = proposals.find(
+      (p) => path === inbox + "/proposals/" + p.generation + "/" + p.proposal_id
+    );
+    expect(entry).toBeDefined();
+    return route.fulfill({
+      json: {
+        ...entry,
+        project_id: mission.project,
+        revision: 1,
+        execution_authorized: false,
+        plan: {
+          method: "PATCH",
+          url: "https://shop.example.com/orders/B1",
+          body: JSON.stringify({ amount: 101 })
+        },
+        readback_operation_id: "get-order",
+        decision: { status: "VERSION_CONFLICT", variant: "single" },
+        conflict_check: {
+          status: "EXECUTED",
+          replayed: true,
+          receipt: { readback: { state: "partial", missing: 1, different: 0 } },
+          response_comparison: { state: "partial", missing: ["amount"], different: [] }
+        }
+      }
+    });
+  });
+  const map = page.getByRole("region", { name: "Карта команды" });
+  const detail = map.getByRole("region", { name: "Работа выбранного участника" });
+  const draft = detail.getByRole("button", { name: "В черновик Koswork" });
+  const open = async (title: string) => {
+    await map.getByRole("button", { name: title }).click();
+    await detail.getByText("Проверить предложение · orders").click();
+    await detail.getByText("Текст для нового поручения").click();
+    await expect(detail.getByRole("button", { name: "Скопировать поручение" })).toBeVisible();
+  };
+  await open(manager.title);
+  await expect(draft).toHaveCount(0);
+  await accept.click();
+  const follow = page.getByRole("region", { name: "Продолжение в Koswork" });
+  const goal = follow.getByLabel("Следующее поручение");
+  const launch = follow.getByRole("button", { name: "Передать и запустить в Koswork" });
+  await expect(goal).toHaveValue("");
+  await open(worker.title);
+  await expect(draft).toHaveCount(0);
+  await open(manager.title);
+  await expect(draft).toBeVisible();
+  await goal.fill("Сохранить текст владельца");
+  await expect(draft).toHaveCount(0);
+  await expect(goal).toHaveValue("Сохранить текст владельца");
+  await goal.fill("");
+  await follow.getByRole("button", { name: "Добавить шаг" }).click();
+  await expect(draft).toHaveCount(0);
+  await follow.getByRole("button", { name: "Убрать шаг 2" }).click();
+  const repair = follow.getByRole("checkbox");
+  await repair.check();
+  await expect(draft).toHaveCount(0);
+  await repair.uncheck();
+  await draft.click();
+  await expect(goal).toBeFocused();
+  const text = await goal.inputValue();
+  expect(text).toContain(proposals[0]!.proposal_id);
+  expect(text).not.toContain(proposals[1]!.proposal_id);
+  expect(text).not.toMatch(/shop\.example|amount|\/orders\/B1/);
+  await expect(draft).toHaveCount(0);
+  await expect(launch).toBeEnabled();
+  expect(writes).toBe(0);
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await launch.click();
+  await expect(goal).toHaveValue(text);
+  expect(writes).toBe(0);
+  if (process.env.KOSMORA_CAPTURE_IMPORT) {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1340 });
+      await expect
+        .poll(() => follow.evaluate((el) => el.scrollWidth - el.clientWidth))
+        .toBeLessThanOrEqual(1);
+      await follow.screenshot({
+        path: process.env.KOSMORA_CAPTURE_IMPORT + "/conflict-draft-" + width + ".png",
+        animations: "disabled"
+      });
+    }
+    await page.setViewportSize({ width: 1440, height: 1050 });
+  }
+  await goal.fill(text + " Составь записку об итогах проверки.");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await launch.click();
+  await expect(follow.getByRole("link", { name: "Открыть следующее поручение" })).toBeVisible();
+  expect(writes).toBe(1);
+  await expect(draft).toHaveCount(0);
 });
 
 test("shares a single Stars mission with project roles and fences revoked access", async ({
@@ -675,7 +837,7 @@ test("voice cancellation confirms the current Stars graph and stops it once", as
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
-      value: { getUserMedia: async () => new MediaStream() }
+      value: { getUserMedia: () => Promise.resolve(new MediaStream()) }
     });
     Reflect.set(
       window,

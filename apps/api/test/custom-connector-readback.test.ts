@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
-import { openDatabase, runMigrations, PolicyStore, ProjectStore } from "@cosmora/db";
+import { PolicyStore, ProjectStore } from "@cosmora/db";
+import { connectorDatabase } from "./fixtures/isolated-connector-database.js";
 import { it, expect, onTestFinished, vi } from "vitest";
 import { compileCustomConnectorDraft } from "../src/integrations/custom-connector-draft.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
@@ -46,7 +47,8 @@ const document = JSON.stringify({
     "/orders/{id}": {
       parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
       get: {},
-      patch: { requestBody: orderRequestBody }
+      patch: { requestBody: orderRequestBody },
+      put: { requestBody: orderRequestBody }
     }
   }
 });
@@ -71,6 +73,12 @@ const readbackScenarios = ["matching", "ignored", "lost", "revoked", "write-only
 const snapshotScenarios = [
   "protected",
   "conflict",
+  "conflict-revoke",
+  "conflict-match",
+  "conflict-partial",
+  "conflict-access",
+  "conflict-limit",
+  "conflict-retry",
   "missing",
   "weak",
   "revoked-before-write"
@@ -80,20 +88,26 @@ async function orderFixture(
   scenario:
     | (typeof readbackScenarios)[number]
     | (typeof snapshotScenarios)[number]
+    | "conflict-pending"
     | "read-only"
     | "mapped"
-    | "mapped-mismatch"
+    | "mapped-mismatch",
+  method: "PATCH" | "PUT" = "PATCH"
 ) {
-  const db = openDatabase(":memory:");
+  const db = await connectorDatabase();
   const server = Fastify();
   onTestFinished(async () => {
     await server.close();
     db.close();
   });
-  const snapshot = snapshotScenarios.some((entry) => entry === scenario);
+  const snapshot =
+    scenario === "conflict-pending" || snapshotScenarios.some((entry) => entry === scenario);
+  const patchStarted = Promise.withResolvers<void>();
+  const patchRelease = Promise.withResolvers<void>();
+  const checkStarted = Promise.withResolvers<void>();
+  const checkRelease = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  await runMigrations(db);
   const projects = new ProjectStore(db.sqlite);
   const projectId = projects.createEmptyProject("fixture", "Orders", ownerId, "ACTIVE").id;
   const scope = { ownerId, projectId };
@@ -104,7 +118,7 @@ async function orderFixture(
     document: mapped ? mappedDocument : document
   };
   const draft = compileCustomConnectorDraft(source);
-  const write = draft.operations.find((op) => op.method === (mapped ? "POST" : "PATCH"))!.id;
+  const write = draft.operations.find((op) => op.method === (mapped ? "POST" : method))!.id;
   const read = draft.operations.find((op) => op.method === "GET")!.id;
   const drafts = new CustomConnectorStore(db.sqlite);
   drafts.save(scope, source, 0, draft.draft_sha256);
@@ -121,13 +135,22 @@ async function orderFixture(
     drafts,
     new CustomCredentialCipher(Buffer.alloc(32, 3))
   );
-  const grant = grants.connect(scope, "inventory", {
-    ...settings,
-    credential: null,
-    operations:
-      scenario === "write-only" ? [write] : scenario === "read-only" ? [read] : [write, read],
-    max_calls: snapshot ? 3 : 2
-  }).grant!;
+  const connect = () =>
+    grants.connect(scope, "inventory", {
+      ...settings,
+      credential: null,
+      operations:
+        scenario === "write-only" ? [write] : scenario === "read-only" ? [read] : [write, read],
+      max_calls:
+        scenario === "conflict-retry" || scenario === "conflict-pending"
+          ? 4
+          : scenario === "conflict-limit"
+            ? 2
+            : snapshot
+              ? 3
+              : 2
+    }).grant!;
+  const grant = connect();
   const policy = new PolicyStore(db.sqlite);
   const now = new Date().toISOString();
   const profile = policy.ensureProfile(projectId, now)!;
@@ -222,12 +245,31 @@ async function orderFixture(
             ...(scenario === "missing" ? {} : { etag: scenario === "weak" ? 'W/"v1"' : '"v1"' })
           };
         }
-        return { status: 200, body: { ...stored, unrelated: "private-readback-note" } };
+        if (scenario === "conflict-retry" && calls.length === 3) return { status: 503, body: null };
+        const result = { status: 200, body: { ...stored, unrelated: "private-readback-note" } };
+        if (scenario === "conflict-pending" && calls.length === 3) {
+          checkStarted.resolve();
+          await checkRelease.promise;
+        }
+        return result;
       }
       expect(input.ifMatch).toBe(snapshot ? '"v1"' : undefined);
       const selected = body(pair ? 5 : 2);
       expect(JSON.parse(input.plan.body!)).toEqual(selected);
-      if (scenario === "conflict") return { status: 412, body: null };
+      if (scenario === "conflict-pending") {
+        stored = selected;
+        patchStarted.resolve();
+        await patchRelease.promise;
+      }
+      if (scenario.startsWith("conflict")) {
+        stored =
+          scenario === "conflict-match"
+            ? selected
+            : scenario === "conflict-partial"
+              ? { lines: selected.lines }
+              : body(3);
+        return { status: 412, body: null };
+      }
       stored = scenario === "ignored" ? { lines: selected.lines } : selected;
       if (scenario === "lost") throw Error("Lost response after commit");
       return { status: 200, body: { ...selected, url: "https://other.example.com/ignore" } };
@@ -242,15 +284,19 @@ async function orderFixture(
       projects,
       origin,
       ownerActive: () => true,
-      identityFor: () => ({
-        actor_kind: "owner",
-        actor_id: ownerId,
-        owner_id: ownerId,
-        session_id: "fixture",
-        authenticated_at: now,
-        expires_at: "9999-12-31T23:59:59.999Z",
-        assurance: "multi_factor"
-      })
+      identityFor: (req) => {
+        const session = req.headers["x-fixture-session"];
+        const account = session === "other" ? "unrelated-owner" : ownerId;
+        return {
+          actor_kind: "owner",
+          actor_id: account,
+          owner_id: account,
+          session_id: "fixture",
+          authenticated_at: now,
+          expires_at: "9999-12-31T23:59:59.999Z",
+          assurance: session === "local" ? "local" : "multi_factor"
+        };
+      }
     },
     modes,
     handoff
@@ -283,6 +329,17 @@ async function orderFixture(
   return {
     post: (route: string, payload?: Record<string, unknown>) => request(route, payload),
     review: () => request(),
+    restrictedPost: (
+      route: string,
+      extra: Record<string, unknown>,
+      requestHeaders: Record<string, string>
+    ) =>
+      server.inject({
+        method: "POST",
+        headers: requestHeaders,
+        url: path + route,
+        payload: { grant_generation: grant.generation, ...extra }
+      }),
     // Call both entry points in the same tick, before either async policy
     // evaluation can persist the first confirmation.
     race: (snapshotFirst: boolean) => {
@@ -322,7 +379,12 @@ async function orderFixture(
     write,
     started,
     release,
+    patchStarted,
+    patchRelease,
+    checkStarted,
+    checkRelease,
     revoke: () => grants.revoke(scope, "inventory", grant.generation),
+    reconnect: () => connect().generation,
     admitted: () => grants.status(scope, "inventory").grant!.calls_admitted
   };
 }
@@ -511,9 +573,86 @@ it.each(readbackScenarios)(
   }
 );
 
-it.each(snapshotScenarios)(
-  "binds PATCH to the version from a separately approved GET (%s)",
-  async (scenario) => {
+it.each(["before", "after"] as const)(
+  "isolates a pending comparison received %s a version conflict",
+  async (order) => {
+    const {
+      post,
+      review,
+      approve,
+      calls,
+      choice,
+      release,
+      patchStarted,
+      patchRelease,
+      checkStarted,
+      checkRelease,
+      admitted
+    } = await orderFixture("conflict-pending");
+    release.resolve();
+    const prepare = async (stage: string, params: Record<string, unknown> = {}) => {
+      const preview = await post("/" + stage + "-preview", params);
+      expect(preview.statusCode).toBe(200);
+      const digest = preview.json<{ reviewed_plan_sha256: string }>().reviewed_plan_sha256;
+      const run = () =>
+        post(stage === "execution" ? "/execute" : "/" + stage, {
+          ...params,
+          reviewed_plan_sha256: digest
+        });
+      expect((await run()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+      approve();
+      return run;
+    };
+    const capture = await prepare("snapshot");
+    expect((await capture()).json()).toMatchObject({ version_available: true });
+    const send = await prepare("execution", choice);
+    const pending = send();
+    try {
+      await Promise.race([patchStarted.promise, pending]);
+      expect((await review()).json()).toMatchObject({ decision: { status: "RESERVED" } });
+      expect((await post("/conflict-preview")).statusCode).toBe(409);
+      const early = await prepare("readback");
+      const prior = early();
+      await Promise.race([checkStarted.promise, prior]);
+      expect(calls).toEqual(["GET", "PATCH", "GET"]);
+      if (order === "after") {
+        patchRelease.resolve();
+        expect((await pending).json()).toMatchObject({ status: "VERSION_CONFLICT" });
+      }
+      checkRelease.resolve();
+      const previous = await prior;
+      if (order === "before") {
+        expect(previous.json()).toMatchObject({ response_comparison: { state: "matching" } });
+      } else {
+        expect(previous.statusCode).toBe(409);
+        expect(previous.json()).toMatchObject({ error: { code: "CUSTOM_READBACK_NOT_READY" } });
+        expect(previous.body).not.toContain("matching");
+      }
+    } finally {
+      checkRelease.resolve();
+      patchRelease.resolve();
+    }
+    expect((await pending).json()).toMatchObject({ status: "VERSION_CONFLICT" });
+    const card = (await review()).json<unknown>();
+    expect(card).not.toHaveProperty("readback");
+    expect(card).not.toHaveProperty("conflict_check");
+    const check = await prepare("conflict");
+    expect(calls).toHaveLength(3);
+    expect((await check()).json()).toMatchObject({
+      response_comparison: { state: "different", different: ["lines"] }
+    });
+    expect(calls).toEqual(["GET", "PATCH", "GET", "GET"]);
+    expect(admitted()).toBe(4);
+  }
+);
+
+it.each(
+  snapshotScenarios.flatMap((scenario) =>
+    (["PATCH", "PUT"] as const).map((method) => ({ scenario, method }))
+  )
+)(
+  "binds $method to the version from a separately approved GET ($scenario)",
+  async ({ scenario, method }) => {
     const {
       post,
       review,
@@ -525,8 +664,10 @@ it.each(snapshotScenarios)(
       started,
       release,
       revoke,
+      restrictedPost,
+      reconnect,
       admitted
-    } = await orderFixture(scenario);
+    } = await orderFixture(scenario, method);
     type Preview = { reviewed_plan_sha256: string };
     const previewWrite = () => post("/execution-preview", choice);
     const original = (await previewWrite()).json<Preview>().reviewed_plan_sha256;
@@ -592,7 +733,7 @@ it.each(snapshotScenarios)(
     expect((await staleWrite()).statusCode).toBe(409);
     const protectedPreview = await previewWrite();
     expect(protectedPreview.json()).toMatchObject({
-      plan: { method: "PATCH", url: base + "/orders/A1", operation_id: write },
+      plan: { method, url: base + "/orders/A1", operation_id: write },
       protected_write: true,
       network_dispatched: false
     });
@@ -609,23 +750,130 @@ it.each(snapshotScenarios)(
       expect(calls).toEqual(["GET"]);
       return;
     }
-    const status = scenario === "conflict" ? "VERSION_CONFLICT" : "EXECUTED";
+    expect((await post("/conflict-preview")).statusCode).toBe(409);
+    const status = scenario.startsWith("conflict") ? "VERSION_CONFLICT" : "EXECUTED";
     expect((await send()).json()).toMatchObject({ status });
     expect((await send()).json()).toMatchObject({ status, replayed: true });
-    expect(calls).toEqual(["GET", "PATCH"]);
+    expect(calls).toEqual(["GET", method]);
     expect(admitted()).toBe(2);
-    if (scenario === "conflict") {
+    if (status === "VERSION_CONFLICT") {
       expect((await review()).json()).toMatchObject({ decision: { status: "VERSION_CONFLICT" } });
       expect((await post("/readback-preview")).statusCode).toBe(409);
+      expect((await post("/snapshot-preview")).statusCode).toBe(409);
+      const next = await post("/conflict-preview");
+      if (scenario === "conflict-limit") {
+        expect(next.body).toContain("CUSTOM_GRANT_LIMIT");
+        expect(calls).toEqual(["GET", method]);
+        return;
+      }
+      expect(next.json()).toMatchObject({
+        plan: getPlan,
+        conflict_check: true,
+        network_dispatched: false,
+        variant: scenario === "conflict" ? "single" : "alternative"
+      });
+      const digest = next.json<Preview>().reviewed_plan_sha256;
+      const check = (hash: string) => post("/conflict", { reviewed_plan_sha256: hash });
+      expect((await check(preview.json<Preview>().reviewed_plan_sha256)).statusCode).toBe(409);
+      expect((await check(reviewed_plan_sha256)).statusCode).toBe(409);
+      expect((await post("/readback", { reviewed_plan_sha256: digest })).statusCode).toBe(409);
+      expect((await check(digest)).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+      expect((await review()).json()).toMatchObject({
+        conflict_check: { status: "WAITING_CONFIRMATION" }
+      });
+      expect(calls).toEqual(["GET", method]);
+      approve();
+      if (scenario === "conflict-access") {
+        // Even a ready approval does not grant another session access to the record.
+        for (const [route, payload] of [
+          ["/conflict-preview", {}],
+          ["/conflict", { reviewed_plan_sha256: digest }]
+        ] as const) {
+          for (const [requestHeaders, code] of [
+            [{ origin }, 403],
+            [{ ...headers, origin: "https://other.example.com" }, 403],
+            [{ ...headers, "x-fixture-session": "local" }, 403],
+            [{ ...headers, "x-fixture-session": "other" }, 404]
+          ] as const) {
+            const denied = await restrictedPost(route, payload, requestHeaders);
+            expect(denied.statusCode).toBe(code);
+            expect(denied.body).not.toContain("confirmation_id");
+            expect(denied.headers["cache-control"]).toContain("no-store");
+          }
+        }
+        expect((await review()).json()).toMatchObject({ conflict_check: { status: "READY" } });
+        expect(admitted()).toBe(2);
+        expect(calls).toEqual(["GET", method]);
+      }
+      const assertNewGrantIsIsolated = async () => {
+        const grant_generation = reconnect();
+        const card = (await review()).json<unknown>();
+        expect(card).toMatchObject({ decision: { status: "VERSION_CONFLICT" } });
+        expect(card).not.toHaveProperty("conflict_check");
+        expect((await post("/conflict-preview", { grant_generation })).statusCode).toBe(409);
+        expect(
+          (await post("/conflict", { grant_generation, reviewed_plan_sha256: digest })).statusCode
+        ).toBe(409);
+        expect((await check(digest)).statusCode).toBe(409);
+        expect(admitted()).toBe(0);
+      };
+      if (scenario === "conflict-revoke") {
+        revoke();
+        expect((await check(digest)).statusCode).toBe(409);
+        expect((await review()).json()).not.toHaveProperty("conflict_check");
+        await assertNewGrantIsIsolated();
+        expect(calls).toEqual(["GET", method]);
+        return;
+      }
+      let approved = digest;
+      if (scenario === "conflict-retry") {
+        expect((await check(digest)).json()).toMatchObject({
+          receipt: { readback: { state: "unavailable" } }
+        });
+        approved = (await post("/conflict-preview")).json<Preview>().reviewed_plan_sha256;
+        expect(approved).not.toBe(digest);
+        expect((await check(digest)).statusCode).toBe(409);
+        expect((await check(approved)).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
+        expect(admitted()).toBe(3);
+        approve();
+      }
+      const result = await check(approved);
+      const comparison =
+        scenario === "conflict-match"
+          ? { state: "matching" }
+          : scenario === "conflict-partial"
+            ? { state: "partial", missing: ["assignee"], different: [] }
+            : { state: "different", different: ["lines"] };
+      expect(result.json()).toMatchObject({ status: "EXECUTED", response_comparison: comparison });
+      expect(result.body).not.toContain("case-owner");
+      expect((await check(approved)).json()).toMatchObject({ status: "EXECUTED", replayed: true });
+      const restored = (await review()).json<unknown>();
+      expect(restored).toMatchObject({
+        decision: { status: "VERSION_CONFLICT" },
+        conflict_check: { receipt: { readback: { state: comparison.state } } }
+      });
+      expect(restored).not.toHaveProperty("readback");
+      expect((await send()).json()).toMatchObject({ status: "VERSION_CONFLICT", replayed: true });
+      expect(calls).toEqual(
+        scenario === "conflict-retry" ? ["GET", method, "GET", "GET"] : ["GET", method, "GET"]
+      );
+      expect(admitted()).toBe(calls.length);
+      if (scenario === "conflict-partial") {
+        expect(restored).toMatchObject({ conflict_check: { response_comparison: comparison } });
+        revoke();
+        await assertNewGrantIsIsolated();
+        expect(calls).toEqual(["GET", method, "GET"]);
+      }
       return;
     }
+    expect((await post("/conflict-preview")).statusCode).toBe(409);
 
     const readback = await post("/readback-preview");
     expect(readback.json()).toMatchObject({ plan: getPlan, network_dispatched: false });
     const verify = () =>
       post("/readback", { reviewed_plan_sha256: readback.json<Preview>().reviewed_plan_sha256 });
     expect((await verify()).json()).toMatchObject({ status: "WAITING_CONFIRMATION" });
-    expect(calls).toEqual(["GET", "PATCH"]);
+    expect(calls).toEqual(["GET", method]);
     approve();
     const verified = await verify();
     expect(verified.json()).toMatchObject({
@@ -634,7 +882,7 @@ it.each(snapshotScenarios)(
       receipt: { readback: { state: "matching" } }
     });
     expect(verified.body).not.toContain("case-owner");
-    expect(calls).toEqual(["GET", "PATCH", "GET"]);
+    expect(calls).toEqual(["GET", method, "GET"]);
     expect(admitted()).toBe(3);
   }
 );

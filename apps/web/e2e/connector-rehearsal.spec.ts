@@ -103,12 +103,19 @@ test("a single POST without readback recovers a lost reply and never replays on 
   expect({ attempts, writes }).toEqual({ attempts: 2, writes: 1 });
 });
 
-for (const guarded of [false, true])
+for (const flow of ["unprotected", "protected", "late", "early", "busy"] as const)
   test(
-    guarded
-      ? "chat locks a reviewed record version and refuses a stale write after reload"
-      : "chat compares two plans without a write, invalidates stale consent and sends only the selected variant",
+    flow === "early"
+      ? "chat discards a stale read preview when the write was rejected before opening it"
+      : flow === "busy"
+        ? "chat preserves a manually retryable read while the connector is busy"
+        : flow === "late"
+          ? "chat discards a late read when the write is rejected and reopens the conflict"
+          : flow === "protected"
+            ? "chat locks a reviewed record version and refuses a stale write after reload"
+            : "chat compares two plans without a write, invalidates stale consent and sends only the selected variant",
     async ({ page, request }) => {
+      const guarded = flow === "protected";
       const { project, first } = await createChat(page, request, "Сравни два варианта заказа A1");
       const base = "/api/v1/projects/" + project + "/integrations/custom";
       const generation = randomUUID(),
@@ -136,8 +143,15 @@ for (const guarded of [false, true])
       const readDigest = "f".repeat(64);
       const snapshotDigest = "c".repeat(64);
       const guardedDigest = "b".repeat(64);
+      const conflictDigest = "9".repeat(64);
+      const conflictSummary = {
+        status: "EXECUTED",
+        receipt: { readback: { state: "different", different: 1, missing: 0 } },
+        response_comparison: { state: "different", different: ["quantity"], missing: [] }
+      };
       let captures = 0;
       let checks = 0;
+      let readPlans = 0;
       let opens = 0,
         dispatch = 0,
         previews = 0;
@@ -165,17 +179,33 @@ for (const guarded of [false, true])
               revision: 1,
               execution_authorized: false,
               readback_operation_id: "get-order",
+              ...(guarded && checks
+                ? { conflict_check: checks === 1 ? { status: "READY" } : conflictSummary }
+                : {}),
               ...(captures === 2
                 ? { snapshot: { status: "SUCCEEDED", version_available: true } }
                 : {}),
-              ...(dispatch
+              ...(flow === "late" || flow === "early" || flow === "busy"
                 ? {
                     decision: {
                       variant: "alternative",
-                      status: dispatch === 1 ? "READY" : guarded ? "VERSION_CONFLICT" : "SUCCEEDED"
+                      status:
+                        flow === "busy"
+                          ? "SUCCEEDED"
+                          : (flow === "early" ? readPlans > 0 : checks === 2)
+                            ? "VERSION_CONFLICT"
+                            : "RESERVED"
                     }
                   }
-                : {}),
+                : dispatch
+                  ? {
+                      decision: {
+                        variant: "alternative",
+                        status:
+                          dispatch === 1 ? "READY" : guarded ? "VERSION_CONFLICT" : "SUCCEEDED"
+                      }
+                    }
+                  : {}),
               plan: plan(5),
               alternative_plan: plan(8)
             }
@@ -215,34 +245,63 @@ for (const guarded of [false, true])
                   }
           });
         }
-        if (path === detail + "/readback-preview") {
+        if (path === detail + (guarded ? "/conflict-preview" : "/readback-preview")) {
           expect(req.postDataJSON()).toEqual({ grant_generation: grant });
+          readPlans++;
+          if (flow === "early" || (flow === "busy" && readPlans === 1)) {
+            return route.fulfill({
+              status: 409,
+              json: {
+                error: {
+                  code: flow === "early" ? "CUSTOM_READBACK_NOT_READY" : "CUSTOM_CONCURRENCY_LIMIT"
+                }
+              }
+            });
+          }
+          if (guarded) expect(dispatch).toBe(2);
           return route.fulfill({
             json: {
+              ...(guarded ? { conflict_check: true } : {}),
               variant: "alternative",
               plan: { method: "GET", url: plan(8).url },
               request_id: first.run_id,
-              reviewed_plan_sha256: readDigest,
+              reviewed_plan_sha256: guarded ? conflictDigest : readDigest,
               grant_generation: grant,
               proposal_generation: generation
             }
           });
         }
-        if (path === detail + "/readback") {
+        if (path === detail + (guarded ? "/conflict" : "/readback")) {
           checks++;
           expect(req.postDataJSON()).toEqual({
             grant_generation: grant,
-            reviewed_plan_sha256: readDigest
+            reviewed_plan_sha256: guarded ? conflictDigest : readDigest
           });
+          if (flow === "busy" && checks === 2)
+            return route.fulfill({
+              status: 409,
+              json: { error: { code: "CUSTOM_CONCURRENCY_LIMIT" } }
+            });
+          if (flow === "late" && checks === 2)
+            return route.fulfill({
+              status: 409,
+              json: { error: { code: "CUSTOM_READBACK_NOT_READY" } }
+            });
           return route.fulfill({
             json:
               checks === 1
                 ? { status: "WAITING_CONFIRMATION", confirmation_id: "order-read" }
-                : {
-                    status: "EXECUTED",
-                    receipt: { readback: { state: "partial", missing: 1, different: 0 } },
-                    response_comparison: { state: "partial", missing: ["assignee"], different: [] }
-                  }
+                : guarded
+                  ? conflictSummary
+                  : {
+                      status: "EXECUTED",
+                      receipt: { readback: { state: "partial", missing: 1, different: 0 } },
+                      response_comparison: {
+                        state: "partial",
+                        missing: ["assignee"],
+                        different: []
+                      }
+                    }
           });
         }
         if (path === detail + "/execution-preview") {
@@ -300,6 +359,47 @@ for (const guarded of [false, true])
       await expect(origin).toContainText("Чат Kosmora");
       await expect(origin).toContainText("api.example.com");
       await expect(panel.getByRole("row", { name: "quantity 5 8" })).toBeVisible();
+      if (flow === "busy") {
+        const prepareRead = panel.getByRole("button", { name: "Сверить сохранённые поля" });
+        const resume = panel.getByRole("button", { name: "Продолжить сверку" });
+        const busy = panel.getByText(/Слишком много одновременных запросов/);
+        await prepareRead.click();
+        await expect(busy).toBeVisible({ timeout: 5000 });
+        expect({ readPlans, checks, dispatch }).toEqual({ readPlans: 1, checks: 0, dispatch: 0 });
+        await prepareRead.click();
+        await panel.getByRole("button", { name: "Запросить подтверждение чтения" }).click();
+        await resume.click();
+        await expect(busy).toBeVisible();
+        await expect(resume).toBeEnabled();
+        expect({ readPlans, checks, dispatch }).toEqual({ readPlans: 2, checks: 2, dispatch: 0 });
+        await resume.click();
+        await expect(panel.getByText("Запись подтверждена частично")).toBeVisible();
+        await expect(busy).toHaveCount(0);
+        expect({ readPlans, checks, dispatch }).toEqual({ readPlans: 2, checks: 3, dispatch: 0 });
+        return;
+      }
+      if (flow === "late" || flow === "early") {
+        await panel.getByRole("button", { name: "Сверить сохранённые поля" }).click();
+        if (flow === "late") {
+          await panel.getByRole("button", { name: "Запросить подтверждение чтения" }).click();
+          await panel.getByRole("button", { name: "Продолжить сверку" }).click();
+        }
+        await expect(panel.getByText(/Закройте и заново откройте предложение/)).toBeVisible();
+        await expect(
+          panel.getByRole("button", {
+            name: /Сверить сохранённые поля|Продолжить сверку|Повторить только чтение/
+          })
+        ).toHaveCount(0);
+        await open.click();
+        await expect(panel).toHaveCount(0);
+        await open.click();
+        await expect(panel.getByRole("alert")).toContainText("Сервис отклонил запись");
+        await expect(panel.getByRole("button", { name: "Сверить актуальные поля" })).toBeVisible();
+        expect(checks).toBe(flow === "late" ? 2 : 0);
+        expect(readPlans).toBe(1);
+        expect(dispatch).toBe(0);
+        return;
+      }
       const a = panel.getByRole("radio", { name: "Вариант А" }),
         b = panel.getByRole("radio", { name: "Вариант Б" });
       const prepare = panel.getByRole("button", { name: "Проверить внешний план" });
@@ -385,14 +485,90 @@ for (const guarded of [false, true])
       await panel.getByRole("button", { name: "Продолжить после подтверждения" }).click();
       if (guarded) {
         await expect(panel.getByRole("alert")).toContainText("Версия изменилась");
-        await expect(prepare).toBeDisabled();
+        await expect(prepare).toHaveCount(0);
         await page.reload();
         await open.click();
         await expect(panel.getByRole("alert")).toContainText("Сервис отклонил запись");
-        await expect(prepare).toBeDisabled();
+        await expect(prepare).toHaveCount(0);
         await expect(consent).toHaveCount(0);
         expect(dispatch).toBe(2);
         expect(checks).toBe(0);
+        await panel.getByRole("button", { name: "Сверить актуальные поля" }).click();
+        await expect(panel.getByText("GET " + plan(8).url)).toBeVisible();
+        expect(checks).toBe(0);
+        await panel.getByRole("button", { name: "Запросить подтверждение чтения" }).click();
+        await expect(panel.getByRole("link", { name: "центре управления" })).toHaveAttribute(
+          "href",
+          "/control-center?project=" + project + "#confirmation-order-read"
+        );
+        await page.reload();
+        await open.click();
+        await expect(panel.getByText(/Чтение подтверждено/)).toBeVisible();
+        await panel.getByRole("button", { name: "Открыть план чтения" }).click();
+        expect(checks).toBe(1);
+        await panel.getByRole("button", { name: "Продолжить сверку" }).click();
+        await expect(panel.getByText(/Различаются поля — quantity/)).toBeVisible();
+        await page.reload();
+        await open.click();
+        await expect(panel.getByRole("alert")).toContainText("Сервис отклонил запись");
+        await expect(panel.getByText(/Различаются поля — quantity/)).toBeVisible();
+        await expect(
+          panel.getByRole("button", { name: /Сверить|отправить|продолжить|повторить/i })
+        ).toHaveCount(0);
+        await expect(panel.getByText("Зафиксирован вариант Б")).toBeVisible();
+        await expect(panel.getByText(/Сравните изменения и выберите/)).toHaveCount(0);
+        await panel.getByText("Текст для нового поручения").click();
+        const draft = panel.getByText(/Пересмотри предложение/);
+        await expect(draft).toContainText(first.run_id);
+        await expect(draft).toContainText("вариант Б");
+        await expect(draft).not.toContainText(/api.example.com|Иван|Анна|Нина|quantity/);
+        await page.evaluate(() => {
+          let blocked = true;
+          Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+              writeText: (value: string) => {
+                if (blocked) {
+                  blocked = false;
+                  return Promise.reject(new Error("clipboard disabled"));
+                }
+                document.documentElement.dataset.savedDraft = value;
+                return Promise.resolve();
+              }
+            }
+          });
+        });
+        const copy = panel.getByRole("button", { name: "Скопировать поручение" });
+        await copy.click();
+        await expect(panel.getByText(/скопируйте текст вручную/)).toBeVisible();
+        await copy.click();
+        await expect(panel.getByText(/Поручение скопировано/)).toBeVisible();
+        expect(await page.locator("html").getAttribute("data-saved-draft")).toBe(
+          await draft.textContent()
+        );
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+        });
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 2050 : 1480 });
+          await expect
+            .poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth))
+            .toBeLessThanOrEqual(1);
+          if (process.env.KOSMORA_CAPTURE_FILE) {
+            await panel.evaluate((el) =>
+              el.scrollIntoView({ block: "start", behavior: "instant" })
+            );
+            await panel.screenshot({
+              path: process.env.KOSMORA_CAPTURE_FILE.replace(
+                /\.png$/u,
+                "-conflict-" + width + ".png"
+              ),
+              animations: "disabled"
+            });
+          }
+        }
+        expect(checks).toBe(2);
+        expect(dispatch).toBe(2);
         return;
       }
       await expect(panel.getByText("Сервис вернул другие значения")).toBeVisible();

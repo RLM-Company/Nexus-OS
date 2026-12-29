@@ -56,6 +56,7 @@ type Selection = {
   variant: Choice;
   binding: string;
   verifyBody?: string;
+  conflictCheck?: boolean;
   snapshot?: boolean;
   issueCreation?: boolean;
   recordCreation?: { numeric: boolean };
@@ -64,8 +65,10 @@ type Selection = {
   readAttempt?: number;
 };
 const requestKey = (id: string, request: string) => "custom:" + id + ":" + request;
-const readKey = (key: string, attempt: number) =>
-  key + ":readback" + (attempt ? ":" + attempt : "");
+// A read started while a write was RESERVED cannot stand in for a fresh
+// comparison after the service rejected that write.
+const readKey = (key: string, attempt: number, conflictCheck = false) =>
+  key + (conflictCheck ? ":conflict" : ":readback") + (attempt ? ":" + attempt : "");
 const selectionTag = (choice: Selection) => "proposal:" + choice.binding + ":" + choice.variant;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const accountKey = (id: string, generation: string) => "custom-account:" + id + ":" + generation;
@@ -358,7 +361,7 @@ export class CustomConnectorExecution {
     for (let attempt = 0; attempt <= current.max_calls; attempt++) {
       const saved = this.policy.getOperation(
         scope.projectId,
-        readKey(requestKey(id, requestId), attempt)
+        readKey(requestKey(id, requestId), attempt, choice.conflictCheck)
       );
       if (!saved) {
         if (grant && current.calls_admitted >= current.max_calls) throw Error("CUSTOM_GRANT_LIMIT");
@@ -560,7 +563,8 @@ export class CustomConnectorExecution {
     id: string,
     call: Omit<Call, "request_id" | "reviewed_plan_sha256">,
     decision?: { requestId: string; binding: string },
-    readAttempt = 0
+    readAttempt = 0,
+    conflictBinding?: string
   ) {
     this.assertRunning(scope);
     const { saved, row } = this.grants.assertActive(
@@ -608,6 +612,7 @@ export class CustomConnectorExecution {
           ...(account && plan.method !== "GET"
             ? ["verified-account", account.provider, account.id]
             : []),
+          ...(conflictBinding ? ["conflict-check", conflictBinding] : []),
           ...(readAttempt ? ["readback-attempt", readAttempt] : []),
           ...(tag ? ["if-match", decision!.binding, tag] : [])
         ])
@@ -637,7 +642,8 @@ export class CustomConnectorExecution {
       write && requestedSelection
         ? { requestId: call.request_id, binding: requestedSelection.binding }
         : undefined,
-      attempt
+      attempt,
+      requestedSelection?.conflictCheck ? requestedSelection.binding : undefined
     );
     if (reviewed.reviewed_plan_sha256 !== call.reviewed_plan_sha256)
       throw Error("CUSTOM_PLAN_CHANGED");
@@ -647,12 +653,28 @@ export class CustomConnectorExecution {
     const key = account
       ? accountKey(id, call.generation)
       : verify
-        ? readKey(baseKey, attempt)
+        ? readKey(baseKey, attempt, requestedSelection?.conflictCheck)
         : baseKey + (snapshot ? ":snapshot" : "");
     const ifMatch = write
       ? this.writeVersion(scope, id, call, requestedSelection?.binding)
       : undefined;
     const checkVersion = () => {
+      if (requestedSelection?.conflictCheck) {
+        const rejected = this.decision(
+          scope,
+          id,
+          call.request_id,
+          requestedSelection.binding,
+          call.generation
+        );
+        if (
+          !verify ||
+          snapshot ||
+          rejected?.status !== "VERSION_CONFLICT" ||
+          rejected.variant !== requestedSelection.variant
+        )
+          throw Error("CUSTOM_READBACK_NOT_READY");
+      }
       if (snapshot && this.policy.getOperation(scope.projectId, baseKey))
         throw Error("CUSTOM_VERSION_TOO_LATE");
       if (write && this.writeVersion(scope, id, call, requestedSelection?.binding) !== ifMatch)
@@ -891,11 +913,13 @@ export class CustomConnectorExecution {
           ? "Проверить аккаунт · GET " + reviewed.plan.url + " · только логин и ID · "
           : snapshot
             ? "Сохранить версию записи до изменения · "
-            : verify
-              ? "Сверить сохранённые поля, только чтение · "
-              : ifMatch
-                ? "Изменить только проверенную версию · "
-                : "Execute reviewed custom integration ") +
+            : requestedSelection?.conflictCheck
+              ? "Сравнить поля после отказа в записи, только чтение · "
+              : verify
+                ? "Сверить сохранённые поля, только чтение · "
+                : ifMatch
+                  ? "Изменить только проверенную версию · "
+                  : "Execute reviewed custom integration ") +
         id +
         " " +
         reviewed.plan.method +
