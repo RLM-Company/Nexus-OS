@@ -184,6 +184,66 @@ async function bindTeam(
   await page.getByRole("button", { name: "Подтвердить состав и подготовить план" }).click();
 }
 
+test("confirms one bounded recovery for a replaced worker in a simulated rejected mission", async ({
+  page,
+  request
+}) => {
+  const mission = await missionFixture(request, true);
+  await bindTeam(page, request, mission);
+  await expect(page.getByRole("button", { name: "Запустить план команды" })).toBeVisible();
+  const snapshot = (await (await request.get(mission.path)).json()) as {
+    execution_status: {
+      graph_id: string;
+      version: number;
+      nodes: { id: string; assignee: { role: string } }[];
+    };
+  };
+  const state = snapshot.execution_status;
+  const worker = state.nodes.find((n) => n.assignee.role === "executor")!;
+  Object.assign(worker, {
+    status: "failed",
+    reason: "CRITIC_REJECTED",
+    attempt: { number: 1 },
+    review: { verdict: "FAIL", reason: "Сверить суммы" }
+  });
+  Object.assign(state, { status: "failed", version: 42, reason: "STEP_FAILED" });
+  Object.assign(snapshot, { replacement_history: [{ node_id: worker.id, attempt: 1 }] });
+  await page.route("**" + mission.path, (route) => route.fulfill({ json: snapshot }));
+  const writes: unknown[] = [];
+  await page.route("**/work-dags/" + state.graph_id + "/control", async (route) => {
+    writes.push(route.request().postDataJSON());
+    await route.fulfill({ status: 409, json: { error: "STALE_DAG" } });
+  });
+  await page.reload();
+  const resume = page.getByRole("button", { name: "Исправить и продолжить план" });
+  await expect(resume).toBeVisible();
+  const card = resume.locator("..");
+  await expect(card).toContainText("Исполнитель заменён");
+  await expect(card).toContainText("До 12 запросов");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1050 });
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    if (process.env.KOSMORA_CAPTURE_IMPORT)
+      await card.screenshot({
+        path: process.env.KOSMORA_CAPTURE_IMPORT + "/replan-" + width + ".png"
+      });
+  }
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await resume.click();
+  expect(writes).toEqual([]);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await resume.click();
+  await expect(page.getByText(/Запуск не подтверждён/)).toBeVisible();
+  expect(writes).toEqual([
+    {
+      version: 42,
+      action: "run_plan",
+      acknowledge_cost: true,
+      auto_repair: true,
+      max_model_requests: 12
+    }
+  ]);
+});
 test("shows the live WorkDAG map and downloads the verified selected step after reload", async ({
   page,
   request

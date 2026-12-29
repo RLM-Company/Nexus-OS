@@ -2872,16 +2872,21 @@ export class WorkDagCoordinator {
           continue;
         }
         const repair = graph.execution.auto_repair ? pendingWorkDagRepair(graph) : undefined;
-        const ready = repair ? [repair] : scheduledReadyWorkNodes(graph).slice(0, free);
+        // Reserve the corrective attempt first. Only independent, never-started
+        // tasks may share its wave, and only within the confirmed request ceiling.
+        const allocated = this.allocatedRequests(graph);
+        const available = Math.floor(
+          ((graph.execution.max_model_requests ?? Infinity) - allocated) / 3
+        );
+        const extra = repair ? Math.max(0, Math.min(free, available) - 1) : free;
+        const independent = scheduledReadyWorkNodes(graph).slice(0, extra);
+        const ready = repair ? [repair, ...independent] : independent;
         if (!ready.length) continue;
         // allocatedRequests() already reserves a full 3-request budget for every
         // live child; reserve one more budget per node launched this tick, never
         // more than the free slots. This keeps the cap's total reserve honest
         // without double-charging live attempts against the owner's plan limit.
-        if (
-          this.allocatedRequests(graph) + 3 * ready.length >
-          (graph.execution.max_model_requests ?? Infinity)
-        ) {
+        if (allocated + 3 * ready.length > (graph.execution.max_model_requests ?? Infinity)) {
           // Live results may release allocated requests. Recheck once they settle.
           if (repair && this.liveAttempts(graph)) continue;
           graph.execution.status = "stopped";
@@ -2899,7 +2904,7 @@ export class WorkDagCoordinator {
             graph.owner_id,
             {
               version: latest.version,
-              action: repair ? "retry" : "run",
+              action: repair?.id === node.id ? "retry" : "run",
               node_id: node.id
             },
             true

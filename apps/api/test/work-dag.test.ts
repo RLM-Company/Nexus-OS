@@ -4266,8 +4266,13 @@ it.each(["before admission", "during model execution"] as const)(
   }
 );
 
-it("binds a Stars mission to a confirmed team and delivers the verified runtime results", async () => {
+it("binds a Stars mission to a confirmed team and delivers the verified runtime results", () =>
+  verifyStarsReplacement(false));
+it("replans a rejected Stars worker after replacement and preserves verified siblings", () =>
+  verifyStarsReplacement(true));
+async function verifyStarsReplacement(replan: boolean) {
   let rejectFirstWorkerOutput = true;
+  let rejectReview = replan;
   const f = await fixture({
     maxConcurrentWork: 2,
     output: (model) => {
@@ -4276,12 +4281,24 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
           summary: "Файл",
           instructions: "Верни результат",
           complexity: "simple",
-          needs_critic: false,
+          needs_critic: replan,
           requires_external_actions: false
         };
+      if (
+        model.task_type === "manager_work_review" &&
+        rejectReview &&
+        JSON.stringify(model).includes("Извлеки реквизиты")
+      ) {
+        rejectReview = false;
+        return { verdict: "FAIL", reason: "Уточнить реквизиты" };
+      }
       if (model.task_type === "manager_work_review")
         return { verdict: "PASS", reason: "Проверено" };
-      if (rejectFirstWorkerOutput && JSON.stringify(model).includes("Извлеки реквизиты")) {
+      if (
+        !replan &&
+        rejectFirstWorkerOutput &&
+        JSON.stringify(model).includes("Извлеки реквизиты")
+      ) {
         rejectFirstWorkerOutput = false;
         return { files: [] };
       }
@@ -4500,20 +4517,37 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
     expect(
       (await app.inject(url)).json<{ replacement_history: unknown[] }>().replacement_history
     ).toEqual(recorded);
-    // The node retains its original instructions, dependencies and failed attempt.
-    graph = await post<WorkDag>(dagUrl + "/control", {
-      version: graph.version,
-      action: "retry",
-      node_id: failed.id,
-      acknowledge_cost: true
-    });
-    await tick();
-    graph = await post<WorkDag>(dagUrl + "/control", {
-      version: graph.version,
-      action: "run_plan",
-      max_model_requests: 15,
-      acknowledge_cost: true
-    });
+    if (replan) {
+      expect(failed.blocked_reason).toBe("CRITIC_REJECTED");
+      const resume = {
+        version: graph.version,
+        action: "run_plan",
+        max_model_requests: 12,
+        auto_repair: true,
+        acknowledge_cost: true
+      };
+      graph = await post<WorkDag>(dagUrl + "/control", resume);
+      await post(dagUrl + "/control", resume, 409);
+      await tick();
+      expect(graph.nodes.find((n) => n.id === failed.id)?.attempts[1]?.repair?.reason).toBe(
+        "Уточнить реквизиты"
+      );
+    } else {
+      // The node retains its original instructions, dependencies and failed attempt.
+      graph = await post<WorkDag>(dagUrl + "/control", {
+        version: graph.version,
+        action: "retry",
+        node_id: failed.id,
+        acknowledge_cost: true
+      });
+      await tick();
+      graph = await post<WorkDag>(dagUrl + "/control", {
+        version: graph.version,
+        action: "run_plan",
+        max_model_requests: 15,
+        acknowledge_cost: true
+      });
+    }
     for (let i = 0; i < 5 && graph.execution?.status !== "completed"; i++) await tick();
     expect(graph.execution?.status).toBe("completed");
     expect(getManager().result?.review?.verdict).toBe("PASS");
@@ -4586,7 +4620,7 @@ it("binds a Stars mission to a confirmed team and delivers the verified runtime 
   } finally {
     await app.close();
   }
-});
+}
 
 describe("Work priorities and deadlines", () => {
   it("selects ready steps by priority after explicit launch, without bypassing dependencies", async () => {
@@ -5816,6 +5850,49 @@ describe("executable durable Work DAG", () => {
     expect(JSON.stringify(f.dag.results(graph.id, owner).files)).toContain("Итог: 19 700");
   });
 
+  it.each([9, 15])(
+    "replans independent work alongside a repair within %i requests",
+    async (limit) => {
+      let reviews = 0;
+      const f = await fixture({
+        maxConcurrentWork: 2,
+        output: (request) =>
+          request.task_type === "manager_work_review" && ++reviews === 1
+            ? { verdict: "FAIL", reason: "Correct totals" }
+            : undefined
+      });
+      let graph = f.dag.create(f.project.id, owner, owner, {
+        client_request_id: "repair-wave-" + limit,
+        title: "Parallel repair",
+        nodes: [
+          ...nodes,
+          { id: "extra", title: "Extra", goal: "Check separate file", depends_on: [] }
+        ]
+      });
+      graph = f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "run_plan",
+        acknowledge_cost: true,
+        auto_repair: true,
+        max_model_requests: limit
+      });
+      graph = await autoTick(f, graph.id);
+      expect(graph.execution?.reason).toBe("REPAIR_PENDING");
+      expect(graph.nodes.map((n) => n.attempts.length)).toEqual([1, 0, 1, 0]);
+      f.dag.advance();
+      graph = f.dag.get(graph.id, owner)!;
+      expect(graph.nodes.map((n) => n.attempts.length)).toEqual([2, 0, 1, limit === 15 ? 1 : 0]);
+      expect(graph.nodes[0]?.attempts[1]?.repair?.reason).toBe("Correct totals");
+      expect(f.store.pending()).toHaveLength(limit === 15 ? 2 : 1);
+      for (const child of f.store.pending()) await f.coordinator.execute(child.id, owner);
+      graph = await autoTick(f, graph.id);
+      expect(graph.execution?.status).toBe(limit === 15 ? "completed" : "stopped");
+      expect(graph.nodes.map((n) => n.attempts.length)).toEqual(
+        limit === 15 ? [2, 1, 1, 1] : [2, 0, 1, 0]
+      );
+      expect(f.calls.length).toBeLessThanOrEqual(limit);
+    }
+  );
   it("holds a repair at the budget boundary and stops after a second rejection", async () => {
     const f = await fixture({
       output: (request) =>

@@ -16,6 +16,7 @@ import type {
 
 export type MissionExecution = {
   automation_source?: { files?: StarsWorkFiles; goal: string };
+  replacement_history?: { node_id: string; attempt: number }[];
   order_review_sha256?: string;
   author_id?: string;
   project_role?: "viewer" | "editor";
@@ -259,11 +260,15 @@ export function StarsExecution<Mission extends MissionExecution>({
     }
   };
 
-  const launch = async (version: number, graphId: string, count: number) => {
-    const max = count * 3;
+  const launch = async (version: number, graphId: string, count: number, correct = false) => {
+    const max = (count + Number(correct)) * 3;
     if (
       pending ||
-      !window.confirm(`Запустить план v${version} «${mission.id}»? До ${max} запросов модели.`)
+      !window.confirm(
+        correct
+          ? `Новый исполнитель исправит отклонённый результат. Готовые шаги сохранятся, остальные продолжатся по зависимостям. До ${max} запросов модели за весь план с учётом уже выполненных. Продолжить план v${version}?`
+          : `Запустить план v${version} «${mission.id}»? До ${max} запросов модели.`
+      )
     )
       return;
     setPending(true);
@@ -273,6 +278,7 @@ export function StarsExecution<Mission extends MissionExecution>({
         await post(`/api/v1/projects/${project}/work-dags/${encodeURIComponent(graphId)}/control`, {
           version,
           action: "run_plan",
+          ...(correct ? { auto_repair: true } : {}),
           max_model_requests: max,
           acknowledge_cost: true
         });
@@ -335,6 +341,27 @@ export function StarsExecution<Mission extends MissionExecution>({
       ? `/api/v1/projects/${project}/work-dags/${graph}/results.zip`
       : missionPath + "/project-results.zip";
     const node = runtime.nodes.find((item) => item.id === selected);
+    const failedWorkers = runtime.nodes.filter((item) => item.status === "failed");
+    const rejected = failedWorkers[0];
+    const replaced = (item: (typeof runtime.nodes)[number]) =>
+      mission.replacement_history?.some(
+        (record) => record.node_id === item.id && record.attempt === item.attempt?.number
+      );
+    const canReplan =
+      isOwner &&
+      mission.execution &&
+      status === "failed" &&
+      failedWorkers.length === 1 &&
+      rejected &&
+      rejected.id !== mission.execution.manager_node_id &&
+      rejected.assignee?.instance_id &&
+      rejected.reason === "CRITIC_REJECTED" &&
+      rejected.review?.verdict === "FAIL" &&
+      replaced(rejected) &&
+      runtime.nodes.length < 32 &&
+      runtime.nodes.every(
+        (item) => item.status !== "cancelled" && (item.attempt?.number ?? 0) <= 1
+      );
     const pendingWork = runtime.nodes.some(({ status }) =>
       ["blocked", "pending", "running"].includes(status)
     );
@@ -473,6 +500,8 @@ export function StarsExecution<Mission extends MissionExecution>({
                   )}
                   {isOwner &&
                     node.status === "failed" &&
+                    !replaced(node) &&
+                    status === "failed" &&
                     node.assignee?.instance_id &&
                     mission.execution &&
                     node.id !== mission.execution.manager_node_id && (
@@ -482,7 +511,7 @@ export function StarsExecution<Mission extends MissionExecution>({
                         onClick={() => {
                           if (
                             window.confirm(
-                              `Заменить исполнителя шага «${node.title}»? План v${version}. Повторный запуск подтверждается в Koswork.`
+                              `Заменить исполнителя шага «${node.title}»? План v${version}. Замена сама по себе не запускает работу.`
                             )
                           )
                             void updateRun("replace", {
@@ -497,6 +526,26 @@ export function StarsExecution<Mission extends MissionExecution>({
                 </>
               )}
             </StarsMap>
+            {canReplan && (
+              <div className={styles.workFiles}>
+                <strong>Исполнитель заменён</strong>
+                <p>
+                  Исправит результат по замечанию критика. Готовые шаги сохранятся. Независимые
+                  задачи могут идти параллельно.
+                </p>
+                <p className={styles.planLimit}>
+                  До {(runtime.nodes.length + 1) * 3} запросов модели за весь план, включая уже
+                  выполненные.
+                </p>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => void launch(version, graphId, runtime.nodes.length, true)}
+                >
+                  Исправить и продолжить план
+                </button>
+              </div>
+            )}
             {isOwner && status === "awaiting_owner_run" && runtime.nodes.length > 0 && (
               <button
                 type="button"
