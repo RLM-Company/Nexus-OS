@@ -36,6 +36,7 @@ function fail(reply: FastifyReply, error: unknown) {
     return reply.code(422).send({ error: { code } });
   if (
     [
+      "ORDER_AUTOMATION_CHANGED",
       "ORDER_CHANGED",
       "ORDER_REVISION_CHANGED",
       "ORDER_FEED_EXISTS",
@@ -135,6 +136,32 @@ export function registerOrderRoutes(
   const fileParams = Type.Object({ ...target, feedId: id, fileId: id });
   if (missions) {
     const sha = Type.String({ pattern: "^[a-f0-9]{64}$" });
+    app.post<{
+      Params: Feed;
+      Body: { revision: number; draft_sha256: string; enabled: boolean; expected_version: number };
+    }>(
+      base + "/:feedId/stars-automation",
+      {
+        validatorCompiler: TypeBoxValidatorCompiler,
+        bodyLimit: 512,
+        schema: {
+          params: Type.Object({ ...target, feedId: id }),
+          body: Type.Object(
+            {
+              revision,
+              draft_sha256: sha,
+              enabled: Type.Boolean(),
+              expected_version: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (req, reply) =>
+        owner(req, reply, (scope) =>
+          inbox.setStarsAutomation(scope, req.params.connectorId, req.params.feedId, req.body)
+        )
+    );
     app.post<{ Params: File; Body: OrderMissionRequest }>(
       fileRoute + "/stars",
       {
@@ -210,11 +237,16 @@ export function registerOrderRoutes(
         )
           return reply.code(415).send({ error: { code: "ORDER_PART_INVALID" } });
         try {
-          return inbox.receive(req.params.feedId, req.body, {
-            timestamp: req.headers["x-kosmora-timestamp"],
-            signature: req.headers["x-kosmora-signature"],
-            delivery: req.headers["x-kosmora-delivery-id"]
-          });
+          return inbox.receive(
+            req.params.feedId,
+            req.body,
+            {
+              timestamp: req.headers["x-kosmora-timestamp"],
+              signature: req.headers["x-kosmora-signature"],
+              delivery: req.headers["x-kosmora-delivery-id"]
+            },
+            missions
+          );
         } catch (error) {
           return fail(reply, error);
         }

@@ -1,5 +1,50 @@
 import { expect, test } from "@playwright/test";
 
+test("recurring team schedules keep the past Stars link across reload", async ({
+  page,
+  request
+}) => {
+  const id = crypto.randomUUID();
+  const made = await request.post("/api/v1/projects/empty", {
+    data: { title: "Repeated", client_project_id: id }
+  });
+  expect(made.status()).toBe(201);
+  const goal = "Сверка " + id.slice(0, 8);
+  const schedule = await request.post("/api/v1/scheduled-dispatches", {
+    data: {
+      client_request_id: crypto.randomUUID(),
+      kind: "team_task",
+      mode: "daily",
+      due_at: new Date(Date.now() - 60000).toISOString(),
+      text: goal,
+      project_id: id,
+      time_zone: "Europe/Moscow"
+    }
+  });
+  expect(schedule.status()).toBe(201);
+  const key = ((await schedule.json()) as { id: string }).id;
+  await expect
+    .poll(
+      async () => {
+        const r = await request.get("/api/v1/scheduled-dispatches");
+        return (
+          (await r.json()) as { occurrences: { schedule_id: string; mission_id?: string }[] }
+        ).occurrences.some((e) => e.schedule_id === key && !!e.mission_id);
+      },
+      { timeout: 20000 }
+    )
+    .toBe(true);
+  await page.goto("/personal-settings#scheduled-dispatches");
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: goal })
+    .filter({ hasText: "Миссия Stars подготовлена" });
+  await expect(row).toHaveCount(1);
+  await page.reload();
+  await row.getByRole("link", { name: "Открыть миссию Stars" }).click();
+  await expect(page.getByText(goal, { exact: true })).toBeVisible();
+  expect((await request.delete("/api/v1/scheduled-dispatches/" + key)).ok()).toBe(true);
+});
 test("reopens an exact saved Stars mission and never substitutes a recent mission for a broken link", async ({
   page,
   request

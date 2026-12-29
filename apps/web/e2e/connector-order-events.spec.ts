@@ -42,6 +42,7 @@ async function setup(page: Page, payload = example, starsAvailable = false) {
   let active = false,
     corrupt = false,
     empty = false;
+  let automation = { enabled: false, version: 0 };
   const feed = {
     feed_id,
     revision: 1,
@@ -79,14 +80,36 @@ async function setup(page: Page, payload = example, starsAvailable = false) {
       active = true;
       return ok({ ...feed, secret });
     }
+    if (
+      starsAvailable &&
+      path === baseInbox + "/" + feed_id + "/stars-automation" &&
+      method === "POST"
+    ) {
+      expect(request.postDataJSON()).toEqual({
+        revision: 1,
+        draft_sha256: draft.draft_sha256,
+        enabled: !automation.enabled,
+        expected_version: automation.version
+      });
+      automation = { enabled: !automation.enabled, version: automation.version + 1 };
+      if (automation.version === 1) return route.abort("failed");
+      return ok(automation);
+    }
     if (path === baseInbox && method === "GET") {
       expect(new URL(request.url()).search).toBe("?revision=1");
       return ok({
         ...(starsAvailable ? { stars_available: true } : {}),
-        feed: active ? feed : null,
+        feed: active
+          ? { ...feed, ...(starsAvailable ? { stars_automation: automation } : {}) }
+          : null,
         files: active
           ? [
-              file,
+              {
+                ...file,
+                ...(automation.version
+                  ? { stars_mission_id: "mission-order-" + "b".repeat(64) }
+                  : {})
+              },
               ...(empty
                 ? []
                 : [
@@ -625,6 +648,44 @@ test("cancelling bulk edit preserves an unconfirmed Stars receipt and never rese
   }
   expect(actions).toEqual(["prepare", "lookup"]);
   expect(flow.writes).toEqual(["POST " + baseInbox]);
+});
+
+test("Stars order automation reconciles interrupted opt-in and keeps the receipt after disabling", async ({
+  page
+}) => {
+  const flow = await setup(page, example, true);
+  const pane = await flow.open();
+  await pane.getByRole("checkbox").check();
+  await pane.getByRole("button", { name: "Создать канал" }).click();
+  await pane.getByText("Ключ сохранён").click();
+  const section = pane.getByRole("region", { name: "Автоматизация Stars" });
+  const enable = section.getByRole("button", { name: "Включить автоподготовку" });
+  await expect(enable).toBeDisabled();
+  await section.getByRole("checkbox").check();
+  await enable.click();
+  await expect(pane.getByRole("alert")).toContainText("Изменение не подтверждено");
+  await expect(enable).toHaveCount(0);
+  await pane.getByRole("button", { name: "Обновить заказы" }).click();
+  await expect(section).toContainText("Черновики Stars · включены");
+  const link = pane.getByRole("link", { name: "Открыть сверку в Stars" });
+  await expect(link).toHaveAttribute("href", "/stars?mission=mission-order-" + "b".repeat(64));
+  const call = "POST " + baseInbox + "/" + feed_id + "/stars-automation";
+  expect(flow.writes).toEqual(["POST " + baseInbox, call]);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1050 });
+    await expect
+      .poll(() => section.evaluate((n) => n.scrollWidth - n.clientWidth))
+      .toBeLessThanOrEqual(1);
+    if (process.env.KOSMORA_CAPTURE_IMPORT)
+      await section.screenshot({
+        path: process.env.KOSMORA_CAPTURE_IMPORT + "/automation-" + width + ".png",
+        animations: "disabled"
+      });
+  }
+  await section.getByRole("button", { name: "Отключить автоподготовку" }).click();
+  await expect(enable).toBeDisabled();
+  await expect(link).toBeVisible();
+  expect(flow.writes).toEqual(["POST " + baseInbox, call, call]);
 });
 
 test("large order accepts two pasted columns, keeps pages in sync and never exports a partial selection", async ({

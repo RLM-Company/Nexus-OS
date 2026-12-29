@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { tickStarsAutomation } from "../src/stars-automation-ticker.js";
 import { StarsMissionStore } from "@cosmora/db";
 import { parseOrder, reviewStock, orderCsv, orderWorkBrief } from "@cosmora/core/order-review";
 import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
@@ -147,6 +148,14 @@ it("runs the saved receipt with three explicitly assigned agents and returns a c
     reviewed_brief_sha256: createHash("sha256").update(brief).digest("hex")
   };
   const receipt = inbox.orderMission(scope, "orders", feed.feed_id, file.file_id, input, missions);
+  const tick = (second: number) =>
+    tickStarsAutomation(
+      missions,
+      [owner],
+      new Date(Date.UTC(2026, 11, 29, 12, 0, second)).toISOString(),
+      real.works.dag
+    ).filter((r) => r.applied);
+  expect(tick(0)).toHaveLength(0);
   const base = "/api/v1/stars/missions/" + receipt.mission_id;
   const { confirmed, managerId, instanceByTask } = real.prepareTeam({
     title: brief,
@@ -195,6 +204,7 @@ it("runs the saved receipt with three explicitly assigned agents and returns a c
     "Пересчитать каждую строку"
   );
   expect(graph().nodes.find((n) => n.goal.includes("Наличие"))?.goal).toContain("Сложить спрос");
+  expect(tick(1)).toHaveLength(0);
   expect(calls).toHaveLength(0);
   coordinator.dag.control(graphId, owner, {
     version: graph().version,
@@ -211,6 +221,10 @@ it("runs the saved receipt with three explicitly assigned agents and returns a c
     ).toBeDefined();
     await coordinator.execute(running.attempts.at(-1)!.work_id, owner);
     coordinator.dag.reconcileAll();
+    const before = calls.length;
+    expect(tick(i * 10 + 2)).toHaveLength(i === 1 ? 1 : 0);
+    expect(tick(i * 10 + 3)).toHaveLength(0);
+    expect(calls).toHaveLength(before);
   }
   const result = graph().nodes.find((n) => n.depends_on.length === 2)!;
   expect(result.status).toBe("completed");

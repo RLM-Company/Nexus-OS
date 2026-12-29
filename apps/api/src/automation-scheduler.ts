@@ -5,7 +5,8 @@ import type {
   GeneralChatStore,
   ScheduledDispatchStore,
   StarsMissionStore,
-  StarsOrgStore
+  StarsOrgStore,
+  WorkDagStore
 } from "@cosmora/db";
 import { canProposeOrganizationInitiative } from "@cosmora/core";
 import { dispatchScheduledChat } from "./scheduled-chat-dispatch.js";
@@ -27,8 +28,12 @@ export interface AutomationSchedulerOptions {
   };
   externalTick?: (now: string) => Promise<void>;
   /** #06 Stars automation: cheap per-tick mission checks through the canonical
-   * scheduler. No second timer; owner ids are supplied by the server. */
-  starsAutomation?: { missions: StarsMissionStore; ownerIds: readonly string[] };
+   * scheduler. Discover new owners on each tick unless explicitly scoped. */
+  starsAutomation?: {
+    missions: StarsMissionStore;
+    ownerIds?: readonly string[];
+    dag?: Pick<WorkDagStore, "get">;
+  };
   logger?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
   /** Server tick cadence in ms. 0 disables the timer entirely. */
   intervalMs?: number;
@@ -281,9 +286,14 @@ export class AutomationScheduler {
     }
 
     if (this.#starsAutomation) {
-      const { missions, ownerIds } = this.#starsAutomation;
+      const { missions, ownerIds, dag } = this.#starsAutomation;
       try {
-        const results = tickStarsAutomation(missions, ownerIds, this.#now());
+        const results = tickStarsAutomation(
+          missions,
+          ownerIds ?? missions.listActiveOwnerIds(),
+          this.#now(),
+          dag
+        );
         for (const result of results) if (result.applied) summary.collected++;
       } catch (cause) {
         record(cause, "Stars automation tick");

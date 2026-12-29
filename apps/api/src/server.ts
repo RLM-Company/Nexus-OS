@@ -883,7 +883,7 @@ try {
     },
     starsAutomation: {
       missions: starsMissionStore,
-      ownerIds: starsMissionStore.listActiveOwnerIds()
+      dag: managerWorkStore.dag
     },
     runner: new AutomationRunner({
       store: automationStore,

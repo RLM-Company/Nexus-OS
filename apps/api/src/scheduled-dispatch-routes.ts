@@ -14,7 +14,10 @@ import {
 import { isValidTimeZone, nextDispatchAt, tickScheduledDispatches } from "@cosmora/core";
 
 import type { GithubIntegration } from "./github-integration.js";
-import { dispatchScheduledStars, scheduledStarsMissionId } from "./scheduled-stars-dispatch.js";
+import {
+  dispatchScheduledStars,
+  existingScheduledStarsMissionId
+} from "./scheduled-stars-dispatch.js";
 
 const body = Type.Object(
   {
@@ -141,21 +144,32 @@ export function registerScheduledDispatchRoutes(options: {
     }
   );
 
-  typed.get("/api/v1/scheduled-dispatches", (request) => ({
-    occurrences: options.store.occurrences(owner(request)).map((entry) => ({
-      ...entry,
-      run_status: entry.run_id
-        ? (options.chats.getRun(entry.run_id, owner(request))?.status ?? null)
-        : null
-    })),
-    items: options.store.list(owner(request)).map((item) => {
-      if (item.kind !== "team_task" || item.status !== "dispatched") return item;
-      const missionId = scheduledStarsMissionId(item);
-      return options.stars?.get(missionId, item.owner_id)
-        ? { ...item, mission_id: missionId }
-        : item;
-    })
-  }));
+  typed.get("/api/v1/scheduled-dispatches", (request) => {
+    const ownerId = owner(request);
+    const items = options.store.list(ownerId);
+    const schedules = new Map(items.map((item) => [item.id, item]));
+    return {
+      occurrences: options.store.occurrences(ownerId).map((entry) => {
+        const item = schedules.get(entry.schedule_id);
+        const missionId =
+          item?.kind === "team_task" && entry.state === "dispatched"
+            ? existingScheduledStarsMissionId(options.stars, item, entry.due_at)
+            : null;
+        return {
+          ...entry,
+          ...(missionId ? { mission_id: missionId } : {}),
+          run_status: entry.run_id
+            ? (options.chats.getRun(entry.run_id, ownerId)?.status ?? null)
+            : null
+        };
+      }),
+      items: items.map((item) => {
+        if (item.kind !== "team_task" || item.status !== "dispatched") return item;
+        const missionId = existingScheduledStarsMissionId(options.stars, item);
+        return missionId ? { ...item, mission_id: missionId } : item;
+      })
+    };
+  });
 
   typed.post(
     "/api/v1/scheduled-dispatches/:id/run-now",
@@ -224,15 +238,17 @@ export function registerScheduledDispatchRoutes(options: {
         if (!options.stars)
           return reply.code(503).send(errorBody("STARS_UNAVAILABLE", "Stars недоступен."));
         try {
-          const missionId = dispatchScheduledStars(
-            options.store,
-            options.stars,
-            item,
-            new Date().toISOString()
-          );
-          return missionId
-            ? { dispatched: true, id: item.id, kind: item.kind, mission_id: missionId }
-            : reply.code(409).send(errorBody("NOT_READY", "Миссия недоступна для передачи."));
+          const now = new Date().toISOString();
+          const missionId = dispatchScheduledStars(options.store, options.stars, item, now);
+          if (missionId)
+            return { dispatched: true, id: item.id, kind: item.kind, mission_id: missionId };
+          if (
+            (item.status === "scheduled" || item.status === "ready") &&
+            item.payload.until_at &&
+            now > item.payload.until_at
+          )
+            return reply.code(409).send(errorBody("SCHEDULE_EXPIRED", "Срок расписания истёк."));
+          return reply.code(409).send(errorBody("NOT_READY", "Миссия недоступна для передачи."));
         } catch (error) {
           if (error instanceof ScheduledDispatchError)
             return reply.code(409).send(errorBody(error.code, "Не удалось передать цель в Stars."));

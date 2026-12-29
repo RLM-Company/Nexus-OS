@@ -639,3 +639,258 @@ it.each([2, 3])(
     expect(missions.list(ownerId)).toMatchObject([{ version: 3, stage: "working" }]);
   }
 );
+
+async function automationFixture(bytes = file()) {
+  const { f, app, base, admin, auth, missions } = await apiFixture();
+  onTestFinished(async () => {
+    await app.close();
+    f.db.close();
+  });
+  const feed = f.create();
+  const feedUrl = base + "/" + feed.feed_id;
+  const revision = { revision: 1, draft_sha256: draft.draft_sha256 };
+  const configure = (
+    patch: Record<string, unknown> = {},
+    headers: Record<string, string> = admin
+  ) =>
+    app.inject({
+      method: "POST",
+      url: feedUrl + "/stars-automation",
+      headers,
+      payload: { ...revision, enabled: true, expected_version: 0, ...patch }
+    });
+  const inspect = async () => {
+    const response = await app.inject({ url: base + "?revision=1", headers: admin });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.body).not.toContain(feed.secret);
+    return response.json<ReturnType<typeof f.inspect>>();
+  };
+  const signed = headers(feed, bytes);
+  const deliver = (payload = signed.payload) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/integrations/order-events/" + feed.feed_id,
+      headers: signed.headers,
+      payload
+    });
+  const order = parseOrder(bytes);
+  const goal = orderWorkBrief(order, reviewStock(order, ""));
+  const prepare = (fileId: string) =>
+    app.inject({
+      method: "POST",
+      url: feedUrl + "/files/" + fileId + "/stars",
+      headers: admin,
+      payload: {
+        ...revision,
+        action: "prepare",
+        file_sha256: checksum(bytes),
+        reviewed_brief_sha256: checksum(Buffer.from(goal ?? "")),
+        stock: ""
+      }
+    });
+  return { f, admin, auth, missions, feed, configure, inspect, deliver, prepare, goal, signed };
+}
+
+it("requires explicit MFA owner consent for the current feed, draft and automation version", async () => {
+  const { f, admin, auth, feed, configure, inspect, deliver, missions } = await automationFixture();
+  const off = { enabled: false, version: 0 };
+  expect((await inspect()).feed?.stars_automation).toEqual(off);
+  expect((await configure({}, {})).statusCode).toBe(401);
+  expect(
+    (await configure({}, { ...admin, authorization: auth("owner-b", "multi_factor") })).statusCode
+  ).toBe(404);
+  expect(
+    (await configure({}, { ...admin, authorization: auth(ownerId, "single_factor") })).statusCode
+  ).toBe(403);
+  expect((await configure({}, { ...admin, origin: "https://other.example.com" })).statusCode).toBe(
+    403
+  );
+  expect(
+    (await configure({}, { ...admin, "x-kosmora-integration-consent": "no" })).statusCode
+  ).toBe(403);
+  for (const patch of [{ execute: true }, { enabled: "true" }, { expected_version: -1 }])
+    expect((await configure(patch)).statusCode).toBe(400);
+  for (const patch of [{ revision: 2 }, { draft_sha256: "0".repeat(64) }])
+    expect((await configure(patch)).statusCode).toBe(409);
+  expect((await inspect()).feed?.stars_automation).toEqual(off);
+
+  const first = await configure();
+  expect(first.statusCode, first.body).toBe(200);
+  expect(first.headers["cache-control"]).toContain("no-store");
+  expect(first.json()).toEqual({ enabled: true, version: 1 });
+  expect((await configure({ enabled: false })).statusCode).toBe(409);
+  expect((await inspect()).feed?.stars_automation).toEqual(first.json());
+  f.inbox.revoke(f.scope, "shop", feed.feed_id);
+  const replacement = f.create();
+  expect((await configure()).statusCode).toBe(404);
+  expect((await deliver()).statusCode).toBe(401);
+  expect((await inspect()).feed).toMatchObject({
+    feed_id: replacement.feed_id,
+    stars_automation: off
+  });
+  expect(missions.list(ownerId)).toHaveLength(0);
+});
+
+it("does not backfill an order delivered after opt-out when consent is restored", async () => {
+  const { configure, inspect, deliver, missions } = await automationFixture();
+  expect((await configure()).statusCode).toBe(200);
+  const off = await configure({ enabled: false, expected_version: 1 });
+  expect(off.statusCode, off.body).toBe(200);
+  expect(off.json()).toEqual({ enabled: false, version: 2 });
+  expect((await deliver()).json()).toMatchObject({ state: "ready", duplicate: false });
+  expect((await configure({ expected_version: 2 })).statusCode).toBe(200);
+  expect((await deliver()).json()).toMatchObject({ state: "ready", duplicate: true });
+  const item = (await inspect()).files[0]!;
+  expect(item.stars_mission_id).toBeNull();
+  expect(item.stars_fallback).toBeNull();
+  expect(missions.list(ownerId)).toHaveLength(0);
+});
+
+it("creates one inactive Stars plan for a verified order and reuses it on manual review with unknown stock", async () => {
+  const { f, configure, inspect, deliver, signed, prepare, goal, missions } =
+    await automationFixture();
+  expect((await configure()).statusCode).toBe(200);
+  expect((await deliver(signed.payload + " ")).statusCode).toBe(401);
+  expect((await inspect()).files).toEqual([]);
+  expect(missions.list(ownerId)).toHaveLength(0);
+
+  const replies = await Promise.all([deliver(), deliver()]);
+  expect(replies.map((r) => r.json<{ duplicate: boolean }>().duplicate).sort()).toEqual([
+    false,
+    true
+  ]);
+  const item = (await inspect()).files[0]!;
+  expect(item.state).toBe("ready");
+  expect(item.stars_mission_id).toMatch(/^mission-order-[a-f0-9]{64}$/u);
+  expect(item.stars_fallback).toBeNull();
+  for (const reply of replies) {
+    expect(reply.statusCode, reply.body).toBe(200);
+    expect(reply.body).not.toMatch(/stars|mission|fallback|sku-0/iu);
+  }
+  const [saved] = missions.list(ownerId);
+  expect(goal).toBeTypeOf("string");
+  expect(saved).toMatchObject({
+    id: item.stars_mission_id,
+    team_scope: f.projectId,
+    goal,
+    order_origin: "signed_feed",
+    order_review: { order_id: "A42", unknown: 2, shortages: 0, total_kopecks: 692 },
+    team_binding: { project_id: f.projectId, activated: false },
+    brief: { input_versions: [checksum(file()), checksum(Buffer.from(goal!))] },
+    version: 3
+  });
+  expect(saved).not.toHaveProperty("execution");
+  expect(saved).not.toHaveProperty("execution_status");
+  expect((await prepare(item.file_id)).json()).toMatchObject({
+    created: false,
+    mission_id: item.stars_mission_id
+  });
+  expect(missions.list(ownerId)).toEqual([saved]);
+});
+
+it.each(["too_long", "unavailable"] as const)(
+  "keeps the signed file and no partial mission on Stars fallback %s",
+  async (reason) => {
+    const bytes = reason === "too_long" ? file(88) : file();
+    const { f, configure, inspect, deliver, feed, missions, prepare } =
+      await automationFixture(bytes);
+    expect((await configure()).statusCode).toBe(200);
+    if (reason === "unavailable")
+      f.db.sqlite.exec(
+        "CREATE TEMP TRIGGER fail_plan BEFORE UPDATE ON main.stars_missions WHEN NEW.version = 3 BEGIN SELECT RAISE(ABORT, 'fixture interrupted plan'); END"
+      );
+    const reply = await deliver();
+    if (reason === "unavailable") f.db.sqlite.exec("DROP TRIGGER temp.fail_plan");
+    expect(reply.statusCode, reply.body).toBe(200);
+    expect(reply.json()).toMatchObject({ state: "ready", duplicate: false });
+    expect(reply.body).not.toMatch(
+      /stars|mission|fallback|too_long|unavailable|fixture interrupted plan/iu
+    );
+    expect((await deliver()).json()).toMatchObject({ state: "ready", duplicate: true });
+    const item = (await inspect()).files[0]!;
+    expect(item).toMatchObject({ state: "ready", stars_fallback: reason });
+    expect(item.stars_mission_id).toBeNull();
+    expect(
+      Buffer.from(f.inbox.download(f.scope, "shop", feed.feed_id, item.file_id).file.payload)
+    ).toEqual(bytes);
+    expect(missions.list(ownerId)).toHaveLength(0);
+    if (reason === "unavailable") {
+      expect((await prepare(item.file_id)).json()).toMatchObject({ created: true });
+      expect(missions.list(ownerId)).toMatchObject([{ version: 3 }]);
+    }
+  }
+);
+
+it("remembers which signed uploads started under uninterrupted consent across a SQLite restart", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kosmora-orders-"));
+  const filename = join(root, "automation.sqlite"),
+    key = randomBytes(32);
+  let f = await fixture(filename, key);
+  try {
+    const feed = f.create();
+    const configure = (enabled: boolean, expected_version: number) =>
+      f.inbox.setStarsAutomation(f.scope, "shop", feed.feed_id, {
+        revision: 1,
+        draft_sha256: draft.draft_sha256,
+        enabled,
+        expected_version
+      });
+    const send = (id: number, offset = 0) => {
+      // Whitespace makes the upload span two chunks while its actual brief still fits.
+      const bytes = Buffer.concat([
+        Buffer.from(
+          file()
+            .toString()
+            .replace("A42", "A" + id)
+        ),
+        Buffer.alloc(orderChunk, 32)
+      ]);
+      const part = headers(feed, bytes, offset, { delivery_id: "dld_" + String(id).repeat(24) });
+      return f.inbox.receive(
+        feed.feed_id,
+        Buffer.from(part.payload),
+        part.auth,
+        new StarsMissionStore(f.db.sqlite)
+      );
+    };
+    expect(send(1).state).toBe("receiving");
+    configure(true, 0);
+    expect(send(2).state).toBe("receiving");
+    configure(false, 1);
+    configure(true, 2);
+    expect(send(3).state).toBe("receiving");
+    expect(new StarsMissionStore(f.db.sqlite).list(ownerId)).toHaveLength(0);
+    f.db.close();
+    f = await fixture(filename, key, f.projectId);
+    expect(f.inspect().feed?.stars_automation).toEqual({ enabled: true, version: 3 });
+    const missions = new StarsMissionStore(f.db.sqlite);
+    for (const id of [1, 2]) {
+      expect(send(id).duplicate).toBe(true);
+      expect(send(id, orderChunk).state).toBe("ready");
+      expect(missions.list(ownerId)).toHaveLength(0);
+    }
+    expect(send(3, orderChunk).state).toBe("ready");
+    expect(send(3, orderChunk).duplicate).toBe(true);
+    expect(missions.list(ownerId)).toMatchObject([{ order_review: { order_id: "A3" } }]);
+    expect(f.inspect().files.find((item) => item.order_id === "A3")?.stars_mission_id).toBe(
+      missions.list(ownerId)[0]!.id
+    );
+  } finally {
+    f.db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each(["stopped", "expired"] as const)(
+  "allows consent withdrawal but refuses new automation on a %s feed",
+  async (state) => {
+    const { f, configure } = await automationFixture();
+    expect((await configure()).statusCode).toBe(200);
+    if (state === "stopped") f.stop.activateProject(f.projectId, "test only", ownerId, ownerId);
+    else f.advance(86401000);
+    const off = await configure({ enabled: false, expected_version: 1 });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json()).toEqual({ enabled: false, version: 2 });
+    expect((await configure({ expected_version: 2 })).statusCode).toBe(409);
+  }
+);

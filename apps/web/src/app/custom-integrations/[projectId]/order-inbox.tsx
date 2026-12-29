@@ -9,6 +9,8 @@ import { verifiedOrder, type ReadyFile } from "./order-download";
 import styles from "./builder.module.css";
 
 type FileEntry = ReadyFile & {
+  stars_mission_id?: string | null;
+  stars_fallback?: "too_long" | "unavailable" | null;
   received: number;
   order_id: string | null;
   line_count: number | null;
@@ -18,6 +20,7 @@ type Feed = {
   feed_id: string;
   revision: number;
   expires_at: number;
+  stars_automation?: { enabled: boolean; version: number };
   expired: boolean;
   stopped: boolean;
 };
@@ -114,6 +117,9 @@ export function OrderInboxPanel({
   const [checked, setChecked] = useState(false);
   const active = useRef<AbortController | null>(null);
   const feed = inbox?.feed;
+  const automation = feed?.stars_automation;
+  const [approval, setApproval] = useState<string | null>(null);
+  const choice = feed && automation ? feed.feed_id + "/" + automation.version : null;
   const receiver = feed
     ? window.location.origin + "/api/v1/integrations/order-events/" + feed.feed_id
     : "";
@@ -163,6 +169,7 @@ export function OrderInboxPanel({
     setError("");
     setNotice("");
     setChecked(false);
+    setApproval(null);
     try {
       await action(controller.signal);
     } catch (cause) {
@@ -199,7 +206,9 @@ export function OrderInboxPanel({
         draft_sha256: draft.draft_sha256
       });
       setInbox({
+        ...(inbox.stars_available ? { stars_available: true } : {}),
         feed: {
+          ...(inbox.stars_available ? { stars_automation: { enabled: false, version: 0 } } : {}),
           feed_id: created.feed_id,
           revision,
           expires_at: created.expires_at,
@@ -209,6 +218,33 @@ export function OrderInboxPanel({
         files: []
       });
       setCredential({ feed_id: created.feed_id, secret: created.secret });
+    });
+  }
+
+  function changeAutomation() {
+    if (
+      !feed ||
+      !automation ||
+      !inbox?.stars_available ||
+      (!automation.enabled && (!choice || approval !== choice))
+    )
+      return;
+    void run(async (signal) => {
+      // A lost response must be reconciled by reading before another decision.
+      setInbox(null);
+      try {
+        await call(base + "/" + feed.feed_id + "/stars-automation", signal, "POST", {
+          revision,
+          draft_sha256: draft.draft_sha256,
+          enabled: !automation.enabled,
+          expected_version: automation.version
+        });
+      } catch {
+        if (signal.aborted) return;
+        setError("Изменение не подтверждено. Обновите заказы и проверьте состояние автоматизации.");
+        return;
+      }
+      await reload(signal);
     });
   }
 
@@ -354,6 +390,38 @@ export function OrderInboxPanel({
           {credential && credential.feed_id === feed.feed_id && (
             <Secret secret={credential.secret} clear={() => setCredential(null)} />
           )}
+          {inbox.stars_available && automation && (
+            <section className={styles.picker} aria-label="Автоматизация Stars">
+              <strong>Черновики Stars · {automation.enabled ? "включены" : "выключены"}</strong>
+              <p>
+                Для каждого нового заказа Stars подготовит сверку. Остатки останутся неизвестными до
+                ввода вручную. Запуск команды требует отдельного подтверждения.
+              </p>
+              {!automation.enabled && !feed.expired && !feed.stopped && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!choice && approval === choice}
+                    disabled={busy}
+                    onChange={(event) => setApproval(event.target.checked ? choice : null)}
+                  />
+                  Разрешаю сохранять новые заказы в Stars этого проекта до отключения или окончания
+                  приёма. Копии останутся после отзыва канала.
+                </label>
+              )}
+              {(automation.enabled || (!feed.expired && !feed.stopped)) && (
+                <div className={styles.orderActions}>
+                  <button
+                    type="button"
+                    disabled={busy || (!automation.enabled && approval !== choice)}
+                    onClick={changeAutomation}
+                  >
+                    {automation.enabled ? "Отключить автоподготовку" : "Включить автоподготовку"}
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
           {inbox.files.length === 0 && <p>Пока нет заказов. После отправки обновите список.</p>}
           {inbox.files.map((file) => (
             <div key={file.file_id} className={styles.picker}>
@@ -365,6 +433,25 @@ export function OrderInboxPanel({
                   <p>
                     Позиций — {file.line_count}. Проверено {file.size_bytes} байт.
                   </p>
+                  {file.stars_mission_id &&
+                    /^mission-order-[a-f0-9]{64}$/u.test(file.stars_mission_id) && (
+                      <p>
+                        <a
+                          style={{ textDecoration: "underline" }}
+                          href={"/stars?mission=" + file.stars_mission_id}
+                        >
+                          Открыть сверку в Stars
+                        </a>{" "}
+                        · без складских данных
+                      </p>
+                    )}
+                  {file.stars_fallback && (
+                    <p role="status">
+                      {file.stars_fallback === "too_long"
+                        ? "Заказ не помещается в задание Stars. Скачайте таблицу CSV из сверки."
+                        : "Заказ сохранён. Откройте сверку, чтобы подготовить миссию вручную."}
+                    </p>
+                  )}
                   <details>
                     <summary>Контрольная сумма SHA-256</summary>
                     <code>{file.sha256}</code>
