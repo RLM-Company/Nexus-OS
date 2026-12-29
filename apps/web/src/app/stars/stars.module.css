@@ -66,6 +66,17 @@
   font-weight: 600;
   cursor: pointer;
 }
+.workFiles button.stepAction {
+  background: transparent;
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  margin: 0 0.5rem 0.35rem 0;
+  font-weight: 500;
+}
+.workFiles p.planLimit {
+  margin: 0.7rem 0;
+  font-size: 0.88rem;
+}
 .workFiles button:disabled {
   opacity: 0.48;
   cursor: default;

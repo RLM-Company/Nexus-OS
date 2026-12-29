@@ -22,7 +22,13 @@ export type MissionExecution = {
   project_sharing?: { enabled: boolean };
   node_messages?: StarsNodeMessage[];
   execution?: { project_id: string; graph_id: string; manager_node_id: string };
-  work_continuation?: { graph_id: string; goal: string; sha256: string };
+  work_continuation?: {
+    graph_id: string;
+    goal: string;
+    steps?: string[];
+    auto_repair?: boolean;
+    sha256: string;
+  };
   execution_acceptance?: {
     graph_version: number;
     sha256: string;
@@ -103,6 +109,9 @@ export function StarsExecution<Mission extends MissionExecution>({
     manager,
     selectedIds
   ]);
+  const [steps, setSteps] = useState<string[]>([]);
+  const [repair, setRepair] = useState(false);
+  const limit = 3 * (1 + steps.length + Number(repair));
   const [nextGoal, setNextGoal] = useState("");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -188,9 +197,14 @@ export function StarsExecution<Mission extends MissionExecution>({
     if (
       !accepted ||
       !goal ||
+      steps.some((s) => !s.trim()) ||
       pending ||
       !window.confirm(
-        "Передать итоговые файлы менеджера и запустить следующее поручение в Koswork? До 3 запросов модели."
+        "Передать итоговые файлы менеджера и запустить план в Koswork? Шагов — " +
+          (1 + steps.length) +
+          ". До " +
+          limit +
+          " запросов модели."
       )
     )
       return;
@@ -200,6 +214,9 @@ export function StarsExecution<Mission extends MissionExecution>({
       onBound(
         await post<Mission>(missionPath + "/execution/continue-work", {
           accepted_sha256: accepted.sha256,
+          steps: steps.map((s) => s.trim()),
+          auto_repair: repair,
+          max_model_requests: limit,
           goal,
           acknowledge_cost: true
         })
@@ -215,7 +232,12 @@ export function StarsExecution<Mission extends MissionExecution>({
           const saved = (await response.json()) as Mission;
           onBound(saved);
           if (saved.work_continuation) {
-            if (saved.work_continuation.goal !== goal)
+            if (
+              saved.work_continuation.goal !== goal ||
+              JSON.stringify(saved.work_continuation.steps ?? []) !==
+                JSON.stringify(steps.map((s) => s.trim())) ||
+              Boolean(saved.work_continuation.auto_repair) !== repair
+            )
               setNotice("У этого результата уже есть другое поручение.");
             return;
           }
@@ -519,7 +541,17 @@ export function StarsExecution<Mission extends MissionExecution>({
                     <strong>Продолжение в Koswork</strong>
                     {mission.work_continuation ? (
                       <>
-                        <p>{mission.work_continuation.goal}</p>
+                        <ol>
+                          {[
+                            mission.work_continuation.goal,
+                            ...(mission.work_continuation.steps ?? [])
+                          ].map((task, i) => (
+                            <li key={i}>{task}</li>
+                          ))}
+                        </ol>
+                        {mission.work_continuation.auto_repair && (
+                          <p>Разрешено одно исправление по замечанию критика.</p>
+                        )}
                         <Link
                           href={
                             "/?project=" +
@@ -534,8 +566,8 @@ export function StarsExecution<Mission extends MissionExecution>({
                     ) : (
                       <>
                         <p>
-                          Передадим только итоговые файлы менеджера. На один результат можно
-                          запустить одно поручение.
+                          Передадим только итоговые файлы менеджера. Каждый следующий шаг получает
+                          результат предыдущего. До пяти шагов в одном плане.
                         </p>
                         <ul>
                           {runtime.nodes
@@ -557,9 +589,55 @@ export function StarsExecution<Mission extends MissionExecution>({
                             onChange={(event) => setNextGoal(event.target.value)}
                           />
                         </label>
+                        {steps.map((task, i) => (
+                          <div key={i}>
+                            <label>
+                              Шаг {i + 2}
+                              <textarea
+                                rows={2}
+                                maxLength={4000}
+                                value={task}
+                                disabled={pending}
+                                onChange={(event) =>
+                                  setSteps(steps.map((s, k) => (k === i ? event.target.value : s)))
+                                }
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className={styles.stepAction}
+                              disabled={pending}
+                              onClick={() => setSteps(steps.filter((_, k) => k !== i))}
+                            >
+                              Убрать шаг {i + 2}
+                            </button>
+                          </div>
+                        ))}
+                        {steps.length < 4 && (
+                          <button
+                            type="button"
+                            className={styles.stepAction}
+                            disabled={pending}
+                            onClick={() => setSteps([...steps, ""])}
+                          >
+                            Добавить шаг
+                          </button>
+                        )}
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={repair}
+                            disabled={pending}
+                            onChange={(event) => setRepair(event.target.checked)}
+                          />{" "}
+                          Разрешить одно исправление по замечанию критика на весь план
+                        </label>
+                        <p className={styles.planLimit}>
+                          Шагов — {1 + steps.length}. До {limit} запросов модели.
+                        </p>
                         <button
                           type="button"
-                          disabled={pending || !nextGoal.trim()}
+                          disabled={pending || !nextGoal.trim() || steps.some((s) => !s.trim())}
                           onClick={() => void continueWork()}
                         >
                           Передать и запустить в Koswork

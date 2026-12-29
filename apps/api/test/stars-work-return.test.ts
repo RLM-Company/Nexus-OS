@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
 
-for (const mode of ["success", "changed", "rollback"] as const)
+for (const mode of ["success", "changed", "rollback", "chain", "reject"] as const)
   it("returns accepted manager results to a single isolated Work step: " + mode, async () => {
     let phase = 0;
     const real = await starsWorkRuntime(
@@ -19,6 +19,12 @@ for (const mode of ["success", "changed", "rollback"] as const)
             needs_critic: false,
             requires_external_actions: false
           };
+        if (
+          req.task_type === "manager_work_review" &&
+          (mode === "chain" || mode === "reject") &&
+          (phase === 5 || (mode === "reject" && phase === 6))
+        )
+          return { verdict: "FAIL", reason: "Correct missing totals" };
         if (req.task_type === "manager_work_review") return { verdict: "PASS", reason: "Checked" };
         return {
           files: [
@@ -98,6 +104,53 @@ for (const mode of ["success", "changed", "rollback"] as const)
       expect((await post(app, endpoint, input)).statusCode).toBe(500);
       expect(count()).toBe(initial);
       expect(calls).toHaveLength(before);
+      return;
+    }
+    if (mode === "chain" || mode === "reject") {
+      const chain = {
+        ...input,
+        steps: ["Сверить суммы", "Собрать отчёт"],
+        auto_repair: true,
+        max_model_requests: 12
+      };
+      expect((await post(app, endpoint, { ...chain, max_model_requests: 9 })).statusCode).toBe(400);
+      expect(
+        (await post(app, endpoint, { ...chain, steps: [" "], max_model_requests: 9 })).statusCode
+      ).toBe(400);
+      expect(
+        (
+          await post(app, endpoint, {
+            ...chain,
+            steps: Array(5).fill("Лишний шаг"),
+            max_model_requests: 21
+          })
+        ).statusCode
+      ).toBe(400);
+      expect(count()).toBe(initial);
+      const reply = await post(app, endpoint, chain);
+      expect(reply.statusCode, reply.body).toBe(200);
+      const next = reply.json<{ work_continuation: { graph_id: string } }>().work_continuation
+        .graph_id;
+      expect(
+        (await post(app, endpoint, { ...chain, steps: ["Другое", "Собрать отчёт"] })).statusCode
+      ).toBe(409);
+      const replay = await post(app, endpoint, chain);
+      expect(replay.statusCode).toBe(200);
+      expect(
+        replay.json<{ work_continuation: { graph_id: string } }>().work_continuation.graph_id
+      ).toBe(next);
+      expect(count()).toBe(initial + 1);
+      const state = () => coordinator.dag.get(next, owner)!;
+      await step(next);
+      await step(next);
+      expect(JSON.stringify(calls.slice(before + 3))).toContain("work-finished-441");
+      await step(next);
+      expect(JSON.stringify(calls.slice(before + 6))).toContain("Correct missing totals");
+      if (mode === "chain") await step(next);
+      coordinator.dag.advance();
+      expect(state().nodes.map((n) => n.attempts.length)).toEqual([1, 2, mode === "chain" ? 1 : 0]);
+      expect(state().execution?.status).toBe(mode === "chain" ? "completed" : "failed");
+      expect(calls.length - before).toBeLessThanOrEqual(12);
       return;
     }
     const [a, b] = await Promise.all([post(app, endpoint, input), post(app, endpoint, input)]);

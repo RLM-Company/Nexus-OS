@@ -524,6 +524,13 @@ test("shares a single Stars mission with project roles and fences revoked access
     await expect(start).toBeDisabled();
     const goal = "Собери записку об итогах проверки";
     await follow.getByLabel("Следующее поручение").fill(goal);
+    await follow.getByText("Добавить шаг").click();
+    await expect(start).toBeDisabled();
+    await follow.getByLabel("Шаг 2", { exact: true }).fill("Подготовить резюме");
+    await follow.getByRole("checkbox").check();
+    await expect(follow).toContainText("До 9 запросов модели");
+    await follow.getByText("Добавить шаг").click();
+    await follow.getByText("Убрать шаг 3").click();
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 1050 });
       await expect
@@ -558,6 +565,7 @@ test("shares a single Stars mission with project roles and fences revoked access
     expect((await participant.request.get(privatePlan)).status()).toBe(404);
     await page.reload();
     await expect(next).toHaveAttribute("href", nextHref!);
+    await expect(follow).toContainText("Подготовить резюме");
     expect(writes).toBe(1);
     await expect
       .poll(
@@ -565,7 +573,7 @@ test("shares a single Stars mission with project roles and fences revoked access
           const reply = await request.get(privatePlan + "/results");
           expect(reply.status()).toBe(200);
           const bundle = (await reply.json()) as { completed_steps: number; files: unknown[] };
-          return bundle.completed_steps === 1 && bundle.files.length > 0;
+          return bundle.completed_steps === 2 && bundle.files.length >= 2;
         },
         { timeout: 25000 }
       )

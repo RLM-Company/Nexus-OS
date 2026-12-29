@@ -1013,7 +1013,14 @@ export function registerStarsMissionRoutes({
 
   app.post<{
     Params: { id: string };
-    Body: { accepted_sha256: string; goal: string; acknowledge_cost: true };
+    Body: {
+      accepted_sha256: string;
+      goal: string;
+      steps?: string[];
+      auto_repair?: boolean;
+      max_model_requests?: number;
+      acknowledge_cost: true;
+    };
   }>(
     base + "/:id/execution/continue-work",
     {
@@ -1024,6 +1031,13 @@ export function registerStarsMissionRoutes({
           {
             accepted_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
             goal: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }),
+            steps: Type.Optional(
+              Type.Array(Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }), {
+                maxItems: 4
+              })
+            ),
+            auto_repair: Type.Optional(Type.Boolean()),
+            max_model_requests: Type.Optional(Type.Integer({ minimum: 3, maximum: 18 })),
             acknowledge_cost: Type.Literal(true)
           },
           { additionalProperties: false }
@@ -1056,10 +1070,19 @@ export function registerStarsMissionRoutes({
         accepted.sha256 !== request.body.accepted_sha256
       )
         return reply.code(409).send({ error: "STARS_ACCEPTANCE_REQUIRED" });
-      const previous = mission.work_continuation as { goal: string; sha256: string } | undefined;
+      const previous = mission.work_continuation as
+        { goal: string; steps?: string[]; auto_repair?: boolean; sha256: string } | undefined;
       const goal = request.body.goal.trim();
+      const steps = (request.body.steps ?? []).map((s) => s.trim());
+      const repair = request.body.auto_repair ?? false;
+      const limit = 3 * (1 + steps.length + Number(repair));
+      if ((request.body.max_model_requests ?? 3) !== limit)
+        return reply.code(400).send({ error: "STARS_PLAN_LIMIT_MISMATCH" });
       if (previous)
-        return previous.goal === goal && previous.sha256 === accepted.sha256
+        return previous.goal === goal &&
+          previous.sha256 === accepted.sha256 &&
+          (previous.auto_repair ?? false) === repair &&
+          JSON.stringify(previous.steps ?? []) === JSON.stringify(steps)
           ? withExecution(mission, owner)
           : reply.code(409).send({ error: "STARS_ALREADY_CONTINUED" });
       try {
@@ -1067,7 +1090,14 @@ export function registerStarsMissionRoutes({
         if (!graph || graph.version !== accepted.graph_version)
           return reply.code(409).send({ error: "STALE_DAG" });
         const saved = store.continueInWork(mission, owner, () =>
-          dag.startAcceptedStarsWork(graph, run.manager_node_id, goal, accepted.sha256)
+          dag.startAcceptedStarsWork(
+            graph,
+            run.manager_node_id,
+            goal,
+            accepted.sha256,
+            steps,
+            repair
+          )
         );
         return withExecution(saved, owner);
       } catch (error) {

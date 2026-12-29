@@ -3115,7 +3115,14 @@ export class WorkDagCoordinator {
     );
   }
 
-  startAcceptedStarsWork(source: WorkDag, managerId: string, goal: string, acceptedSha: string) {
+  startAcceptedStarsWork(
+    source: WorkDag,
+    managerId: string,
+    goal: string,
+    acceptedSha: string,
+    steps: string[],
+    repair: boolean
+  ) {
     const owner = source.owner_id;
     const project = source.project_id;
     if (
@@ -3137,15 +3144,15 @@ export class WorkDagCoordinator {
     const graph = this.create(project, owner, owner, {
       client_request_id: "stars:" + createHash("sha256").update(key).digest("hex"),
       title: "Продолжение Stars · " + goal.slice(0, 100),
-      nodes: [
-        {
-          id: "follow-up",
-          title: "Проверить и продолжить",
-          goal,
-          depends_on: [],
-          requires_critic: true
-        }
-      ]
+      nodes: [goal, ...steps].map((task, i) => ({
+        id: i === 0 ? "follow-up" : "follow-up-" + (i + 1),
+        title: steps.length
+          ? "Шаг " + (i + 1) + " · " + task.slice(0, 100)
+          : "Проверить и продолжить",
+        goal: task,
+        depends_on: i === 0 ? [] : [i === 1 ? "follow-up" : "follow-up-" + i],
+        requires_critic: true
+      }))
     });
     this.bindStarsWorkFiles(graph, key, ref);
     const saved = this.works.dag.get(graph.id, owner)!;
@@ -3153,9 +3160,10 @@ export class WorkDagCoordinator {
       version: saved.version,
       action: "run_plan",
       acknowledge_cost: true,
-      max_model_requests: 3
+      max_model_requests: 3 * (1 + steps.length + Number(repair)),
+      ...(repair ? { auto_repair: true } : {})
     });
-    return { graph_id: saved.id, goal, sha256: acceptedSha };
+    return { graph_id: saved.id, goal, sha256: acceptedSha, steps, auto_repair: repair };
   }
 
   results(id: string, owner: string) {
