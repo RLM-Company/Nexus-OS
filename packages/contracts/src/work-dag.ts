@@ -105,6 +105,10 @@ export interface WorkDagAttempt {
   started_at: string;
   source_artifact_ids: string[];
   repair?: { rejected_attempt: number; reason: string };
+  /** Selected at dispatch. Never infer a method for historical attempts. */
+  repair_outcome?: "critic_pass" | "critic_rejected" | "unconfirmed";
+  repair_method?:
+    "recalculate" | "verify_sources" | "validate_structure" | "check_coverage" | "rebuild";
   organization_reassignment?: OrganizationReassignment;
   organization_quality?: OrganizationQualityGrant;
   organization_quality_revision?: OrganizationQualityRevision;

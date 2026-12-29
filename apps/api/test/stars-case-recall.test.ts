@@ -4,7 +4,7 @@ import {
   type StarsOrganizationInput,
   type OrganizationCanvas
 } from "@cosmora/contracts";
-import { learningExamples, networkDistances } from "../src/stars-case-recall.js";
+import { caseRelevance, learningExamples, networkDistances } from "../src/stars-case-recall.js";
 
 describe("Stars case retrieval", () => {
   const allowed = new Set(["a", "b", "c", "d", "e", "f"]);
@@ -44,6 +44,15 @@ describe("Stars case retrieval", () => {
       expect([...networkDistances("a", changed, graph, allowed).keys()]).toEqual(["a", "b"]);
     }
   );
+  it("matches the selected chat subject, not the wrapper or a partial word", () => {
+    const relevance = caseRelevance("Ответь на сообщение №5. Создай reply.md", [
+      "Проверь НДС и ＡＰＩ"
+    ]);
+    expect(relevance({ situation: "ндс", action: "API" })).toBe(2);
+    expect(relevance({ situation: "Ответь на сообщение", action: "Создай reply.md" })).toBe(0);
+    expect(relevance({ situation: "capitals", action: "индс" })).toBe(0);
+    expect(caseRelevance("Tax totals", [])({ situation: "PreTax", action: "Taxable" })).toBe(0);
+  });
   it("only accepts bounded structured summaries without contact details or credentials", () => {
     const record = {
       situation: "delivery",
@@ -112,11 +121,66 @@ describe("Stars learning from eligible cases", () => {
     ]);
     expect(learningExamples([example("a", "failed")])[0]?.reports.assessment).toBe("caution");
   });
+  it("retains a matching alternative even when a stronger unrelated match filled the third slot", () => {
+    const warning = example("failure", "failed", 0, 6, "Guess");
+    const alternate = example("solution", "worked", 2, 1, "Verify");
+    alternate.entry.record.situation = " PURCHASING  ";
+    const selected = learningExamples([
+      warning,
+      example("other", "unknown", 1, 5, "Check"),
+      example("third", "unknown", 1, 4, "Review"),
+      alternate
+    ]);
+    expect(selected.map((x) => x.source_work)).toEqual(["failure", "other", "solution"]);
+    expect(selected[0]).toMatchObject({
+      approach: "compare_alternative",
+      alternative_source: "solution"
+    });
+    expect(selected[2]?.approach).toBe("adapt_and_verify");
+  });
+  it("does not turn irrelevant, mixed or different situations into recommendations", () => {
+    const other = example("other", "worked", 1, 3, "Recalculate");
+    other.entry.record.situation = "Shipping";
+    const matches = learningExamples([
+      example("warning", "failed", 0, 5),
+      example("mixed", "worked", 1, 4),
+      other,
+      example("irrelevant", "worked", 1, 0, "Verify")
+    ]);
+    expect(matches.map((x) => x.source_work)).toEqual(["warning", "other"]);
+    expect(matches[0]?.approach).toBe("test_assumptions");
+    expect(matches[0]).not.toHaveProperty("alternative_source");
+    expect(learningExamples([example("none", "worked", 0, 0)])).toEqual([]);
+  });
+  it("keeps a warning when positive peer examples would fill the prompt", () => {
+    const selected = learningExamples([
+      example("a", "worked"),
+      example("b", "worked", 1, 1, "audit"),
+      example("c", "worked", 1, 1, "review"),
+      example("d", "failed", 0, 1, "guess")
+    ]);
+    expect(selected).toHaveLength(3);
+    const warning = selected.find((item) => item.source_work === "d");
+    expect(warning?.approach).toBe("compare_alternative");
+    expect(selected.some((item) => item.source_work === warning?.alternative_source)).toBe(true);
+  });
+  it("continues past an unrelated warning and keeps the top ranked item", () => {
+    const first = example("first", "failed", 0, 6);
+    first.entry.record.situation = "Shipping";
+    const selected = learningExamples([
+      first,
+      example("second", "failed", 1, 4),
+      example("third", "unknown", 1, 3, "audit"),
+      example("fourth", "worked", 1, 2, "verify")
+    ]);
+    expect(selected.map((x) => x.source_work)).toEqual(["first", "second", "fourth"]);
+    expect(selected[1]?.alternative_source).toBe("fourth");
+  });
   it("offers a peer method only for a relevant unfamiliar approach", () => {
     const peer = example("1", "worked");
     expect(learningExamples([peer])[0]?.mentor_example).toBe(true);
     expect(learningExamples([peer, example("2", "worked", 0)])[0]?.mentor_example).toBe(false);
-    expect(learningExamples([example("1", "worked", 2, 0)])[0]?.mentor_example).toBe(false);
+    expect(learningExamples([example("1", "worked", 2, 0)])).toEqual([]);
     expect(
       learningExamples([
         peer,

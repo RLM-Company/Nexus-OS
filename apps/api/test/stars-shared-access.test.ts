@@ -50,7 +50,7 @@ const identityOf = (header?: string): IdentityContext => {
 /** A stub coordinator: the graph is real (WorkDagStore), the archive is a
  * deterministic ZIP-like byte sequence so the download assertion is honest
  * about bytes without needing a model run. */
-const stubDag = (dagStore: WorkDagStore, applied: string[]) => {
+const stubDag = (dagStore: WorkDagStore, applied: string[], allowed: () => boolean) => {
   const graph = {
     id: "graph-shared",
     project_id: "ignored",
@@ -63,8 +63,18 @@ const stubDag = (dagStore: WorkDagStore, applied: string[]) => {
         title: "Общий отчёт",
         status: "completed",
         depends_on: [],
-        attempts: [],
-        artifacts: [{ id: "art-1", name: "report.md", published: true }]
+        attempts: [
+          {
+            number: 2,
+            work_id: "work-private",
+            source_artifact_ids: ["source-private"],
+            repair: { reason: "original private feedback", rejected_attempt: 1 },
+            repair_method: "verify_sources"
+          }
+        ],
+        result: { review: { verdict: "PASS", reason: "review private details" } },
+        goal: "original private goal",
+        artifacts: [{ work_id: "work-private", id: "art-1", name: "report.md", published: true }]
       },
       {
         id: "pending",
@@ -94,12 +104,12 @@ const stubDag = (dagStore: WorkDagStore, applied: string[]) => {
     },
     control: () => graph,
     advance: () => undefined,
-    starsInputsAllowed: () => true,
+    starsInputsAllowed: (_graph: unknown, node: { id: string }) => node.id !== "ex-a" || allowed(),
     resultsArchive: () => Buffer.from("PK\x03\x04stars-shared-report")
   } as never;
 };
 
-const setup = async () => {
+const setup = async (allowed: () => boolean = () => true) => {
   const db = openDatabase(":memory:");
   dbs.push(db);
   await runMigrations(db);
@@ -117,7 +127,7 @@ const setup = async () => {
     projects,
     membership: memberships,
     orgStore: new StarsOrgStore(db.sqlite),
-    dag: stubDag(dagStore, applied),
+    dag: stubDag(dagStore, applied, allowed),
     identityFor: (request) => identityOf(request.headers["x-session"] as string | undefined)
   });
   const created = await app.inject({
@@ -143,6 +153,12 @@ const setup = async () => {
         project_id: project.id,
         composition_id: "composition-1",
         manager_node_id: "manager"
+      },
+      execution_acceptance: {
+        graph_id: "graph-shared",
+        graph_version: 1,
+        sha256: "receipt-private",
+        evidence: [{ id: "art-1", node_id: "ex-a", name: "report.md" }]
       },
       project_sharing: { enabled: true, graph_id: "graph-shared" },
       stage: "completed"
@@ -272,6 +288,35 @@ describe("Stars shared access for two accounts", () => {
     }
   );
 
+  it("withdraws affected previews, reviews and archives without hiding independent steps", async () => {
+    let permitted = true;
+    const f = await setup(() => permitted);
+    f.memberships.invite(f.project.id, accountA, { account_id: accountB, role: "viewer" });
+    f.memberships.accept(f.project.id, accountB);
+    const base = "/api/v1/stars/missions/" + f.missionId;
+    const get = (suffix = "") => injectAs(f.app, accountB, "GET", base + suffix);
+    const visible = await get();
+    expect(visible.body).toContain("review private details");
+    expect(visible.body).toContain("receipt-private");
+    expect(visible.body).not.toContain("original private feedback");
+    expect(visible.body).toContain("critic_pass");
+    permitted = false;
+    for (const response of [
+      await get(),
+      await injectAs(f.app, accountB, "GET", "/api/v1/stars/missions")
+    ]) {
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toContain("STARS_MESSAGE_ACCESS_REVOKED");
+      expect(response.body).toContain("Собрать отчёт");
+      for (const text of ["private", "report.md", "critic_pass", "verify_sources"])
+        expect(response.body).not.toContain(text);
+    }
+    expect((await get("/project-results.zip")).statusCode).toBe(409);
+    expect((await get("/project-results.zip?node_id=ex-a")).statusCode).toBe(409);
+    const owner = await injectAs(f.app, accountA, "GET", base);
+    expect(owner.body).toContain("original private feedback");
+    expect(owner.body).toContain("receipt-private");
+  });
   it("honours a disabled session independently of an active membership", async () => {
     const f = await setup();
     f.memberships.invite(f.project.id, accountA, {

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { tickStarsAutomation } from "../src/stars-automation-ticker.js";
-import { StarsMissionStore } from "@cosmora/db";
+import { StarsMissionStore, type PolicyStore } from "@cosmora/db";
 import { parseOrder, reviewStock, orderCsv, orderWorkBrief } from "@cosmora/core/order-review";
 import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
 import { CustomConnectorGrantStore } from "../src/integrations/custom-connector-grant-store.js";
@@ -54,6 +54,27 @@ const tasks: [string, string, string] = [
   "Сверить арифметику",
   "Сверить наличие"
 ];
+function orderApprovals(policy: PolicyStore) {
+  const approvals: string[] = [];
+  const approve = (result: unknown) => {
+    expect(result).toMatchObject({ status: "WAITING_CONFIRMATION" });
+    const { confirmation_id } = result as { confirmation_id: string };
+    const challenge = policy.getConfirmation(confirmation_id)!;
+    expect(
+      policy.decideConfirmation({
+        confirmationId: confirmation_id,
+        challengeNonce: challenge.challenge_nonce,
+        decision: "approve",
+        decidedBy: owner,
+        approvalMethod: "session",
+        decidedAt: new Date().toISOString()
+      }).status
+    ).toBe("APPROVED");
+    approvals.push(confirmation_id);
+  };
+  return { approve, approvals };
+}
+
 const sendScript = new URL("../../../scripts/send-connector-order.mjs", import.meta.url).href;
 type Sender = (
   order: { receiver: string; source: string; secret: string; filename: string; bytes: Buffer },
@@ -458,23 +479,7 @@ it("hands a signed shop order through two Stars workers and a manager to one pro
   );
   const bridge = new CustomConnectorHandoff(customModes, exec, guardProposal);
   const key = [scope, proposal.generation, proposal.proposal_id, grant.generation] as const;
-  const approvals: string[] = [];
-  const approve = (result: unknown) => {
-    expect(result).toMatchObject({ status: "WAITING_CONFIRMATION" });
-    const { confirmation_id } = result as { confirmation_id: string };
-    const challenge = policy.getConfirmation(confirmation_id)!;
-    expect(
-      policy.decideConfirmation({
-        confirmationId: confirmation_id,
-        challengeNonce: challenge.challenge_nonce,
-        decision: "approve",
-        decidedBy: owner,
-        approvalMethod: "session",
-        decidedAt: new Date().toISOString()
-      }).status
-    ).toBe("APPROVED");
-    approvals.push(confirmation_id);
-  };
+  const { approve, approvals } = orderApprovals(policy);
   const snapshot = bridge.previewSnapshot(...key);
   const inspect = () => bridge.snapshot(...key, snapshot.reviewed_plan_sha256, () => {});
   approve(await inspect());
@@ -578,3 +583,219 @@ it("hands a signed shop order through two Stars workers and a manager to one pro
     );
   }
 }, 120_000);
+
+it.each(["on_hold", "ready"] as const)(
+  "keeps two independent Stars approvals separate when the first shop update is %s",
+  async (winner) => {
+    const real = await starsWorkRuntime(source, (request) => {
+      if (request.task_type === "manager_work_plan")
+        return {
+          summary: "Проверка заказа",
+          instructions: "Приложить файл",
+          complexity: "simple",
+          needs_critic: false,
+          requires_external_actions: false
+        };
+      if (request.task_type === "manager_work_review") {
+        const candidate = request.messages.at(-1)?.content ?? "";
+        const valid =
+          candidate.includes("K-185") &&
+          (!candidate.includes("integration_plans") || candidate.includes("decision.txt"));
+        return { verdict: valid ? "PASS" : "FAIL", reason: "Проверить заказ в файле" };
+      }
+      const text = request.messages.map((m) => m.content).join("\n");
+      const status = text.includes("reserve-stock")
+        ? "on_hold"
+        : text.includes("dispatch-stock")
+          ? "ready"
+          : null;
+      if (!status || !text.includes(example.order_id)) throw Error("MISSING_ORDER_GOAL");
+      if (text.includes(tasks[1]))
+        return { files: [{ name: "amount.txt", content: "K-185 89200" }] };
+      if (text.includes(tasks[2]))
+        return { files: [{ name: "stock.txt", content: "K-185 " + status }] };
+      const name = text.match(/custom_plan_[a-f0-9]{24}/u)?.[0];
+      if (
+        !name ||
+        !text.includes("amount.txt") ||
+        !text.includes("stock.txt") ||
+        !text.includes("K-185 " + status)
+      )
+        throw Error("MISSING_REVIEWED_INPUTS");
+      return {
+        integration_proposals: [
+          { name, arguments: { path: { id: example.order_id }, body: { status } } }
+        ],
+        files: [{ name: "decision.txt", content: "K-185 " + status }]
+      };
+    });
+    const { db, coordinator, scope, projA, connectors, customModes, policy, draft, guardProposal } =
+      real;
+    const start = real.createTeam({
+      title: "Проверка K-185",
+      input: "order-v1",
+      criteria: "Согласовать статус заказа",
+      tasks,
+      methods: ["PATCH", "GET"]
+    });
+    const first = await start("reserve-stock");
+    const second = await start("dispatch-stock");
+    expect(first.state.execution.graph_id).not.toBe(second.state.execution.graph_id);
+    const firstAgents = new Set(first.state.runtime.nodes.map((n) => n.instance_id));
+    expect(second.state.runtime.nodes.some((n) => firstAgents.has(n.instance_id))).toBe(false);
+    const run = async (mission: typeof first) => {
+      const id = mission.state.execution.graph_id;
+      const graph = () => coordinator.dag.get(id, owner, projA)!;
+      coordinator.dag.control(id, owner, {
+        version: graph().version,
+        action: "run_plan",
+        acknowledge_cost: true,
+        max_model_requests: 9
+      });
+      for (let i = 0; i < 3; i++) {
+        coordinator.dag.advance();
+        const worker = graph().nodes.find((n) => n.status === "running")!;
+        expect(worker).toBeDefined();
+        const job = worker.attempts.at(-1)!.work_id;
+        if (worker.depends_on.length) real.allowProposal(job);
+        await coordinator.execute(job, owner);
+        coordinator.dag.reconcileAll();
+      }
+      const completed = graph();
+      expect(completed.nodes.every((n) => n.status === "completed")).toBe(true);
+      const manager = completed.nodes.find((n) => n.depends_on.length === 2)!;
+      expect(manager.attempts[0]!.source_artifact_ids).toHaveLength(2);
+      return customModes
+        .proposals(scope)
+        .find((p) => p.subject_id === manager.attempts[0]!.work_id)!;
+    };
+    const hold = await run(first),
+      ready = await run(second);
+    expect(hold.proposal_id).not.toBe(ready.proposal_id);
+    const cipher = new CustomCredentialCipher(randomBytes(32));
+    const grants = new CustomConnectorGrantStore(db.sqlite, connectors, cipher);
+    const grant = grants.connect(scope, "orders", {
+      revision: 1,
+      draft_sha256: draft.draft_sha256,
+      operations: draft.operations.map((op) => op.id),
+      credential: null,
+      lifetime_seconds: 600,
+      max_calls: 5
+    }).grant!;
+    const journal: string[] = [];
+    let version = 1,
+      status = "received";
+    const open = () =>
+      new CustomConnectorHandoff(
+        customModes,
+        new CustomConnectorExecution(
+          grants,
+          policy,
+          () => false,
+          async (input) => {
+            await Promise.resolve();
+            input.assertActive();
+            expect(input.plan.url).toBe(source.baseUrl + "/orders/K-185");
+            const etag = '"v' + version + '"';
+            if (input.plan.method === "GET") {
+              journal.push("GET " + etag);
+              return {
+                status: 200,
+                body: { id: example.order_id, status, internal: "private-shop-note" },
+                etag
+              };
+            }
+            if (input.plan.method !== "PATCH" || !input.ifMatch) throw Error("UNPROTECTED_WRITE");
+            journal.push("PATCH " + input.ifMatch);
+            if (input.ifMatch !== etag) return { status: 412, body: null };
+            status = (JSON.parse(input.plan.body!) as { status: string }).status;
+            version++;
+            return { status: 200, body: { id: example.order_id, status } };
+          }
+        ),
+        guardProposal
+      );
+    const bridge = open();
+    const { approve, approvals } = orderApprovals(policy);
+    const prepare = async (proposal: typeof hold, desired: string) => {
+      const key = [scope, proposal.generation, proposal.proposal_id, grant.generation] as const;
+      const snapshot = bridge.previewSnapshot(...key);
+      const inspect = () => bridge.snapshot(...key, snapshot.reviewed_plan_sha256, () => {});
+      approve(await inspect());
+      expect(await inspect()).toMatchObject({
+        status: "EXECUTED",
+        version_available: true,
+        before: { status: "received" }
+      });
+      const update = bridge.preview(...key);
+      expect(update).toMatchObject({
+        protected_write: true,
+        plan: { method: "PATCH", body: JSON.stringify({ status: desired }) }
+      });
+      const submit = (session: CustomConnectorHandoff) =>
+        session.invoke(...key, update.reviewed_plan_sha256);
+      approve(await submit(bridge));
+      return { key, submit, digest: update.reviewed_plan_sha256 };
+    };
+    const reserve = await prepare(hold, "on_hold");
+    const dispatch = await prepare(ready, "ready");
+    const [a, b] =
+      winner === "on_hold" ? ([reserve, dispatch] as const) : ([dispatch, reserve] as const);
+    expect(new Set(approvals).size).toBe(4);
+    expect(() => bridge.invoke(...b.key, a.digest)).toThrow("CUSTOM_PLAN_CHANGED");
+    expect(journal).toEqual(['GET "v1"', 'GET "v1"']);
+    expect(await a.submit(bridge)).toMatchObject({ status: "EXECUTED" });
+    const reopened = open();
+    const refused = await b.submit(reopened);
+    expect(refused).toMatchObject({ status: "VERSION_CONFLICT", replayed: false });
+    expect(await b.submit(open())).toMatchObject({ status: "VERSION_CONFLICT", replayed: true });
+    expect(await a.submit(open())).toMatchObject({ status: "EXECUTED", replayed: true });
+    expect(reopened.review(scope, b.key[1], b.key[2])).toMatchObject({
+      decision: { status: "VERSION_CONFLICT" }
+    });
+    expect(() => reopened.previewReadback(...b.key)).toThrow("CUSTOM_READBACK_NOT_READY");
+    const snapshot = reopened.previewReadback(...a.key);
+    const verify = () => reopened.verify(...a.key, snapshot.reviewed_plan_sha256, () => {});
+    approve(await verify());
+    const result = await verify();
+    expect(result).toMatchObject({
+      status: "EXECUTED",
+      response_comparison: { state: "matching" }
+    });
+    expect(JSON.stringify(result)).not.toContain("private-shop-note");
+    expect(new Set(approvals).size).toBe(5);
+    expect(journal).toEqual(['GET "v1"', 'GET "v1"', 'PATCH "v1"', 'PATCH "v1"', 'GET "v2"']);
+    expect(grants.status(scope, "orders").grant?.calls_admitted).toBe(5);
+    expect({ version, status }).toEqual({ version: 2, status: winner });
+    const proof = process.env.KOSMORA_ORDER_PROOF_DIR;
+    if (proof) {
+      await mkdir(proof, { recursive: true });
+      await writeFile(
+        join(proof, "conflict-" + winner + ".json"),
+        JSON.stringify(
+          {
+            environment: "SQLite + two Stars missions, synthetic adapter and shop, no network",
+            agents: new Set([
+              ...firstAgents,
+              ...second.state.runtime.nodes.map((n) => n.instance_id)
+            ]).size,
+            mock_requests: real.calls.length,
+            paid_requests: 0,
+            approvals: approvals.length,
+            requests: journal,
+            admitted: grants.status(scope, "orders").grant?.calls_admitted,
+            initial_version: 1,
+            final_version: version,
+            final_status: status,
+            conflict: refused.status,
+            readback:
+              "response_comparison" in result ? result.response_comparison?.state : undefined
+          },
+          null,
+          2
+        ) + "\n"
+      );
+    }
+  },
+  120_000
+);

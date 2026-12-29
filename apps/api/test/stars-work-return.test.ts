@@ -1,7 +1,20 @@
-import { expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { ProjectMembershipStore, StarsMissionStore } from "@cosmora/db";
+import type { IdentityContext } from "@cosmora/contracts";
+import Fastify from "fastify";
+import { expect, it, onTestFinished } from "vitest";
+import { registerStarsMissionRoutes } from "../src/stars-mission-routes.js";
 import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
 
-for (const mode of ["success", "changed", "rollback", "chain", "reject"] as const)
+for (const mode of [
+  "success",
+  "changed",
+  "rollback",
+  "chain",
+  "reject",
+  "revoke before acceptance",
+  "revoke before continuation"
+] as const)
   it("returns accepted manager results to a single isolated Work step: " + mode, async () => {
     let phase = 0;
     const real = await starsWorkRuntime(
@@ -60,6 +73,60 @@ for (const mode of ["success", "changed", "rollback", "chain", "reject"] as cons
       await coordinator.execute(n!.attempts.at(-1)!.work_id, owner);
       coordinator.dag.reconcileAll();
     };
+    const editor = "editor-source";
+    const membership = new ProjectMembershipStore(db.sqlite);
+    // Each session resolves to one account. All three share the same stores,
+    // real coordinator, membership records and uncompressed ZIP builder.
+    const session = (account: string) => {
+      const client = Fastify();
+      registerStarsMissionRoutes({
+        app: client,
+        projects: real.projects,
+        dag: coordinator.dag,
+        membership,
+        store: new StarsMissionStore(db.sqlite),
+        identityFor: () =>
+          ({
+            owner_id: account,
+            actor_id: account,
+            actor_kind: "owner",
+            session_id: account + "-test",
+            assurance: "local",
+            authenticated_at: "2026-11-28T00:00:00.000Z"
+          }) as IdentityContext
+      });
+      onTestFinished(async () => {
+        await client.close();
+      });
+      return client;
+    };
+    if (mode.startsWith("revoke")) {
+      const current = (await app.inject(mission.base)).json<{ id: string; version: number }>();
+      const sharing = await post(app, mission.base + "/project-sharing", {
+        enabled: true,
+        expected_version: current.version
+      });
+      expect(sharing.statusCode, sharing.body).toBe(200);
+      membership.invite(projA, owner, { account_id: editor, role: "editor" });
+      membership.accept(projA, editor);
+      const before = graph();
+      const worker = before.nodes.find((n) => n.depends_on.length === 0)!;
+      const messageId = randomUUID();
+      const message = await post(session(editor), mission.base + "/node-messages", {
+        node_id: worker.id,
+        graph_version: before.version,
+        client_request_id: messageId,
+        text: "Include tax"
+      });
+      expect(message.statusCode, message.body).toBe(201);
+      const applied = await post(session(owner), mission.base + "/execution/apply-message", {
+        expected_version: before.version,
+        message_id: messageId,
+        author_id: editor
+      });
+      expect(applied.statusCode, applied.body).toBe(200);
+      expect(graph().nodes.find((n) => n.id === worker.id)?.stars_input_grants).toHaveLength(1);
+    }
     coordinator.dag.control(id, owner, {
       version: graph().version,
       action: "run_plan",
@@ -74,6 +141,16 @@ for (const mode of ["success", "changed", "rollback", "chain", "reject"] as cons
       acknowledge_cost: true
     };
     expect((await post(app, endpoint, input)).statusCode).toBe(409);
+    if (mode === "revoke before acceptance") {
+      membership.revoke(projA, owner, editor);
+      const invalid = await post(app, mission.base + "/execution/accept", {
+        expected_version: graph().version
+      });
+      expect(invalid.statusCode).toBe(409);
+      expect(invalid.json()).toEqual({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
+      expect((await app.inject(mission.base)).json()).not.toHaveProperty("execution_acceptance");
+      return;
+    }
     const accepted = await post(app, mission.base + "/execution/accept", {
       expected_version: graph().version
     });
@@ -87,6 +164,53 @@ for (const mode of ["success", "changed", "rollback", "chain", "reject"] as cons
     const count = () => works.dag.list(projA, owner).length;
     const initial = count(),
       before = calls.length;
+    if (mode === "revoke before continuation") {
+      const account = "other-viewer";
+      membership.invite(projA, owner, { account_id: account, role: "viewer" });
+      membership.accept(projA, account);
+      const viewer = session(account);
+      const archive = (nodeId?: string) =>
+        viewer.inject(
+          mission.base +
+            "/project-results.zip" +
+            (nodeId ? "?node_id=" + encodeURIComponent(nodeId) : "")
+        );
+      const full = await archive();
+      expect(full.statusCode).toBe(200);
+      expect(full.rawPayload.readUInt32LE(0)).toBe(0x04034b50);
+      expect(full.rawPayload.includes("manager-final-442")).toBe(true);
+      const steps = graph().nodes;
+      const direct = steps.find((n) => n.stars_input_grants?.length)!;
+      const manager = steps.find((n) => n.depends_on.length)!;
+      const independent = steps.find((n) => !n.depends_on.length && n.id !== direct.id)!;
+      const original = await archive(independent.id);
+      expect(original.statusCode).toBe(200);
+      const visible = await viewer.inject(mission.base);
+      expect(visible.body).toContain("Include tax");
+      expect(visible.body).toContain(input.accepted_sha256);
+      membership.revoke(projA, owner, editor);
+      const redacted = await viewer.inject(mission.base);
+      expect(redacted.statusCode).toBe(200);
+      expect(redacted.body).not.toContain("Include tax");
+      expect(redacted.body).not.toContain(input.accepted_sha256);
+      for (const node of [direct, manager]) {
+        expect(redacted.body).not.toContain(node.artifacts[0]!.id);
+        expect((await archive(node.id)).statusCode).toBe(409);
+      }
+      expect((await archive()).statusCode).toBe(409);
+      const remaining = await archive(independent.id);
+      expect(remaining.statusCode).toBe(200);
+      expect(remaining.rawPayload).toEqual(original.rawPayload);
+      expect(remaining.rawPayload.includes("manager-final-442")).toBe(false);
+      expect(remaining.rawPayload.includes("Include tax")).toBe(false);
+      const denied = await post(app, endpoint, input);
+      expect(denied.statusCode, denied.body).toBe(409);
+      expect(denied.json()).toEqual({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
+      expect(count()).toBe(initial);
+      expect(calls).toHaveLength(before);
+      expect((await app.inject(mission.base)).json()).not.toHaveProperty("work_continuation");
+      return;
+    }
     if (mode === "changed") {
       const artifact = graph().nodes.find((n) => n.depends_on.length)!.artifacts[0]!;
       db.sqlite

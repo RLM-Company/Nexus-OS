@@ -184,7 +184,7 @@ function authorized(
       JSON.stringify(latest.organization_reassignment) !==
         JSON.stringify(binding.organization_reassignment) ||
       !works.starsInputsAllowed(projectId, ownerId, binding.stars_input_grants) ||
-      !works.starsInputsAllowed(projectId, ownerId, node.stars_input_grants) ||
+      works.activeStarsGrants(graph, [node.id]) === null ||
       !(graph.organization_stage || binding.organization_dispatch
         ? currentOrganizationTask(works, graph, node, binding)
         : currentMission(stores, graph, node, action))

@@ -981,6 +981,8 @@ export function registerStarsMissionRoutes({
       )
         return reply.code(409).send({ error: "STARS_RESULT_NOT_VERIFIED" });
       try {
+        if (graph.nodes.some((step) => !dag.starsInputsAllowed(graph, step)))
+          return reply.code(409).send({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
         const { files } = dag.results(graph.id, owner);
         const evidence = starsEvidence(files);
         const acceptance = {
@@ -1140,6 +1142,9 @@ export function registerStarsMissionRoutes({
       manager_node_id: run.manager_node_id,
       parts
     });
+    const restricted = new Set(
+      graph.nodes.filter((step) => !dag?.starsInputsAllowed(graph, step)).map((step) => step.id)
+    );
     return {
       id: mission.id,
       version: mission.version,
@@ -1154,25 +1159,39 @@ export function registerStarsMissionRoutes({
           id: node.id,
           title: node.title,
           status: node.status,
-          reason: node.reason,
           depends_on: node.depends_on,
           assignee: node.assignee,
-          attempt: node.attempt,
-          review: node.review,
-          goal: graph.nodes.find(
-            (step) => step.id === node.id && dag?.starsInputsAllowed(graph, step)
-          )?.goal,
-          files: node.files.map(({ id, name, version, sha256, bytes }) => ({
-            id,
-            name,
-            version,
-            sha256,
-            bytes
-          }))
+          // No free-text feedback, input IDs, files or diagnostics after revocation.
+          ...(restricted.has(node.id)
+            ? {
+                reason: "STARS_MESSAGE_ACCESS_REVOKED",
+                attempt: null,
+                review: null,
+                files: [],
+                inputs_revoked: true
+              }
+            : {
+                reason: node.reason,
+                attempt: node.attempt ? { number: node.attempt.number } : null,
+                review: node.review,
+                ...(node.correction ? { correction: node.correction } : {}),
+                goal: graph.nodes.find((step) => step.id === node.id)?.goal,
+                files: node.files.map(({ id, name, version, sha256, bytes }) => ({
+                  id,
+                  name,
+                  version,
+                  sha256,
+                  bytes
+                }))
+              })
         }))
       },
-      execution_acceptance: mission.execution_acceptance,
-      node_messages: starsNodeMessages(mission)
+      // A receipt covers the complete manifest, including file names. A
+      // filtered manifest would no longer match the original acceptance.
+      ...(restricted.size ? {} : { execution_acceptance: mission.execution_acceptance }),
+      node_messages: starsNodeMessages(mission).filter(
+        (message) => !restricted.has(message.node_id)
+      )
     };
   };
 
@@ -1285,6 +1304,12 @@ export function registerStarsMissionRoutes({
       const { node_id } = request.query;
       if (node_id && !view.execution_status.nodes.some((node) => node.id === node_id))
         return reply.code(404).send({ error: "STARS_STEP_NOT_FOUND" });
+      if (
+        view.execution_status.nodes.some(
+          (step) => (!node_id || step.id === node_id) && "inputs_revoked" in step
+        )
+      )
+        return reply.code(409).send({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
       try {
         const archive = dag.resultsArchive(
           view.execution_status.graph_id,

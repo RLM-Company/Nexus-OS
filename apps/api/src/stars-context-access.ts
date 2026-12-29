@@ -62,7 +62,7 @@ export function resolveStarsContext(
       (node) =>
         node.id === id &&
         !["cancelled", "failed"].includes(node.status) &&
-        works.starsInputsAllowed(project, owner, node.stars_input_grants)
+        works.activeStarsGrants(graph, [node.id]) !== null
     );
   if (execution) {
     if (

@@ -51,12 +51,11 @@ export function networkDistances(
 
 export type RecalledCase = { source_work: string; author: string; hops: number; record: StarsCase };
 type Match = { score: number; entry: RecalledCase };
+function normalized(value: string) {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ");
+}
 function pattern({ record }: RecalledCase) {
-  return JSON.stringify(
-    [record.situation, record.action].map((value) =>
-      value.trim().toLowerCase().replace(/\s+/gu, " ")
-    )
-  );
+  return JSON.stringify([record.situation, record.action].map(normalized));
 }
 // Only compare records that have already passed the live audience checks.
 export function learningExamples(matches: Match[]) {
@@ -93,7 +92,79 @@ export function learningExamples(matches: Match[]) {
       (a, b) =>
         b.score - a.score || Number(b.mentor_example) - Number(a.mentor_example) || a.hops - b.hops
     );
-  return ranked.slice(0, 3);
+  // Pair a relevant warning with a distinct method for the same situation.
+  // Never bring a fourth record into the prompt, or infer a new audience.
+  const relevant = ranked.filter((item) => item.score > 0);
+  const selected = relevant.slice(0, 3);
+  type Example = (typeof selected)[number];
+  const pairs = (warning: Example, success: Example) =>
+    warning.reports.failed > 0 &&
+    success.reports.assessment === "positive" &&
+    normalized(warning.record.situation) === normalized(success.record.situation);
+  for (const [index, example] of selected.entries()) {
+    const counterpart = relevant.find((other) => pairs(example, other) || pairs(other, example));
+    if (!counterpart) continue;
+    if (!selected.includes(counterpart)) {
+      selected.splice(index === 2 ? 1 : 2, 1);
+      selected.push(counterpart);
+    }
+    break;
+  }
+  return selected.map((item) => {
+    const alternative = selected.find((other) => pairs(item, other));
+    return {
+      ...item,
+      approach: item.reports.failed
+        ? alternative
+          ? "compare_alternative"
+          : item.reports.worked
+            ? "test_assumptions"
+            : "avoid_repeat"
+        : item.reports.worked
+          ? "adapt_and_verify"
+          : "unverified",
+      ...(alternative ? { alternative_source: alternative.source_work } : {})
+    };
+  });
+}
+// Generic chat reply instructions contain no user topic. Only use the
+// explicitly selected inbox for those replies. Keep short terms like НДС/API.
+const noise = new Set([
+  "the",
+  "for",
+  "and",
+  "with",
+  "that",
+  "this",
+  "для",
+  "что",
+  "как",
+  "это",
+  "при",
+  "или",
+  "его",
+  "она",
+  "надо",
+  "если",
+  "без",
+  "все"
+]);
+function terms(text: string) {
+  const words = normalized(text).match(/[\p{L}\d]{3,}/gu) ?? [];
+  return new Set(
+    words.filter((w) => !noise.has(w)).map((w) => (/^[а-яё]{6,}$/u.test(w) ? w.slice(0, 5) : w))
+  );
+}
+export function caseRelevance(goal: string, messages: string[]) {
+  const chat =
+    messages.length > 0 && goal.includes("Ответь на сообщение №") && goal.includes("reply.md");
+  const query = terms([...(chat ? [] : [goal]), ...messages].join(" "));
+  return (record: Pick<StarsCase, "situation" | "action">) => {
+    const words = terms(record.situation + " " + record.action);
+    let score = 0;
+    for (const word of words) if (query.has(word)) score++;
+    return score;
+  };
 }
 export function recallCases(store: ManagerWorkStore, work: ManagerWork) {
   const b = work.dag_binding;
@@ -140,12 +211,9 @@ export function recallCases(store: ManagerWorkStore, work: ManagerWork) {
     target.participant_id,
     grant.inbox_sequences
   );
-  const query = [work.request.goal, ...inbox.map((m) => m.text)].join(" ");
-  const tokens = new Set(
-    query
-      .toLowerCase()
-      .match(/[\p{L}\d]{4,}/gu)
-      ?.map((w) => w.slice(0, 5)) ?? []
+  const relevance = caseRelevance(
+    work.request.goal,
+    inbox.map((m) => m.text)
   );
   const matches: Match[] = [];
   for (const row of rows) {
@@ -156,8 +224,7 @@ export function recallCases(store: ManagerWorkStore, work: ManagerWork) {
     const raw = store.file(row.id, work.owner_id, "stars-case.json");
     const record = raw && parseStarsCase(raw);
     if (!record) continue;
-    const text = [record.situation, record.action].join(" ").toLowerCase();
-    const score = [...tokens].filter((token) => text.includes(token)).length;
+    const score = relevance(record);
     matches.push({ score, entry: { source_work: row.id, author: row.agent, hops, record } });
   }
   return learningExamples(matches);

@@ -728,6 +728,49 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       bridge.invoke(...orderKey, selected.reviewed_plan_sha256, () => {}, "alternative");
     approveExternal(await sendOrder());
     expect(external).toEqual([]);
+    // Simulate a pre-upgrade graph whose child captured no inherited grants.
+    // The parent lost its editor. Recheck both the selected worker and its
+    // manager at read time, and the approved proposal at the final send.
+    const readGraph = works.dag.get.bind(works.dag);
+    const worker = final.nodes.find((n) => n.attempts.at(-1)?.work_id === authorized.subject_id)!;
+    const manager = final.nodes.find((n) => n.depends_on.length === 2)!;
+    const otherWorker = final.nodes.find((n) => n.id !== worker.id && n.id !== manager.id)!;
+    const context = (id: string) =>
+      app.inject(first.base + "/agent-context?step=review&agent_id=" + id);
+    expect((await context(manager.id)).statusCode).toBe(200);
+    const dependency = vi.spyOn(works.dag, "get").mockImplementation((...params) => {
+      const current = readGraph(...params);
+      if (current?.id === actualGraphId) {
+        const derived = current.nodes.find((n) => n.id === worker.id)!;
+        const id = "unavailable-original";
+        current.nodes.push({
+          ...derived,
+          id,
+          depends_on: [],
+          attempts: [],
+          artifacts: [],
+          stars_input_grants: [
+            {
+              mission_id: "prior-mission",
+              author_id: "former-editor",
+              message_id: "prior-message",
+              accepted_at: "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        });
+        derived.depends_on = [id];
+      }
+      return current;
+    });
+    try {
+      expect((await context(worker.id)).statusCode).toBe(404);
+      expect((await context(manager.id)).statusCode).toBe(404);
+      expect((await context(otherWorker.id)).statusCode).toBe(200);
+      expect(sendOrder).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+      expect(external).toEqual([]);
+    } finally {
+      dependency.mockRestore();
+    }
     // Approval is not a permanent capability. Simulate expiry on the manager only.
     const lookup = vi.spyOn(instances, "getInstance");
     const originalLookup = AgentInstanceStore.prototype.getInstance.bind(instances);
