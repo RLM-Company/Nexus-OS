@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { StarsMissionStore } from "@cosmora/db";
 import { parseOrder, reviewStock, orderCsv, orderWorkBrief } from "@cosmora/core/order-review";
 import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
 import { CustomConnectorGrantStore } from "../src/integrations/custom-connector-grant-store.js";
@@ -60,6 +61,196 @@ type Sender = (
     init: { headers: Record<string, string>; body: string }
   ) => Promise<Response>
 ) => Promise<{ delivery_id: string; sha256: string; received: number }>;
+
+async function signedUpload(inbox: OrderInbox, feed: { feed_id: string; secret: string }) {
+  const { sendOrder } = (await import(sendScript)) as { sendOrder: Sender };
+  const upload = (bytes: Buffer) =>
+    sendOrder(
+      {
+        receiver: "https://kosmora.example.com/api/v1/integrations/order-events/" + feed.feed_id,
+        source: source.baseUrl,
+        secret: feed.secret,
+        filename: "order.json",
+        bytes
+      },
+      (url, { headers, body }) => {
+        const receipt = inbox.receive(url.split("/").at(-1)!, Buffer.from(body), {
+          signature: headers["x-kosmora-signature"],
+          timestamp: headers["x-kosmora-timestamp"],
+          delivery: headers["x-kosmora-delivery-id"]
+        });
+        return Promise.resolve(Response.json(receipt));
+      }
+    );
+
+  return upload;
+}
+
+it("runs the saved receipt with three explicitly assigned agents and returns a checked CSV without store access", async () => {
+  const order = parseOrder(Buffer.from(JSON.stringify(example)));
+  const review = reviewStock(order, stock);
+  const brief = orderWorkBrief(order, review)!;
+  const expected = "\uFEFF" + orderCsv(order, review);
+  const real = await starsWorkRuntime(source, (req) => {
+    if (req.task_type === "manager_work_plan")
+      return {
+        summary: "Сверка",
+        instructions: "Проверить и приложить файл",
+        complexity: "simple",
+        needs_critic: false,
+        requires_external_actions: false
+      };
+    if (req.task_type === "manager_work_review") {
+      const proposed = req.messages.at(-1)?.content ?? "";
+      return {
+        verdict: proposed.includes("order.csv") && proposed.includes("89200") ? "PASS" : "FAIL",
+        reason: "Проверка суммы в CSV"
+      };
+    }
+    const context = req.messages.map((m) => m.content).join("\n");
+    const plain = context.replaceAll('\\"', '"');
+    if (!plain.includes('Заказ {"order_id":"K-185"') || !plain.includes('["MK-3",0]'))
+      throw Error("ORDER_DATA_MISSING");
+    if (context.includes("Поручение в миссии: Пересчитать каждую строку"))
+      return { files: [{ name: "arithmetic.txt", content: "Сумма " + order.total_kopecks }] };
+    if (context.includes("Поручение в миссии: Сложить спрос"))
+      return { files: [{ name: "availability.txt", content: review.summary.join("\n") }] };
+    if (
+      !context.includes("Поручение в миссии: Сопоставить результаты") ||
+      !context.includes("arithmetic.txt") ||
+      !context.includes("availability.txt") ||
+      !context.includes("Сумма 89200") ||
+      !context.includes(review.summary[0]!)
+    )
+      throw Error("ORDER_INPUTS_MISSING");
+    return { files: [{ name: "order.csv", content: expected }] };
+  });
+  const { scope, db, connectors, draft, app, coordinator, projA, calls, customModes } = real;
+  const inbox = new OrderInbox(
+    db.sqlite,
+    connectors,
+    new CustomCredentialCipher(randomBytes(32)),
+    () => false
+  );
+  const feed = inbox.create(scope, "orders", 1, draft.draft_sha256);
+  await (
+    await signedUpload(inbox, feed)
+  )(Buffer.from(JSON.stringify(example)));
+  const file = inbox.inspect(scope, "orders", 1).files[0]!;
+  const missions = new StarsMissionStore(db.sqlite);
+  const input = {
+    action: "prepare" as const,
+    stock,
+    revision: 1,
+    draft_sha256: draft.draft_sha256,
+    file_sha256: file.sha256,
+    reviewed_brief_sha256: createHash("sha256").update(brief).digest("hex")
+  };
+  const receipt = inbox.orderMission(scope, "orders", feed.feed_id, file.file_id, input, missions);
+  const base = "/api/v1/stars/missions/" + receipt.mission_id;
+  const { confirmed, managerId, instanceByTask } = real.prepareTeam({
+    title: brief,
+    input: file.sha256,
+    criteria: "Сверить",
+    tasks: ["Руководитель", "Контроль цены", "Наличие"],
+    methods: []
+  });
+  const pricing = instanceByTask("Контроль цены"),
+    sku = instanceByTask("Наличие");
+  const bind = {
+    composition_id: confirmed.composition_id,
+    manager_instance_id: managerId,
+    expected_version: 3
+  };
+  for (const invalid of [
+    undefined,
+    { pricing, stock: pricing },
+    { pricing: managerId, stock: sku },
+    { pricing, stock: "unknown-instance" }
+  ]) {
+    expect(
+      (await post(app, base + "/execution", { ...bind, order_workers: invalid })).statusCode
+    ).toBe(409);
+  }
+  expect(missions.get(receipt.mission_id!, owner)).not.toHaveProperty("execution");
+  const selection = { ...bind, order_workers: { pricing, stock: sku } };
+  const bound = await post(app, base + "/execution", selection);
+  expect(bound.statusCode, bound.body).toBe(200);
+  type Binding = { execution: { graph_id: string } };
+  const graphId = bound.json<Binding>().execution.graph_id;
+  const replay = await post(app, base + "/execution", selection);
+  expect(replay.statusCode).toBe(200);
+  expect(replay.json<Binding>().execution.graph_id).toBe(graphId);
+  expect(
+    (
+      await post(app, base + "/execution", {
+        ...bind,
+        order_workers: { pricing: sku, stock: pricing }
+      })
+    ).statusCode
+  ).toBe(409);
+  const graph = () => coordinator.dag.get(graphId, owner, projA)!;
+  expect(graph().nodes).toHaveLength(3);
+  expect(graph().nodes.find((n) => n.goal.includes("Контроль цены"))?.goal).toContain(
+    "Пересчитать каждую строку"
+  );
+  expect(graph().nodes.find((n) => n.goal.includes("Наличие"))?.goal).toContain("Сложить спрос");
+  expect(calls).toHaveLength(0);
+  coordinator.dag.control(graphId, owner, {
+    version: graph().version,
+    action: "run_plan",
+    acknowledge_cost: true,
+    max_model_requests: 9
+  });
+  for (let i = 0; i < 3; i++) {
+    coordinator.dag.advance();
+    const running = graph().nodes.find((n) => n.status === "running")!;
+    expect(
+      running,
+      JSON.stringify(graph().nodes.map((n) => [n.status, n.blocked_reason]))
+    ).toBeDefined();
+    await coordinator.execute(running.attempts.at(-1)!.work_id, owner);
+    coordinator.dag.reconcileAll();
+  }
+  const result = graph().nodes.find((n) => n.depends_on.length === 2)!;
+  expect(result.status).toBe("completed");
+  expect(result.attempts[0]!.source_artifact_ids).toHaveLength(2);
+  const artifact = result.artifacts.find((f) => f.name === "order.csv")!;
+  const download = await app.inject(
+    "/api/v1/projects/" + projA + "/work-artifacts/" + artifact.id + "/download"
+  );
+  expect(download.statusCode).toBe(200);
+  expect(download.rawPayload).toEqual(Buffer.from(expected));
+  expect(createHash("sha256").update(download.rawPayload).digest("hex")).toBe(artifact.sha256);
+  expect(customModes.proposals(scope)).toHaveLength(0);
+  expect(JSON.stringify(calls)).not.toContain(feed.secret);
+  expect(inbox.orderMission(scope, "orders", feed.feed_id, file.file_id, input, missions)).toEqual({
+    ...receipt,
+    created: false
+  });
+  expect(missions.list(owner)).toHaveLength(1);
+  if (process.env.KOSMORA_ORDER_PROOF_DIR) {
+    const dir = process.env.KOSMORA_ORDER_PROOF_DIR;
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "assigned-order.csv"), download.rawPayload);
+    await writeFile(
+      join(dir, "assigned-order.json"),
+      JSON.stringify(
+        {
+          order: order.order_id,
+          sha256: artifact.sha256,
+          bytes: download.rawPayload.length,
+          source_files: result.attempts[0]!.source_artifact_ids.length,
+          steps: graph().nodes.map((n) => n.status),
+          mock_requests: calls.length,
+          proposals: customModes.proposals(scope).length
+        },
+        null,
+        2
+      )
+    );
+  }
+});
 
 it("hands a signed shop order through two Stars workers and a manager to one protected status change after a lost reply", async () => {
   // The deterministic adapter sees the actual role, brief and dependencies carried
@@ -139,25 +330,7 @@ it("hands a signed shop order through two Stars workers and a manager to one pro
   const cipher = new CustomCredentialCipher(randomBytes(32));
   const inbox = new OrderInbox(db.sqlite, connectors, cipher, () => false);
   const feed = inbox.create(scope, "orders", 1, draft.draft_sha256);
-  const { sendOrder } = (await import(sendScript)) as { sendOrder: Sender };
-  const upload = (bytes: Buffer) =>
-    sendOrder(
-      {
-        receiver: "https://kosmora.example.com/api/v1/integrations/order-events/" + feed.feed_id,
-        source: source.baseUrl,
-        secret: feed.secret,
-        filename: "order.json",
-        bytes
-      },
-      (url, { headers, body }) => {
-        const receipt = inbox.receive(url.split("/").at(-1)!, Buffer.from(body), {
-          signature: headers["x-kosmora-signature"],
-          timestamp: headers["x-kosmora-timestamp"],
-          delivery: headers["x-kosmora-delivery-id"]
-        });
-        return Promise.resolve(Response.json(receipt));
-      }
-    );
+  const upload = await signedUpload(inbox, feed);
   const bytes = Buffer.from(JSON.stringify(example));
   const sent = await upload(bytes);
   expect(await upload(bytes)).toEqual(sent);

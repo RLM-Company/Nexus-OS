@@ -1,18 +1,10 @@
 "use client";
 import { useId, useState } from "react";
 import { orderWorkBrief, reviewStock, type ParsedOrder } from "@cosmora/core/order-review";
+import { OrderStars, type OrderHandoff, type HandoffResult } from "./order-stars";
 import styles from "./builder.module.css";
 
 const pageSize = 8;
-const rubles = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
-export function orderMoney(kopecks: number) {
-  return (
-    rubles.format(BigInt(kopecks) / BigInt(100)) +
-    "," +
-    String(kopecks % 100).padStart(2, "0") +
-    " ₽"
-  );
-}
 
 function StockImport({
   order,
@@ -80,10 +72,12 @@ function StockImport({
 export function OrderReviewPanel({
   order,
   busy,
+  onStars,
   onExport
 }: {
   order: ParsedOrder;
   busy: boolean;
+  onStars?: OrderHandoff | undefined;
   onExport: (snapshot: string) => void;
 }) {
   const hint = useId();
@@ -91,6 +85,9 @@ export function OrderReviewPanel({
   const [page, setPage] = useState(0);
   const [shortList, setShortList] = useState<ReadonlySet<string> | null>(null);
   const [bulk, setBulk] = useState(false);
+  // Keep receipts (never consent) for canonical snapshots of this open file.
+  // Cancelling bulk edit or reverting a correction must not turn lookup into prepare.
+  const [receipts, setReceipts] = useState(new Map<string, HandoffResult>());
   const snapshot = Array.from(values, ([sku, value]) => sku + ";" + value).join("\n");
   const invalid = Array.from(values.values()).some((value) => !/^[0-9]{1,10}$/u.test(value));
   const review = reviewStock(order, invalid ? "" : snapshot);
@@ -218,8 +215,8 @@ export function OrderReviewPanel({
         )}
       </div>
       <p>
-        В таблице будут все позиции с ценами и итогом в копейках. Остатки сохранятся только в
-        скачанном файле.
+        В таблице будут все позиции с ценами и итогом в копейках. Выгрузка не изменяет остатки в
+        магазине.
       </p>
       {!invalid && (
         <details>
@@ -227,8 +224,9 @@ export function OrderReviewPanel({
           {brief ? (
             <div className={styles.picker}>
               <p>
-                Проверьте состав задания и скопируйте его в нужный проект. Автоматической отправки
-                нет.
+                {onStars
+                  ? "Проверьте текст перед сохранением. Для Work его можно скопировать."
+                  : "Проверьте состав задания и скопируйте его в нужный проект. Автоматической отправки нет."}
               </p>
               <textarea
                 aria-label="Текст задания"
@@ -237,6 +235,19 @@ export function OrderReviewPanel({
                 value={brief}
                 onFocus={(event) => event.currentTarget.select()}
               />
+              {onStars && (
+                <OrderStars
+                  key={snapshot}
+                  send={onStars}
+                  result={receipts.get(brief)}
+                  setResult={(result) =>
+                    setReceipts((previous) => new Map(previous).set(brief, result))
+                  }
+                  stock={snapshot}
+                  brief={brief}
+                  busy={busy}
+                />
+              )}
             </div>
           ) : (
             <p>Этот заказ слишком велик для текстового задания. Приложите таблицу CSV целиком.</p>

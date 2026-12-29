@@ -1,3 +1,6 @@
+import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
+import type { StarsMissionStore } from "@cosmora/db";
+import type { OrderMissionRequest } from "./custom-connector-order-mission.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
@@ -20,7 +23,16 @@ type File = Feed & { fileId: string };
 function fail(reply: FastifyReply, error: unknown) {
   const code = error instanceof Error ? error.message : "";
   if (code === "ORDER_SIGNATURE") return reply.code(401).send({ error: { code } });
-  if (["ORDER_FORMAT", "ORDER_JSON_INVALID", "ORDER_PART_INVALID", "ORDER_CHECKSUM"].includes(code))
+  if (
+    [
+      "ORDER_STOCK_INVALID",
+      "ORDER_BRIEF_TOO_LONG",
+      "ORDER_FORMAT",
+      "ORDER_JSON_INVALID",
+      "ORDER_PART_INVALID",
+      "ORDER_CHECKSUM"
+    ].includes(code)
+  )
     return reply.code(422).send({ error: { code } });
   if (
     [
@@ -51,7 +63,8 @@ export function registerOrderRoutes(
   deps: Pick<McpRouteDependencies, "identityFor" | "projects" | "origin" | "ownerActive"> & {
     assertSessionCurrent: (request: FastifyRequest) => void;
   },
-  inbox: OrderInbox
+  inbox: OrderInbox,
+  missions?: StarsMissionStore
 ) {
   const origin = new URL(deps.origin).origin;
   const owner = (
@@ -90,7 +103,10 @@ export function registerOrderRoutes(
     base,
     { schema: { params: Type.Object(target), querystring: Type.Object({ revision }) } },
     (req, reply) =>
-      owner(req, reply, (scope) => inbox.inspect(scope, req.params.connectorId, req.query.revision))
+      owner(req, reply, (scope) => ({
+        ...inbox.inspect(scope, req.params.connectorId, req.query.revision),
+        ...(missions ? { stars_available: true } : {})
+      }))
   );
   app.post<{ Params: Target; Body: { revision: number; draft_sha256: string } }>(
     base,
@@ -117,6 +133,41 @@ export function registerOrderRoutes(
   );
   const fileRoute = base + "/:feedId/files/:fileId";
   const fileParams = Type.Object({ ...target, feedId: id, fileId: id });
+  if (missions) {
+    const sha = Type.String({ pattern: "^[a-f0-9]{64}$" });
+    app.post<{ Params: File; Body: OrderMissionRequest }>(
+      fileRoute + "/stars",
+      {
+        validatorCompiler: TypeBoxValidatorCompiler,
+        bodyLimit: 16_384,
+        schema: {
+          params: fileParams,
+          body: Type.Object(
+            {
+              action: Type.Union([Type.Literal("prepare"), Type.Literal("lookup")]),
+              revision,
+              draft_sha256: sha,
+              file_sha256: sha,
+              reviewed_brief_sha256: sha,
+              stock: Type.String({ maxLength: 8192 })
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (req, reply) =>
+        owner(req, reply, (scope) =>
+          inbox.orderMission(
+            scope,
+            req.params.connectorId,
+            req.params.feedId,
+            req.params.fileId,
+            req.body,
+            missions
+          )
+        )
+    );
+  }
   app.delete<{ Params: File }>(fileRoute, { schema: { params: fileParams } }, (req, reply) =>
     owner(req, reply, (scope) =>
       inbox.cancel(scope, req.params.connectorId, req.params.feedId, req.params.fileId)

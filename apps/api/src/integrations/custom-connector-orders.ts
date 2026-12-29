@@ -1,5 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { orderByteLimit as maxFile, parseOrder } from "@cosmora/core/order-review";
+import type { StarsMissionStore } from "@cosmora/db";
+import { reviewOrderMission, type OrderMissionRequest } from "./custom-connector-order-mission.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { CustomConnectorStore, CustomScope } from "./custom-connector-store.js";
 import type { CustomCredentialCipher } from "./custom-connector-credentials.js";
@@ -60,8 +62,7 @@ function decode(bytes: Uint8Array): unknown {
 function verifyFile(bytes: Uint8Array, sha: string) {
   if (!bytes.length || bytes.length > maxFile || digest(bytes) !== sha)
     throw Error("ORDER_CHECKSUM");
-  const { order_id, line_count, total_kopecks } = parseOrder(bytes);
-  return { order_id, line_count, total_kopecks };
+  return parseOrder(bytes);
 }
 
 function parsePart(bytes: Buffer, feed: string, source: string, delivery: unknown) {
@@ -231,7 +232,7 @@ export class OrderInbox {
       return { cancelled: true };
     });
   }
-  download(scope: CustomScope, connector: string, feedId: string, fileId: string) {
+  private verifiedFile(scope: CustomScope, connector: string, feedId: string, fileId: string) {
     const feed = this.ownerFeed(scope, connector, feedId);
     const context = this.context(scope, connector, feed.revision, feedId);
     const file = this.db
@@ -246,7 +247,29 @@ export class OrderInbox {
       file.size_bytes !== file.payload.length
     )
       throw Error("ORDER_CHECKSUM");
+    return { file, order, feed, context };
+  }
+  download(scope: CustomScope, connector: string, feedId: string, fileId: string) {
+    const { file, context } = this.verifiedFile(scope, connector, feedId, fileId);
     return { file, source: context.baseUrl };
+  }
+  orderMission(
+    scope: CustomScope,
+    connector: string,
+    feedId: string,
+    fileId: string,
+    input: OrderMissionRequest,
+    missions: StarsMissionStore
+  ) {
+    return this.transaction(() => {
+      if (this.blocked(scope)) throw Error("ORDER_STOPPED");
+      const { file, order, feed, context } = this.verifiedFile(scope, connector, feedId, fileId);
+      if (this.now() >= feed.expires_at) throw Error("ORDER_STOPPED");
+      if (input.revision !== feed.revision || input.draft_sha256 !== context.draftSha256)
+        throw Error("ORDER_REVISION_CHANGED");
+      if (input.file_sha256 !== file.sha256) throw Error("ORDER_CHANGED");
+      return reviewOrderMission(missions, scope, fileId, order, input);
+    });
   }
   receive(feedId: string, raw: Buffer, auth: Auth) {
     const { timestamp, signature } = auth;

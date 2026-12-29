@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { orderCsv, parseOrder, reviewStock, type ParsedOrder } from "@cosmora/core/order-review";
-import { orderMoney, OrderReviewPanel } from "./order-review";
+import { OrderReviewPanel } from "./order-review";
+import { orderMoney } from "../../order-money";
+import type { OrderHandoff } from "./order-stars";
 import type { Draft } from "./compatibility";
 import { verifiedOrder, type ReadyFile } from "./order-download";
 import styles from "./builder.module.css";
@@ -19,7 +21,7 @@ type Feed = {
   expired: boolean;
   stopped: boolean;
 };
-type Inbox = { feed: Feed | null; files: FileEntry[] };
+type Inbox = { feed: Feed | null; files: FileEntry[]; stars_available?: boolean };
 async function call<T>(
   path: string,
   signal: AbortSignal,
@@ -174,11 +176,13 @@ export function OrderInboxPanel({
       setError(
         status === "401" || status === "403"
           ? "Проверьте вход с MFA и обновите список."
-          : ["ORDER_DOWNLOAD", "ORDER_FORMAT", "ORDER_JSON_INVALID"].includes(status)
-            ? "Файл не прошёл проверку источника, размера, типа или контрольной суммы. Скачивание отменено."
-            : status === "409" || status === "404"
-              ? "Подключение изменилось или приём остановлен. Обновите список."
-              : "Не удалось подтвердить результат. Обновите список перед следующим действием."
+          : status === "422" || status === "400"
+            ? "Заказ или остатки не прошли проверку. Обновите список и проверьте исходные данные."
+            : ["ORDER_DOWNLOAD", "ORDER_FORMAT", "ORDER_JSON_INVALID"].includes(status)
+              ? "Файл не прошёл проверку источника, размера, типа или контрольной суммы. Скачивание отменено."
+              : status === "409" || status === "404"
+                ? "Подключение изменилось или приём остановлен. Обновите список."
+                : "Не удалось подтвердить результат. Обновите список перед следующим действием."
       );
     } finally {
       active.current = null;
@@ -206,6 +210,65 @@ export function OrderInboxPanel({
       });
       setCredential({ feed_id: created.feed_id, secret: created.secret });
     });
+  }
+
+  function starsHandoff(file: FileEntry): OrderHandoff | undefined {
+    if (
+      !inbox?.stars_available ||
+      !feed ||
+      feed.stopped ||
+      feed.expired ||
+      feed.feed_id !== file.feed_id ||
+      file.state !== "ready"
+    )
+      return;
+    const endpoint =
+      base + "/" + feed.feed_id + "/files/" + encodeURIComponent(file.file_id) + "/stars";
+    return (action, stock, brief, resolve) => {
+      void run(async (signal) => {
+        const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(brief));
+        signal.throwIfAborted();
+        const reviewed_brief_sha256 = Array.from(new Uint8Array(bytes), (n) =>
+          n.toString(16).padStart(2, "0")
+        ).join("");
+        try {
+          const reply = await call<{
+            mission_id: string | null;
+            team_scope: string;
+            created: boolean;
+          }>(endpoint, signal, "POST", {
+            action,
+            revision,
+            draft_sha256: draft.draft_sha256,
+            file_sha256: file.sha256,
+            stock,
+            reviewed_brief_sha256
+          });
+          if (
+            reply.team_scope !== projectId ||
+            typeof reply.created !== "boolean" ||
+            (action === "lookup" && reply.created)
+          )
+            throw Error("UNCONFIRMED");
+          if (action === "lookup" && reply.mission_id === null)
+            return resolve({ status: "missing" });
+          if (
+            typeof reply.mission_id !== "string" ||
+            !/^mission-order-[a-f0-9]{64}$/u.test(reply.mission_id)
+          )
+            throw Error("UNCONFIRMED");
+          resolve({ status: "saved", mission: reply.mission_id, created: reply.created });
+        } catch (error) {
+          if (signal.aborted) return;
+          if (
+            error instanceof Error &&
+            ["400", "401", "403", "404", "409", "422"].includes(error.message)
+          )
+            throw error;
+          resolve({ status: "unknown" });
+        }
+      });
+    };
   }
 
   function access(file: FileEntry, action: "json" | "open" | "csv", snapshot = "") {
@@ -328,6 +391,7 @@ export function OrderInboxPanel({
                     <OrderReviewPanel
                       order={opened.order}
                       busy={busy}
+                      onStars={starsHandoff(file)}
                       onExport={(snapshot) => access(file, "csv", snapshot)}
                     />
                   )}

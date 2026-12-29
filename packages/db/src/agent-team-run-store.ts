@@ -95,7 +95,12 @@ export class AgentTeamRunStore {
     identity: AgentInstanceIdentity,
     projectId: string,
     compositionId: string,
-    mission?: { runKey: string; goal: string; managerInstance: string }
+    mission?: {
+      runKey: string;
+      goal: string;
+      managerInstance: string;
+      memberTasks?: ReadonlyMap<string, string>;
+    }
   ): ActivateAgentTeamResponse & { manager_node_id?: string } {
     if (!/^[0-9a-f]{64}$/.test(compositionId)) {
       throw new AgentTeamRunValidationError("Invalid team composition id");
@@ -135,8 +140,13 @@ export class AgentTeamRunStore {
         "Select one manager and at least two workers from this composition"
       );
     const managerNodeId = managerInstance ? nodeIdFor(rosterLine(managerInstance.blueprint)) : null;
+    const assigned = mission?.memberTasks;
+    if (assigned && (assigned.size !== roster.length || !assigned.has(mission.managerInstance)))
+      throw new AgentTeamRunValidationError("Assignments must cover the entire confirmed team");
     const existing = this.#existingGraph(identity, projectId, compositionId, mission?.runKey);
-    if (existing) {
+    // With named assignments, replay through createOrGet so Work also verifies
+    // the request fingerprint if the mission save previously failed.
+    if (existing && !assigned) {
       const nodes = this.#graph.nodesOf(existing, identity.owner_id, projectId, mission?.runKey);
       return {
         composition_id: compositionId,
@@ -152,6 +162,7 @@ export class AgentTeamRunStore {
     const byLine = new Map<string, { instanceId: string; goal: string }>();
     for (const instance of this.#instances.listInstances(identity, projectId)) {
       if (instance.parent_instance_id !== null || instance.status !== "proposed") continue;
+      if (assigned && !assigned.has(instance.instance_id)) continue;
       const line = rosterLine(instance.blueprint);
       if (!wanted.has(line) || byLine.has(line)) continue;
       if (mission && Date.parse(instance.blueprint.grant.valid_until) <= this.#now())
@@ -163,7 +174,11 @@ export class AgentTeamRunStore {
       }
       byLine.set(line, {
         instanceId: instance.instance_id,
-        goal: instance.blueprint.task_contract
+        goal: assigned
+          ? instance.blueprint.task_contract +
+            "\n\nПоручение в миссии: " +
+            assigned.get(instance.instance_id)!
+          : instance.blueprint.task_contract
       });
     }
     if (byLine.size !== roster.length) {

@@ -1106,7 +1106,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
         identityFor,
         assertSessionCurrent: assertCustomSessionCurrent
       },
-      dependencies.orderInbox
+      dependencies.orderInbox,
+      dependencies.starsMissionStore
     );
   dependencies.customConnectorModeStore?.setStarsAuthority(createStarsToolGuard(dependencies));
   if (dependencies.customConnectorModeStore)

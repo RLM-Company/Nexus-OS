@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import styles from "./stars.module.css";
 import { useState } from "react";
 import { VoiceComposer } from "../voice/voice-composer";
 import { StarsStepDetails } from "./stars-step-details";
@@ -13,6 +14,7 @@ import type {
 } from "@cosmora/contracts";
 
 export type MissionExecution = {
+  order_review_sha256?: string;
   author_id?: string;
   project_role?: "viewer" | "editor";
   project_sharing?: { enabled: boolean };
@@ -74,6 +76,14 @@ export function StarsExecution<Mission extends MissionExecution>({
 }) {
   const [items, setItems] = useState<AgentInstance[]>([]);
   const [manager, setManager] = useState("");
+  const [pricing, setPricing] = useState("");
+  const [stock, setStock] = useState("");
+  const order = Boolean(mission.order_review_sha256);
+  const selectedIds = order ? [manager, pricing, stock] : items.map((item) => item.instance_id);
+  const canBind =
+    !!manager &&
+    new Set(selectedIds).size === selectedIds.length &&
+    selectedIds.every((id) => items.some((item) => item.instance_id === id));
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const runtime = mission.execution_status;
@@ -84,6 +94,10 @@ export function StarsExecution<Mission extends MissionExecution>({
   const team = `/api/v1/projects/${project}/agent-studio/teams`;
 
   const prepare = async () => {
+    setItems([]);
+    setManager("");
+    setPricing("");
+    setStock("");
     setPending(true);
     setNotice("");
     try {
@@ -101,17 +115,19 @@ export function StarsExecution<Mission extends MissionExecution>({
   };
 
   const connect = async () => {
+    if (!canBind || pending) return;
     setPending(true);
     setNotice("");
     try {
       const { composition_id } = await post<ConfirmAgentTeamResponse>(team + "/confirm", {
-        instance_ids: items.map(({ instance_id }) => instance_id)
+        instance_ids: selectedIds
       });
       onBound(
         await post<Mission>(missionPath + "/execution", {
           expected_version: mission.version,
           composition_id,
-          manager_instance_id: manager
+          manager_instance_id: manager,
+          ...(order ? { order_workers: { pricing, stock } } : {})
         })
       );
     } catch (error) {
@@ -456,29 +472,41 @@ export function StarsExecution<Mission extends MissionExecution>({
         <Link href={`/?project=${project}`}>Открыть проект в Kosmora</Link>
       </p>
     );
+  const roleField = (title: string, value: string, setValue: (next: string) => void) => (
+    <label>
+      {title}
+      <select value={value} onChange={(event) => setValue(event.target.value)} disabled={pending}>
+        <option value="">
+          {title === "Менеджер команды" ? "Выберите менеджера" : "Выберите исполнителя"}
+        </option>
+        {items.map((item) => (
+          <option key={item.instance_id} value={item.instance_id}>
+            {item.blueprint.task_contract.slice(0, 100)}
+            {order ? " · " + item.instance_id.slice(-6) : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
   return (
-    <section aria-label="Команда из Agent Studio">
+    <section aria-label="Команда из Agent Studio" className={order ? styles.orderRoles : undefined}>
       <button type="button" onClick={() => void prepare()} disabled={pending}>
         Подготовить состав Agent Studio
       </button>
       {items.length >= 3 && (
         <>
-          <label>
-            Менеджер команды
-            <select
-              value={manager}
-              onChange={(event) => setManager(event.target.value)}
-              disabled={pending}
-            >
-              <option value="">Выберите менеджера</option>
-              {items.map((item) => (
-                <option key={item.instance_id} value={item.instance_id}>
-                  {item.blueprint.task_contract.slice(0, 100)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" onClick={() => void connect()} disabled={!manager || pending}>
+          {order && <p>Назначьте трёх разных участников. Запуск работы подтвердите отдельно.</p>}
+          {roleField("Менеджер команды", manager, setManager)}
+          {order && (
+            <>
+              {roleField("Проверка суммы", pricing, setPricing)}
+              {roleField("Проверка остатков", stock, setStock)}
+              {manager && pricing && stock && !canBind && (
+                <p role="status">Назначьте на каждую роль отдельного участника.</p>
+              )}
+            </>
+          )}
+          <button type="button" onClick={() => void connect()} disabled={!canBind || pending}>
             Подтвердить состав и подготовить план
           </button>
         </>

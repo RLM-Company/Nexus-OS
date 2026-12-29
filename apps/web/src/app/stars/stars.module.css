@@ -21,6 +21,85 @@
   margin: 0.8rem 0;
   font-size: 0.8rem;
 }
+.orderPlan {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.8rem;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 0.55rem;
+  line-height: 1.45;
+}
+.orderPlan p {
+  margin: 0;
+}
+.orderPlan summary {
+  cursor: pointer;
+}
+.orderRoles {
+  margin-block: 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.8rem;
+}
+.orderRoles p,
+.orderRoles button {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.orderRoles label {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.orderRoles select,
+.orderRoles button {
+  min-height: 2.75rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.orderRoles select {
+  min-width: 0;
+  width: 100%;
+  font-size: 0.95rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.orderRoles option {
+  background: Canvas;
+  color: CanvasText;
+}
+.orderRoles button {
+  max-width: 100%;
+  justify-self: start;
+  font-weight: 500;
+}
+.orderRoles button:last-of-type {
+  color: Canvas;
+  background: CanvasText;
+}
+.orderRoles :disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.orderRoles :focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 3px;
+}
+.orderText {
+  white-space: pre-wrap;
+}
 .map {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));

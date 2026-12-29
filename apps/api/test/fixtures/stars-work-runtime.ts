@@ -204,7 +204,7 @@ export async function starsWorkRuntime(
     method,
     operation: draft.operations.find((op) => op.method === method)!.id
   });
-  const createTeam = (example: StarsExample) => {
+  const prepareTeam = (example: StarsExample) => {
     const agentFunction = patterns.createFunction(identity, {
       project_id: projA,
       name: "Оценка поставки",
@@ -251,6 +251,12 @@ export async function starsWorkRuntime(
     )!.instance_id;
     const instanceIds = roster.items.map(({ instance_id }) => instance_id);
     const confirmed = teams.confirm(identity, projA, instanceIds);
+    const instanceByTask = (task: string) =>
+      roster.items.find((item) => item.blueprint.task_contract === task)!.instance_id;
+    return { confirmed, managerId, instanceByTask };
+  };
+  const createTeam = (example: StarsExample) => {
+    const { confirmed, managerId } = prepareTeam(example);
     const boundMission = async (label: string) => {
       const start = await post(app, "/api/v1/stars/missions", {
         client_request_id: label,
@@ -321,6 +327,7 @@ export async function starsWorkRuntime(
     app,
     guardProposal,
     action,
+    prepareTeam,
     createTeam
   };
 }

@@ -28,6 +28,9 @@
   border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
   font-variant-numeric: tabular-nums;
 }
+.orderReview a {
+  text-decoration: underline;
+}
 .orderReview > p {
   font-size: 0.875rem;
   color: color-mix(in srgb, currentColor 78%, transparent);

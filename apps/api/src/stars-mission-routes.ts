@@ -54,6 +54,7 @@ import type { StarsCollaborationStore } from "@cosmora/db";
 import { CollaborationError } from "@cosmora/db";
 import { StarsConflictDecisionSchema } from "@cosmora/contracts";
 
+type OrderWorkers = { pricing: string; stock: string };
 type MissionRun = {
   project_id: string;
   composition_id: string;
@@ -584,7 +585,12 @@ export function registerStarsMissionRoutes({
 
   app.post<{
     Params: { id: string };
-    Body: { expected_version: number; composition_id: string; manager_instance_id: string };
+    Body: {
+      expected_version: number;
+      composition_id: string;
+      manager_instance_id: string;
+      order_workers?: OrderWorkers;
+    };
   }>(
     base + "/:id/execution",
     {
@@ -595,7 +601,13 @@ export function registerStarsMissionRoutes({
           {
             expected_version: Type.Integer({ minimum: 1 }),
             composition_id: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-            manager_instance_id: EntityIdSchema
+            manager_instance_id: EntityIdSchema,
+            order_workers: Type.Optional(
+              Type.Object(
+                { pricing: EntityIdSchema, stock: EntityIdSchema },
+                { additionalProperties: false }
+              )
+            )
           },
           { additionalProperties: false }
         )
@@ -613,11 +625,13 @@ export function registerStarsMissionRoutes({
       if (!dag || !teamRuns) return reply.code(503).send({ error: "STARS_EXECUTION_UNAVAILABLE" });
       if (mission.delegation) return reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
       const existing = mission.execution as
-        (MissionRun & { manager_instance_id: string }) | undefined;
-      const { expected_version, composition_id, manager_instance_id } = request.body;
+        (MissionRun & { manager_instance_id: string; order_workers?: OrderWorkers }) | undefined;
+      const { expected_version, composition_id, manager_instance_id, order_workers } = request.body;
       if (existing) {
         return existing.composition_id === composition_id &&
-          existing.manager_instance_id === manager_instance_id
+          existing.manager_instance_id === manager_instance_id &&
+          existing.order_workers?.pricing === order_workers?.pricing &&
+          existing.order_workers?.stock === order_workers?.stock
           ? withExecution(mission, owner)
           : reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
       }
@@ -628,7 +642,36 @@ export function registerStarsMissionRoutes({
       )
         return reply.code(409).send({ error: "STARS_MISSION_NOT_READY" });
       try {
-        const brief = (mission as Parameters<typeof applyStarsMissionEvent>[0]).brief;
+        const planned = mission as Parameters<typeof applyStarsMissionEvent>[0];
+        const brief = planned.brief;
+        if (!!mission.order_review_sha256 !== !!order_workers)
+          return reply.code(409).send({ error: "STARS_ORDER_ROLES_REQUIRED" });
+        let memberTasks: Map<string, string> | undefined;
+        if (order_workers) {
+          if (
+            mission.goal !== mission.admission_goal ||
+            createHash("sha256").update(mission.goal).digest("hex") !==
+              mission.order_review_sha256 ||
+            planned.agents.length !== 3
+          )
+            return reply.code(409).send({ error: "STARS_ORDER_PLAN_CHANGED" });
+          memberTasks = new Map();
+          for (const [role, id] of Object.entries({
+            manager: manager_instance_id,
+            ...order_workers
+          })) {
+            const agent = planned.agents.find(
+              (item) => item.id === role && item.status !== "replaced"
+            );
+            if (
+              !agent ||
+              memberTasks.has(id) ||
+              agent.role !== (role === "manager" ? "manager" : "executor")
+            )
+              return reply.code(409).send({ error: "STARS_ORDER_ROLES_INVALID" });
+            memberTasks.set(id, agent.task);
+          }
+        }
         // Carry the immutable brief into every real Work part; do not silently
         // discard acceptance criteria when binding a mission to a team.
         const goal = [
@@ -644,7 +687,8 @@ export function registerStarsMissionRoutes({
         const active = teamRuns.activate(identity, mission.team_scope, composition_id, {
           runKey: "stars:" + createHash("sha256").update(mission.id).digest("hex"),
           goal,
-          managerInstance: manager_instance_id
+          managerInstance: manager_instance_id,
+          ...(memberTasks ? { memberTasks } : {})
         });
         const graph = dag.get(active.graph_id, owner, mission.team_scope);
         const managerNode = graph?.nodes.find((node) => node.id === active.manager_node_id);
@@ -655,7 +699,8 @@ export function registerStarsMissionRoutes({
           composition_id,
           graph_id: active.graph_id,
           manager_node_id: managerNode.id,
-          manager_instance_id
+          manager_instance_id,
+          ...(order_workers ? { order_workers } : {})
         };
         return withExecution(
           store.save(

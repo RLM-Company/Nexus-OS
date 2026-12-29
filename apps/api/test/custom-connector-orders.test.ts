@@ -2,15 +2,17 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { orderWorkBrief, parseOrder, reviewStock } from "@cosmora/core/order-review";
 import { loadServerConfig } from "@cosmora/config";
 import {
   openDatabase,
   ProjectStore,
   IdentityStore,
   runMigrations,
-  EmergencyStopStore
+  EmergencyStopStore,
+  StarsMissionStore
 } from "@cosmora/db";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { buildApp } from "../src/app.js";
 import { BearerSessionIdentityResolver } from "../src/identity.js";
 import { CustomConnectorStore } from "../src/integrations/custom-connector-store.js";
@@ -316,7 +318,7 @@ it("exports originals only to the owner, excludes secrets and fences deletion", 
     f.db.close();
   }
 });
-it("runs the real API routes with authenticated owners and an anonymous signed shop, isolated from other routes", async () => {
+async function apiFixture() {
   const f = await fixture();
   const config = loadServerConfig({ NODE_ENV: "test" });
   const identities = new IdentityStore(f.db.sqlite);
@@ -326,7 +328,9 @@ it("runs the real API routes with authenticated owners and an anonymous signed s
     "Bearer " +
     identities.issueSession({ ownerId: owner, actorId: owner, assurance, ttlMs: 120000 }).token;
   const authorization = auth(ownerId, "multi_factor");
+  const missions = new StarsMissionStore(f.db.sqlite);
   const app = buildApp({
+    starsMissionStore: missions,
     config,
     database: f.db,
     projectStore: f.projects,
@@ -336,13 +340,17 @@ it("runs the real API routes with authenticated owners and an anonymous signed s
     customConnectorStore: f.drafts,
     orderInbox: f.inbox
   });
+  const base = "/api/v1/projects/" + f.projectId + "/integrations/custom/shop/order-inbox";
+  const admin = {
+    authorization,
+    origin: new URL(config.webOrigin).origin,
+    "x-kosmora-integration-consent": "explicit"
+  };
+  return { f, app, base, admin, auth, missions };
+}
+it("runs the real API routes with authenticated owners and an anonymous signed shop, isolated from other routes", async () => {
+  const { f, app, base, admin, auth } = await apiFixture();
   try {
-    const base = "/api/v1/projects/" + f.projectId + "/integrations/custom/shop/order-inbox";
-    const admin = {
-      authorization,
-      origin: new URL(config.webOrigin).origin,
-      "x-kosmora-integration-consent": "explicit"
-    };
     const payload = { revision: 1, draft_sha256: draft.draft_sha256 };
     const create = (h: Record<string, string>) =>
       app.inject({ method: "POST", url: base, headers: h, payload });
@@ -416,3 +424,218 @@ it("runs the real API routes with authenticated owners and an anonymous signed s
     f.db.close();
   }
 });
+
+const stock = "sku-0;2\nsku-1;1";
+
+async function missionFixture(bytes = file()) {
+  const { f, app, base, admin, auth, missions } = await apiFixture();
+  onTestFinished(async () => {
+    await app.close();
+    f.db.close();
+  });
+  const feed = f.create();
+  expect(accept(f.inbox, feed, bytes)).toMatchObject({ state: "ready" });
+  const item = f.inspect().files[0]!;
+  const url = base + "/" + feed.feed_id + "/files/" + item.file_id + "/stars";
+  const parsed = parseOrder(bytes);
+  const brief = orderWorkBrief(parsed, reviewStock(parsed, stock));
+  const body = {
+    action: "prepare",
+    revision: 1,
+    draft_sha256: draft.draft_sha256,
+    file_sha256: checksum(bytes),
+    stock,
+    reviewed_brief_sha256: checksum(Buffer.from(brief ?? ""))
+  };
+  const submit = (patch: Record<string, unknown> = {}, headers: Record<string, string> = admin) =>
+    app.inject({ method: "POST", url, headers, payload: { ...body, ...patch } });
+  return { f, app, admin, auth, missions, submit, brief, feed, item };
+}
+
+it("prepares one project-scoped Stars order plan and recovers a lost reply without starting work", async () => {
+  const { f, app, admin, auth, missions, submit, brief, feed } = await missionFixture();
+  const lookup = () => submit({ action: "lookup" });
+  const absent = await lookup();
+  expect(absent.statusCode, absent.body).toBe(200);
+  expect(absent.json()).toMatchObject({
+    created: false,
+    team_scope: f.projectId,
+    mission_id: null
+  });
+  expect(missions.list(ownerId)).toHaveLength(0);
+
+  const replies = await Promise.all([submit(), submit()]);
+  for (const response of replies) {
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers["cache-control"]).toContain("no-store");
+    expect(response.body).not.toContain(feed.secret);
+    expect(response.body).not.toContain("sku-0");
+  }
+  expect(replies.map((r) => r.json<{ created: boolean }>().created).sort()).toEqual([false, true]);
+  const { mission_id } = replies[0].json<{ mission_id: string }>();
+  expect(mission_id).toMatch(/^mission-order-[a-f0-9]{64}$/u);
+  expect(replies[1].json()).toMatchObject({ mission_id, team_scope: f.projectId });
+  const original = missions.get(mission_id, ownerId);
+  expect(original).toMatchObject({
+    id: mission_id,
+    goal: brief,
+    team_scope: f.projectId,
+    stage: "working",
+    dependencies: { manager: ["pricing", "stock"] }
+  });
+  expect(original).toHaveProperty(["brief", "input_versions", "0"], checksum(file()));
+  expect(original?.agents).toHaveLength(3);
+  for (const id of ["manager", "pricing", "stock"])
+    expect(original?.agents).toContainEqual(
+      expect.objectContaining({
+        id,
+        role: id === "manager" ? "manager" : "executor",
+        context_scopes: [f.projectId]
+      })
+    );
+  expect(original).not.toHaveProperty("execution");
+  expect(JSON.stringify(original)).not.toContain(feed.secret);
+  const missionUrl = "/api/v1/stars/missions/" + mission_id;
+  const opened = await app.inject({ url: missionUrl, headers: admin });
+  expect(opened.statusCode, opened.body).toBe(200);
+  expect(opened.json()).toMatchObject({
+    id: mission_id,
+    team_scope: f.projectId,
+    goal: brief,
+    admission_goal: brief,
+    order_review: { order_id: "A42", total_kopecks: 692, line_count: 2, shortages: 1, unknown: 0 },
+    team_binding: { project_id: f.projectId, activated: false },
+    dependencies: { manager: ["pricing", "stock"] }
+  });
+  expect(opened.json()).not.toHaveProperty("execution");
+  expect(opened.json()).not.toHaveProperty("execution_status");
+  const saved = await app.inject({ url: "/api/v1/stars/missions", headers: admin });
+  expect(saved.statusCode).toBe(200);
+  expect(saved.json<{ items: unknown[] }>().items).toMatchObject([
+    {
+      id: mission_id,
+      order_review: opened.json<{ order_review: unknown }>().order_review,
+      admission_goal: brief
+    }
+  ]);
+  expect(
+    (
+      await app.inject({
+        url: missionUrl,
+        headers: { authorization: auth("owner-b", "multi_factor") }
+      })
+    ).statusCode
+  ).toBe(404);
+
+  for (const replay of [await lookup(), await submit()]) {
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toMatchObject({ mission_id, created: false, team_scope: f.projectId });
+  }
+  expect(missions.list(ownerId)).toEqual([original]);
+  f.inbox.revoke(f.scope, "shop", feed.feed_id);
+  expect((await lookup()).statusCode).toBe(404);
+  expect((await submit()).statusCode).toBe(404);
+  expect(missions.list(ownerId)).toEqual([original]);
+});
+
+it("requires a fresh owner decision and rechecks the signed bytes, connector and inventory before saving a Stars plan", async () => {
+  const { f, admin, auth, missions, submit, item } = await missionFixture();
+  expect((await submit({}, {})).statusCode).toBe(401);
+  expect(
+    (await submit({}, { ...admin, authorization: auth("owner-b", "multi_factor") })).statusCode
+  ).toBe(404);
+  expect(
+    (await submit({}, { ...admin, authorization: auth(ownerId, "single_factor") })).statusCode
+  ).toBe(403);
+  expect((await submit({}, { ...admin, origin: "https://other.example.com" })).statusCode).toBe(
+    403
+  );
+  expect((await submit({}, { ...admin, "x-kosmora-integration-consent": "no" })).statusCode).toBe(
+    403
+  );
+  for (const extra of [{ goal: "arbitrary" }, { team_scope: "other" }, { execute: true }])
+    expect((await submit(extra)).statusCode).toBe(400);
+  const stale = "0".repeat(64);
+  for (const patch of [
+    { revision: 2 },
+    { draft_sha256: stale },
+    { file_sha256: stale },
+    { reviewed_brief_sha256: stale },
+    { stock: "sku-0;2\nsku-1;3" },
+    { stock: "unknown;1" }
+  ]) {
+    const rejected = await submit(patch);
+    expect([409, 422], rejected.body).toContain(rejected.statusCode);
+  }
+  f.db.sqlite
+    .prepare("UPDATE kosmora_order_files SET payload=zeroblob(received) WHERE file_id=?")
+    .run(item.file_id);
+  expect((await submit()).statusCode).toBe(422);
+  f.db.sqlite
+    .prepare("UPDATE kosmora_order_files SET payload=? WHERE file_id=?")
+    .run(file(), item.file_id);
+  f.stop.activateProject(f.projectId, "test only", ownerId, ownerId);
+  expect((await submit()).statusCode).toBe(409);
+  expect(missions.list(ownerId)).toHaveLength(0);
+});
+
+it("never silently truncates a signed order that exceeds the Stars goal length", async () => {
+  const { brief, submit, missions } = await missionFixture(file(88));
+  expect(brief).toBeNull();
+  const response = await submit();
+  expect(response.statusCode, response.body).toBe(422);
+  expect(missions.list(ownerId)).toHaveLength(0);
+});
+
+it("separates changed stock after review and refuses a handoff after feed expiry", async () => {
+  const { f, missions, submit } = await missionFixture();
+  const first = await submit();
+  expect(first.statusCode, first.body).toBe(200);
+  const original = first.json<{ mission_id: string }>().mission_id;
+  const parsed = parseOrder(file());
+  const revised = "sku-1;3\nsku-0;2";
+  const changed = orderWorkBrief(parsed, reviewStock(parsed, revised))!;
+  const update = { stock: revised, reviewed_brief_sha256: checksum(Buffer.from(changed)) };
+  expect((await submit({ action: "lookup", ...update })).json()).toMatchObject({
+    created: false,
+    mission_id: null
+  });
+  expect(missions.list(ownerId)).toHaveLength(1);
+  const second = await submit(update);
+  expect(second.statusCode, second.body).toBe(200);
+  const next = second.json<{ mission_id: string; created: boolean }>();
+  expect(next.created).toBe(true);
+  expect(next.mission_id).not.toBe(original);
+  expect(missions.get(next.mission_id, ownerId)?.goal).toBe(changed);
+  const same = await submit({ ...update, stock: "sku-0;2\nsku-1;3" });
+  expect(same.json()).toMatchObject({ mission_id: next.mission_id, created: false });
+  f.advance(86401000);
+  expect((await submit()).statusCode).toBe(409);
+  expect(missions.list(ownerId)).toHaveLength(2);
+});
+
+it.each([2, 3])(
+  "rolls the whole order mission back when saving version %i fails",
+  async (version) => {
+    const { f, missions, submit } = await missionFixture();
+    f.db.sqlite.exec(`CREATE TEMP TRIGGER fail_plan BEFORE UPDATE ON main.stars_missions
+    WHEN NEW.version = ${version}
+    BEGIN SELECT RAISE(ABORT, 'fixture interrupted plan'); END`);
+    try {
+      const failed = await submit();
+      expect(failed.statusCode, failed.body).toBe(503);
+      expect(failed.body).not.toContain("fixture interrupted plan");
+      expect(missions.list(ownerId)).toHaveLength(0);
+      expect((await submit({ action: "lookup" })).json()).toMatchObject({
+        created: false,
+        mission_id: null
+      });
+    } finally {
+      f.db.sqlite.exec("DROP TRIGGER temp.fail_plan");
+    }
+    const retried = await submit();
+    expect(retried.statusCode, retried.body).toBe(200);
+    expect(retried.json()).toMatchObject({ created: true, team_scope: f.projectId });
+    expect(missions.list(ownerId)).toMatchObject([{ version: 3, stage: "working" }]);
+  }
+);

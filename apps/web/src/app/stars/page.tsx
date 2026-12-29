@@ -1,4 +1,5 @@
 "use client";
+import { orderMoney } from "../order-money";
 import { Companion } from "../companion";
 
 import Link from "next/link";
@@ -32,6 +33,14 @@ type MissionAgent = {
 type Mission = MissionExecution & {
   id: string;
   team_scope: string;
+  admission_goal?: string;
+  order_review?: {
+    order_id: string;
+    line_count: number;
+    total_kopecks: number;
+    shortages: number;
+    unknown: number;
+  };
   version: number;
   goal: string;
   stage: string;
@@ -42,6 +51,17 @@ type Mission = MissionExecution & {
   combined_result: string | null;
   question: string | null;
 };
+
+function orderCaption(order: NonNullable<Mission["order_review"]>, id: string) {
+  return (
+    "Заказ " +
+    order.order_id +
+    " · " +
+    orderMoney(order.total_kopecks) +
+    " · сверка " +
+    id.slice(-8)
+  );
+}
 
 class StarsRequestError extends Error {
   constructor(
@@ -415,6 +435,8 @@ export default function StarsPage() {
       setAddress("");
   };
 
+  const order =
+    mission && mission.admission_goal === mission.goal ? mission.order_review : undefined;
   const selectedAgent = mission?.agents?.find((agent) => agent.id === selected);
   // The initial list request can resolve after a direct read has denied access.
   const availableMissions = saved.filter(({ id }) => !unavailableMissions.has(id));
@@ -482,8 +504,16 @@ export default function StarsPage() {
             }}
           >
             <option value="">Выберите миссию</option>
-            {availableMissions.map(({ id, goal }) => (
-              <option key={id} value={id} label={goal || id} />
+            {availableMissions.map(({ id, goal, order_review, admission_goal }) => (
+              <option
+                key={id}
+                value={id}
+                label={
+                  order_review && admission_goal === goal
+                    ? orderCaption(order_review, id)
+                    : goal || id
+                }
+              />
             ))}
           </select>
         </label>
@@ -492,11 +522,46 @@ export default function StarsPage() {
       {readIssue && <p role="alert">{readIssue}</p>}
       {mission && (
         <>
-          <section className={styles.summary}>
-            <strong>{mission.goal}</strong>
-            <span>стадия: {starsStatus(mission.execution_status?.status ?? mission.stage)}</span>
-            <span>версия: {mission.version}</span>
-          </section>
+          {order ? (
+            <section className={styles.orderPlan} aria-label="План сверки заказа">
+              <strong>{orderCaption(order, mission.id)}</strong>
+              <p>
+                Строк в заказе — {order.line_count}. Артикулов с нехваткой — {order.shortages}. Без
+                данных об остатках — {order.unknown}.
+              </p>
+              <p>
+                {mission.stage === "working" && !mission.execution && !mission.execution_status
+                  ? "План готов. Команда ещё не запущена."
+                  : starsStatus(mission.execution_status?.status ?? mission.stage)}
+              </p>
+              <details>
+                <summary>Задание и распределение работы</summary>
+                <ul>
+                  {mission.agents.map((agent) => (
+                    <li key={agent.id}>
+                      <strong>
+                        {agent.role === "manager"
+                          ? "Менеджер"
+                          : agent.id === "pricing"
+                            ? "Суммы"
+                            : agent.id === "stock"
+                              ? "Остатки"
+                              : agent.id}
+                      </strong>{" "}
+                      — {agent.task}
+                    </li>
+                  ))}
+                </ul>
+                <p className={styles.orderText}>{mission.goal}</p>
+              </details>
+            </section>
+          ) : (
+            <section className={styles.summary}>
+              <strong>{mission.goal}</strong>
+              <span>стадия: {starsStatus(mission.execution_status?.status ?? mission.stage)}</span>
+              <span>версия: {mission.version}</span>
+            </section>
+          )}
           {!mission.project_role &&
             (mission.stage === "briefing" || mission.stage === "planning") &&
             !mission.execution && (

@@ -32,7 +32,7 @@ const example = JSON.stringify({
     { sku: "MK-3", quantity: 1, unit_price_kopecks: 35200 }
   ]
 });
-async function setup(page: Page, payload = example) {
+async function setup(page: Page, payload = example, starsAvailable = false) {
   const sha256 = createHash("sha256").update(payload).digest("hex");
   const { items } = JSON.parse(payload) as {
     items: { quantity: number; unit_price_kopecks: number }[];
@@ -82,6 +82,7 @@ async function setup(page: Page, payload = example) {
     if (path === baseInbox && method === "GET") {
       expect(new URL(request.url()).search).toBe("?revision=1");
       return ok({
+        ...(starsAvailable ? { stars_available: true } : {}),
         feed: active ? feed : null,
         files: active
           ? [
@@ -290,6 +291,339 @@ test("stock review exports the checked order and refuses changed bytes or revoke
   await expect(review).toHaveCount(0);
   await expect(pane).not.toContainText("MK-3");
   expect(unexpected).toBe(0);
+  expect(flow.writes).toEqual(["POST " + baseInbox]);
+});
+
+async function checkOrderTeamBinding(page: Page, mission: string) {
+  const team = "**/api/v1/projects/import-demo/agent-studio/teams";
+  const managerId = "agent-2",
+    pricingId = "agent-3",
+    stockId = "agent-1",
+    composition_id = "a".repeat(64);
+  const calls: string[] = [];
+  const message = "Версия миссии изменилась. Обновите план сверки.";
+  await page.route(team + "/plan", (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({});
+    calls.push("plan");
+    return route.fulfill({
+      json: {
+        items: [
+          { instance_id: stockId, blueprint: { task_contract: "Сверить склад" } },
+          { instance_id: managerId, blueprint: { task_contract: "Подвести итог" } },
+          { instance_id: pricingId, blueprint: { task_contract: "Сложить цены" } },
+          { instance_id: "agent-4", blueprint: { task_contract: "Проверить доставку" } }
+        ]
+      }
+    });
+  });
+  await page.route(team + "/confirm", (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({
+      instance_ids: [managerId, pricingId, stockId]
+    });
+    calls.push("confirm");
+    return route.fulfill({ json: { composition_id } });
+  });
+  await page.route("**/api/v1/stars/missions/" + mission + "/execution", (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({
+      expected_version: 3,
+      composition_id,
+      manager_instance_id: managerId,
+      order_workers: { pricing: pricingId, stock: stockId }
+    });
+    calls.push("execution");
+    return route.fulfill({ status: 409, json: { message } });
+  });
+
+  const prepare = page.getByRole("button", { name: "Подготовить состав Agent Studio" });
+  await prepare.click();
+  const confirm = page.getByRole("button", { name: "Подтвердить состав и подготовить план" });
+  const manager = page.getByRole("combobox", { name: "Менеджер команды" });
+  const pricing = page.getByRole("combobox", { name: "Проверка суммы" });
+  const stock = page.getByRole("combobox", { name: "Проверка остатков" });
+  await expect(confirm).toBeDisabled();
+  await manager.selectOption(managerId);
+  await pricing.selectOption(pricingId);
+  await expect(confirm).toBeDisabled();
+  await stock.selectOption(pricingId);
+  await expect(confirm).toBeDisabled();
+  await stock.selectOption(managerId);
+  await expect(confirm).toBeDisabled();
+  await stock.selectOption(stockId);
+  await expect(confirm).toBeEnabled();
+  const assignment = page.getByRole("region", { name: "Команда из Agent Studio" });
+  await expect
+    .poll(() => assignment.evaluate((node) => node.scrollWidth - node.clientWidth))
+    .toBeLessThanOrEqual(1);
+  expect(calls).toEqual(["plan"]);
+  await confirm.click();
+  await expect(page.getByText(message)).toBeVisible();
+  await page.reload();
+  await expect(prepare).toBeEnabled();
+  expect(calls).toEqual(["plan", "confirm", "execution"]);
+}
+
+for (const outcome of ["created", "recovered", "missing", "wrong-project"] as const) {
+  test("order review gives Stars only the approved snapshot · " + outcome, async ({ page }) => {
+    const flow = await setup(page, example, true);
+    const pane = await flow.open();
+    await pane.getByRole("checkbox").check();
+    await pane.getByRole("button", { name: "Создать канал" }).click();
+    await pane.getByText("Ключ сохранён").click();
+    await pane.getByRole("button", { name: "Обновить заказы" }).click();
+    await pane.getByRole("button", { name: "Сверить заказ" }).click();
+    const review = pane.getByRole("region", { name: "Сверка заказа K-185" });
+    await review.getByLabel("На складе MK-1").fill("2");
+    const stock = review.getByLabel("На складе MK-3");
+    await stock.fill("1");
+    await review.getByText("Задание для Work или Stars").click();
+    const consent = review.getByRole("checkbox", { name: /Сохранить заказ и остатки в Stars/ });
+    const prepare = review.getByRole("button", { name: "Подготовить миссию Stars" });
+    const lookup = review.getByRole("button", { name: "Проверить создание" });
+    const link = review.getByRole("link", { name: "Открыть миссию Stars" });
+    await expect(prepare).toBeDisabled();
+    await consent.check();
+    await expect(prepare).toBeEnabled();
+    await stock.fill("0");
+    await expect(consent).not.toBeChecked();
+    await expect(prepare).toBeDisabled();
+    const text = await review.getByLabel("Текст задания").inputValue();
+    expect(text).toContain('"MK-3",0');
+    expect(text).not.toContain(flow.secret);
+    expect(text).not.toContain(address);
+
+    const actions: string[] = [];
+    const mission = "mission-order-" + "c".repeat(64);
+    const lost = outcome === "recovered" || outcome === "missing";
+    const path = baseInbox + "/" + feed_id + "/files/" + file_id + "/stars";
+    await page.route("**" + path, async (route) => {
+      const request = route.request();
+      const action = actions.length === 0 ? "prepare" : "lookup";
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-kosmora-integration-consent"]).toBe("explicit");
+      expect(request.postDataJSON()).toEqual({
+        action,
+        revision: 1,
+        draft_sha256: draft.draft_sha256,
+        file_sha256: createHash("sha256").update(example).digest("hex"),
+        stock: "MK-1;2\nMK-3;0",
+        reviewed_brief_sha256: createHash("sha256").update(text).digest("hex")
+      });
+      actions.push(action);
+      if (lost && action === "prepare") return route.abort("failed");
+      return route.fulfill({
+        json: {
+          mission_id: outcome === "missing" ? null : mission,
+          team_scope: outcome === "wrong-project" ? "other-project" : "import-demo",
+          created: action === "prepare"
+        }
+      });
+    });
+    await consent.check();
+    expect(actions).toEqual([]);
+    await prepare.click();
+    if (lost || outcome === "wrong-project") {
+      await expect(lookup).toBeEnabled();
+      await expect(link).toHaveCount(0);
+      await expect(
+        review.getByRole("button", { name: "Подготовить миссию Stars", disabled: false })
+      ).toHaveCount(0);
+      expect(actions).toEqual(["prepare"]);
+      if (lost) {
+        await stock.fill("1");
+        await expect(lookup).toHaveCount(0);
+        await stock.fill("0");
+        await expect(lookup).toBeEnabled();
+        await lookup.click();
+      }
+    }
+    if (outcome === "missing" || outcome === "wrong-project") {
+      await expect(pane.getByRole("alert")).toBeVisible();
+      if (outcome === "missing") {
+        await expect(consent).not.toBeChecked();
+        await expect(prepare).toBeDisabled();
+      }
+      await expect(link).toHaveCount(0);
+    } else {
+      await expect(link).toHaveAttribute("href", "/stars?mission=" + mission);
+      await expect(link).toBeVisible();
+      if (outcome === "created") {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+        });
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 1100 });
+          await expect
+            .poll(() => review.evaluate((node) => node.scrollWidth - node.clientWidth))
+            .toBeLessThanOrEqual(1);
+          if (process.env.KOSMORA_CAPTURE_IMPORT)
+            await review.screenshot({
+              path: process.env.KOSMORA_CAPTURE_IMPORT + "/order-stars-" + width + ".png",
+              animations: "disabled"
+            });
+        }
+      }
+      await stock.fill("1");
+      await expect(link).toHaveCount(0);
+      await expect(consent).not.toBeChecked();
+      await expect(prepare).toBeDisabled();
+      await stock.fill("0");
+      await expect(link).toHaveAttribute("href", "/stars?mission=" + mission);
+      if (outcome === "created") {
+        const saved = {
+          id: mission,
+          team_scope: "import-demo",
+          stage: "working",
+          version: 3,
+          goal: text,
+          admission_goal: text,
+          order_review_sha256: createHash("sha256").update(text).digest("hex"),
+          messages: [],
+          results: [],
+          order_review: {
+            order_id: "K-185",
+            line_count: 2,
+            total_kopecks: 89200,
+            shortages: 1,
+            unknown: 0
+          },
+          agents: ["manager", "pricing", "stock"].map((id) => ({
+            id,
+            role: id === "manager" ? "manager" : "executor",
+            status: "ready",
+            task: "Проверка " + id,
+            context_scopes: ["import-demo"]
+          })),
+          dependencies: { manager: ["pricing", "stock"] }
+        };
+        // Same order number and amount, different inventory. The first list
+        // entry must not displace a deep link even if it arrives earlier.
+        const otherGoal = text.replace('"MK-3",0', '"MK-3",1');
+        const other = {
+          ...saved,
+          id: "mission-order-" + "e".repeat(64),
+          goal: otherGoal,
+          admission_goal: otherGoal,
+          order_review_sha256: createHash("sha256").update(otherGoal).digest("hex"),
+          order_review: { ...saved.order_review, shortages: 0 }
+        };
+        await page.route("**/api/v1/stars/missions", (route) => {
+          expect(route.request().method()).toBe("GET");
+          return route.fulfill({ json: { items: [other, saved] } });
+        });
+        await page.route("**/api/v1/stars/missions/" + mission, (route) => {
+          expect(route.request().method()).toBe("GET");
+          return route.fulfill({ json: saved });
+        });
+        let loaded = false;
+        await page.route("**/api/v1/stars/org/import-demo", (route) => {
+          expect(route.request().method()).toBe("GET");
+          if (!loaded) return route.fulfill({ json: { items: [] } });
+          return route.fulfill({
+            json: {
+              team_scope: "import-demo",
+              version: 1,
+              nodes: [
+                {
+                  id: "stock",
+                  role: "executor",
+                  manager_id: "manager",
+                  status: "active",
+                  project_ids: ["import-demo"],
+                  responsibility_zones: ["склад"],
+                  effective_from: "2026-01-01T10:00:00Z"
+                }
+              ]
+            }
+          });
+        });
+        await link.click();
+        const plan = page.getByRole("region", { name: "План сверки заказа" });
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 1100 });
+          if (width === 390) await page.reload();
+          await expect(plan).toContainText("Заказ K-185 · 892,00 ₽ · сверка cccccccc");
+          await expect(plan).toContainText("Артикулов с нехваткой — 1");
+          await expect(plan).toContainText("Команда ещё не запущена");
+          const roster = page.getByRole("region", { name: "Состав постоянной команды" });
+          if (width === 1440) {
+            await expect(roster).toContainText("Состав команды недоступен.");
+            loaded = true;
+          } else {
+            await expect(roster).toContainText("только просмотр");
+            await expect(roster).toContainText("склад");
+          }
+          await expect(roster.getByRole("button")).toHaveCount(0);
+          const list = page.getByRole("combobox", { name: "Сохранённые миссии" });
+          await expect(list).toHaveValue(mission);
+          await expect(list.locator('option[value="' + other.id + '"]')).toHaveAttribute(
+            "label",
+            /eeeeeeee$/u
+          );
+          await plan.getByText("Задание и распределение работы").click();
+          await expect(plan.getByRole("listitem")).toHaveCount(3);
+          await expect(plan).toContainText(text);
+          await expect
+            .poll(() => plan.evaluate((node) => node.scrollWidth - node.clientWidth))
+            .toBeLessThanOrEqual(1);
+        }
+        await checkOrderTeamBinding(page, mission);
+      }
+    }
+    expect(actions).toEqual(lost ? ["prepare", "lookup"] : ["prepare"]);
+    // Any other POST (grant, model run, external change) would also appear in writes.
+    expect(flow.writes).toEqual(["POST " + baseInbox]);
+  });
+}
+
+test("cancelling bulk edit preserves an unconfirmed Stars receipt and never resends", async ({
+  page
+}) => {
+  const items = Array.from({ length: 9 }, (_, i) => ({
+    sku: "WH-" + i,
+    quantity: 1,
+    unit_price_kopecks: 500
+  }));
+  const flow = await setup(
+    page,
+    JSON.stringify({ order_id: "K-185", currency: "RUB", items }),
+    true
+  );
+  const pane = await flow.open();
+  await pane.getByRole("checkbox").check();
+  await pane.getByRole("button", { name: "Создать канал" }).click();
+  await pane.getByText("Ключ сохранён").click();
+  await pane.getByRole("button", { name: "Обновить заказы" }).click();
+  await pane.getByRole("button", { name: "Сверить заказ" }).click();
+  const actions: string[] = [];
+  await page.route("**" + baseInbox + "/" + feed_id + "/files/" + file_id + "/stars", (route) => {
+    actions.push(route.request().postDataJSON().action);
+    if (actions.length === 1) return route.abort("failed");
+    return route.fulfill({
+      json: {
+        mission_id: "mission-order-" + "b".repeat(64),
+        team_scope: "import-demo",
+        created: false
+      }
+    });
+  });
+  const expand = pane.getByText("Задание для Work или Stars");
+  await expand.click();
+  await pane.getByRole("checkbox", { name: /Сохранить заказ и остатки в Stars/ }).check();
+  await pane.getByRole("button", { name: "Подготовить миссию Stars" }).click();
+  const check = pane.getByRole("button", { name: "Проверить создание" });
+  await expect(check).toBeEnabled();
+  for (const name of ["Проверить создание", "Открыть миссию Stars"]) {
+    await pane.getByText("Вставить остатки списком").click();
+    await pane.getByLabel("Остатки со склада").fill("WH-1;99");
+    await pane.getByText("Отмена", { exact: true }).click();
+    await expand.click();
+    await expect(pane.getByText(name, { exact: true })).toBeVisible();
+    if (name === "Проверить создание") await check.click();
+  }
+  expect(actions).toEqual(["prepare", "lookup"]);
   expect(flow.writes).toEqual(["POST " + baseInbox]);
 });
 
