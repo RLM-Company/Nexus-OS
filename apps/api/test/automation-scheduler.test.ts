@@ -575,6 +575,93 @@ describe("Server-driven automation scheduler", () => {
     expect(f.calls.length).toBeGreaterThan(0);
   });
 
+  it("reports an inactive project without leaving a claimed lease or arming Stars", async () => {
+    const f = await fixture();
+    const draft = f.projects.createEmptyProject(crypto.randomUUID(), "Draft", owner);
+    const definition = f.store.workflows.create(draft.id, owner, procedure(), "draft-workflow");
+    const trigger = f.automationStore.createTrigger(owner, draft.id, owner, {
+      client_request_id: "draft-trigger",
+      workflow_id: definition.id,
+      definition_version: 1,
+      kind: "manual",
+      inputs: { topic: "Draft" }
+    });
+    const enabled = f.automationStore.setStarsHandoff(owner, trigger.id, trigger.version, true);
+    const queued = f.automationStore.enqueue(owner, draft.id, enabled, owner);
+    f.scheduler.tick();
+    f.scheduler.tick();
+    const result = f.automationStore.getRun(owner, queued.id);
+    expect(result).toMatchObject({ status: "failed", error_code: "PROJECT_INACTIVE" });
+    expect(result?.lease_owner).toBeUndefined();
+    expect(result?.dag_id).toBeUndefined();
+    expect(f.stars.list(owner)).toEqual([]);
+    expect(f.calls).toEqual([]);
+  });
+
+  it("hands a preapproved connector event to one dormant Stars mission after verified Work results", async () => {
+    const f = await fixture();
+    const event = {
+      source: "files",
+      event_type: "file.updated",
+      event_id: "report-42",
+      bindings: { topic: "Event topic" }
+    };
+    const payload = {
+      client_request_id: "preapprove-event",
+      project_id: f.project.id,
+      workflow_id: f.definition.id,
+      definition_version: 1,
+      kind: "event",
+      version_policy: "pinned",
+      inputs: event.bindings,
+      event
+    };
+    const made = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/automation/triggers",
+      payload
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const trigger = made.json<{ id: string; version: number }>();
+    const grant = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/automation/triggers/" + trigger.id + "/stars-handoff",
+      payload: { enabled: true, expected_version: trigger.version }
+    });
+    expect(grant.statusCode, grant.body).toBe(200);
+    const deliver = () =>
+      f.app.inject({
+        method: "POST",
+        url: "/api/v1/automation/events",
+        payload: {
+          client_request_id: "delivery-42",
+          project_id: f.project.id,
+          workflow_id: f.definition.id,
+          definition_version: 1,
+          ...event
+        }
+      });
+    const received = await deliver();
+    expect(received.statusCode, received.body).toBe(201);
+    expect(f.stars.list(owner)).toHaveLength(0);
+    f.coordinator.start();
+    cleanups.push(() => void f.coordinator.stop());
+    f.scheduler.start();
+    cleanups.push(() => void f.scheduler.stop());
+    await waitUntil(() => f.automationStore.listRuns(owner)[0]?.status === "succeeded");
+    const run = f.automationStore.listRuns(owner)[0]!;
+    expect(run.stars_mission_id).toBe("mission-work-" + run.id);
+    const draft = f.stars.list(owner)[0]!;
+    expect(draft.goal).toContain("report.md");
+    expect(draft.goal).not.toContain("Event topic");
+    expect(draft.execution).toBeUndefined();
+    expect(draft.team_scope).toBe(f.project.id);
+    expect((await deliver()).statusCode).toBe(200);
+    f.runner.reconcile(owner, run.id);
+    expect(f.stars.list(owner)).toHaveLength(1);
+    expect(f.automationStore.listRuns(owner)).toHaveLength(1);
+  });
+
   it("records a connector event once: a repeated event never creates a second run", async () => {
     const f = await fixture();
     const body = {

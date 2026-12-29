@@ -37,6 +37,7 @@ const CreateTriggerBody = Type.Object(
     workflow_id: Type.String({ minLength: 1, maxLength: 128 }),
     definition_version: Type.Integer({ minimum: 1 }),
     kind: Type.Union([Type.Literal("manual"), Type.Literal("event"), Type.Literal("schedule")]),
+    version_policy: CreateAutomationTriggerSchema.properties.version_policy,
     inputs: CreateAutomationTriggerSchema.properties.inputs,
     schedule: Type.Optional(CreateAutomationTriggerSchema.properties.schedule),
     event: Type.Optional(CreateAutomationTriggerSchema.properties.event)
@@ -106,7 +107,8 @@ export function registerAutomationRoutes(options: {
         "automation.runs.v1",
         "automation.confirmation.v1",
         "automation.external-unknown.v1",
-        "automation.stars-consumer.v1"
+        "automation.stars-consumer.v1",
+        ...(options.stars ? ["automation.stars-handoff.v1"] : [])
       ]
     }))
   );
@@ -153,6 +155,9 @@ export function registerAutomationRoutes(options: {
     guard(reply, () => {
       const query = request.query as { project_id?: string; workflow_id?: string };
       return {
+        stars_handoff_available: Boolean(
+          options.stars && identityFor(request).actor_kind === "owner"
+        ),
         items: store.listTriggers(owner(request), query.project_id, query.workflow_id),
         next_runs: store
           .listTriggers(owner(request))
@@ -179,6 +184,38 @@ export function registerAutomationRoutes(options: {
           trigger.id,
           request.body.expected_version,
           request.body.status
+        );
+      })
+  );
+
+  app.post<{ Params: { id: string }; Body: { enabled: boolean; expected_version: number } }>(
+    "/api/v1/automation/triggers/:id/stars-handoff",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          { enabled: Type.Boolean(), expected_version: Type.Integer({ minimum: 1 }) },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      guard(reply, () => {
+        if (identityFor(request).actor_kind !== "owner")
+          return reply
+            .code(403)
+            .send(errorBody("OWNER_REQUIRED", "Только владелец может изменить передачу в Stars."));
+        if (request.body.enabled && !options.stars)
+          return reply.code(503).send(errorBody("STARS_UNAVAILABLE", "Stars недоступен."));
+        const current = store.getTrigger(owner(request), request.params.id);
+        if (!current || !projects.getProject(current.project_id, owner(request)))
+          return reply.code(404).send(errorBody("TRIGGER_NOT_FOUND", "Триггер не найден."));
+        return store.setStarsHandoff(
+          owner(request),
+          current.id,
+          request.body.expected_version,
+          request.body.enabled
         );
       })
   );

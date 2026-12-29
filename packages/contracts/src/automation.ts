@@ -100,6 +100,7 @@ export const AutomationTriggerSchema = Type.Object(
     definition_version: Type.Integer({ minimum: 1 }),
     kind: Type.Union([Type.Literal("manual"), Type.Literal("event"), Type.Literal("schedule")]),
     /** pinned: run only the saved version; follow_latest: resolve current on each tick. */
+    stars_on_success: Type.Optional(Type.Boolean()),
     version_policy: Type.Optional(TriggerVersionPolicySchema),
     inputs: Type.Record(
       Type.String({ maxLength: 100 }),
@@ -171,6 +172,8 @@ export const AutomationRunSchema = Type.Object(
     project_id: Type.String({ minLength: 1, maxLength: 160 }),
     workflow_id: Type.String({ minLength: 1, maxLength: 128 }),
     definition_version: Type.Integer({ minimum: 1 }),
+    stars_mission_id: Type.Optional(id),
+    stars_unavailable: Type.Optional(Type.Boolean()),
     dag_id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
     occurrence_key: Type.String({ minLength: 1, maxLength: 300 }),
     /** Stable event identity; repeated events never create two runs. */

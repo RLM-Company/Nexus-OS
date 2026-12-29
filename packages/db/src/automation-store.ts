@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -21,6 +22,7 @@ export class AutomationRunError extends Error {
 }
 
 type TriggerRow = {
+  stars_generation: number;
   id: string;
   owner_id: string;
   project_id: string;
@@ -39,6 +41,8 @@ type TriggerRow = {
   updated_at: string;
 };
 type RunRow = {
+  stars_mission_id: string | null;
+  stars_unavailable: number;
   id: string;
   trigger_id: string;
   owner_id: string;
@@ -116,6 +120,7 @@ const triggerView = (row: TriggerRow): AutomationTrigger => {
     inputs: JSON.parse(row.inputs_json) as AutomationTrigger["inputs"],
     ...(schedule !== undefined ? { schedule: schedule as AutomationTrigger["schedule"] } : {}),
     ...(event !== undefined ? { event: event as AutomationTrigger["event"] } : {}),
+    ...(row.stars_generation % 2 === 1 ? { stars_on_success: true } : {}),
     version_policy: row.version_policy,
     status: row.status,
     created_at: row.created_at,
@@ -130,6 +135,8 @@ const runView = (row: RunRow): AutomationRun => ({
   project_id: row.project_id,
   workflow_id: row.workflow_id,
   definition_version: row.definition_version,
+  ...(row.stars_mission_id ? { stars_mission_id: row.stars_mission_id } : {}),
+  ...(row.stars_unavailable ? { stars_unavailable: true } : {}),
   ...(row.dag_id ? { dag_id: row.dag_id } : {}),
   occurrence_key: row.occurrence_key,
   ...(row.event_key ? { event_key: row.event_key } : {}),
@@ -208,7 +215,8 @@ export class AutomationStore {
           previous.definition_version === input.definition_version &&
           previous.kind === input.kind &&
           previous.inputs_json === JSON.stringify(input.inputs) &&
-          previous.event_key === eventKey &&
+          isDeepStrictEqual(triggerView(previous).event, input.event) &&
+          previous.version_policy === (input.version_policy ?? "pinned") &&
           (previous.schedule_json ?? null) ===
             (input.schedule ? JSON.stringify(input.schedule) : null);
         if (!same) throw new AutomationRunError("IDEMPOTENCY_CONFLICT");
@@ -220,7 +228,19 @@ export class AutomationStore {
         const byEvent = this.sql
           .prepare("SELECT * FROM automation_triggers WHERE owner_id=? AND event_key=?")
           .get(owner, eventKey) as TriggerRow | undefined;
-        if (byEvent) return triggerView(byEvent);
+        if (byEvent) {
+          const saved = triggerView(byEvent);
+          if (
+            saved.project_id !== project ||
+            saved.workflow_id !== input.workflow_id ||
+            saved.definition_version !== input.definition_version ||
+            saved.kind !== input.kind ||
+            !isDeepStrictEqual(saved.event, input.event) ||
+            !isDeepStrictEqual(saved.inputs, input.inputs)
+          )
+            throw new AutomationRunError("EVENT_BINDING_CONFLICT");
+          return saved;
+        }
       }
       const id = randomUUID(),
         at = this.now();
@@ -277,12 +297,30 @@ export class AutomationStore {
     return rows.map(triggerView);
   }
 
+  setStarsHandoff(owner: string, id: string, version: number, enabled: boolean): AutomationTrigger {
+    return automationTransaction(this.sql, () => {
+      const current = this.getTrigger(owner, id);
+      if (!current) throw new AutomationRunError("TRIGGER_NOT_FOUND");
+      this.assertWritable(owner, current.project_id);
+      if (current.version !== version) throw new AutomationRunError("STALE_TRIGGER");
+      if (enabled && current.status !== "enabled") throw new AutomationRunError("TRIGGER_DISABLED");
+      if (Boolean(current.stars_on_success) === enabled) return current;
+      this.sql
+        .prepare(
+          "UPDATE automation_triggers SET stars_generation=stars_generation+1, version=version+1, updated_at=? WHERE owner_id=? AND id=? AND version=?"
+        )
+        .run(this.now(), owner, id, version);
+      return this.getTrigger(owner, id)!;
+    });
+  }
+
   controlTrigger(
     owner: string,
     project: string,
     id: string,
     expectedVersion: number,
-    status: AutomationTrigger["status"]
+    status: AutomationTrigger["status"],
+    scheduleExhausted = false
   ): AutomationTrigger {
     return automationTransaction(this.sql, () => {
       this.assertWritable(owner, project);
@@ -292,10 +330,18 @@ export class AutomationStore {
       if (current.version !== expectedVersion) throw new AutomationRunError("STALE_TRIGGER");
       const result = this.sql
         .prepare(
-          `UPDATE automation_triggers SET status=?, version=?, updated_at=?
+          `UPDATE automation_triggers SET status=?, version=?, updated_at=?, stars_generation=stars_generation + (stars_generation % 2)*?
            WHERE id=? AND owner_id=? AND version=?`
         )
-        .run(status, expectedVersion + 1, this.now(), id, owner, expectedVersion);
+        .run(
+          status,
+          expectedVersion + 1,
+          this.now(),
+          status === "enabled" || scheduleExhausted ? 0 : 1,
+          id,
+          owner,
+          expectedVersion
+        );
       if (!result.changes) throw new AutomationRunError("STALE_TRIGGER");
       return this.getTrigger(owner, id)!;
     });
@@ -356,6 +402,13 @@ export class AutomationStore {
           at,
           at
         );
+      this.sql
+        .prepare(
+          `UPDATE automation_runs SET stars_generation=COALESCE((
+      SELECT stars_generation FROM automation_triggers WHERE owner_id=? AND project_id=? AND id=? AND status='enabled' AND definition_version=?
+      ),0) WHERE id=? AND owner_id=?`
+        )
+        .run(owner, project, trigger.id, trigger.definition_version, id, owner);
       this.recordEvent(id, owner, "queued", `Occurrence ${occurrenceKey}`, actor);
       return this.getRun(owner, id)!;
     });
@@ -574,6 +627,43 @@ export class AutomationStore {
       )
       .run(id, runId, owner, at, kind, reason.slice(0, 500), actor.slice(0, 128));
     return { id, run_id: runId, owner_id: owner, at, kind, reason: reason.slice(0, 500), actor };
+  }
+
+  // Commit success and the opt-in draft together. Failure of the optional
+  // consumer must never turn a completed Work task into a retry.
+  finishWithStars(
+    owner: string,
+    run: AutomationRun,
+    actor: string,
+    prepare: () => string | null
+  ): AutomationRun {
+    return automationTransaction(this.sql, () => {
+      const done = this.transition(owner, run.id, run.version, {
+        status: "succeeded",
+        reason: "Published artifact bytes verified against immutable expectations",
+        actor
+      });
+      const opted = this.sql
+        .prepare(
+          `SELECT 1 FROM automation_runs r JOIN automation_triggers t ON t.id=r.trigger_id
+      AND t.owner_id=r.owner_id AND t.project_id=r.project_id AND t.workflow_id=r.workflow_id AND t.definition_version=r.definition_version
+      WHERE r.owner_id=? AND r.id=? AND t.stars_generation=r.stars_generation AND r.stars_generation % 2=1`
+        )
+        .get(owner, run.id);
+      if (!opted) return done;
+      let id: string | null = null;
+      try {
+        id = automationTransaction(this.sql, prepare);
+      } catch {
+        // A savepoint rolls back any partial mission and its audit event.
+      }
+      this.sql
+        .prepare(
+          "UPDATE automation_runs SET stars_mission_id=?,stars_unavailable=? WHERE owner_id=? AND id=?"
+        )
+        .run(id, id ? 0 : 1, owner, run.id);
+      return this.getRun(owner, run.id)!;
+    });
   }
 
   recordStarsConsumer(
@@ -943,7 +1033,7 @@ export class AutomationStore {
       if (current.version !== expectedVersion) throw new AutomationRunError("STALE_TRIGGER");
       const result = this.sql
         .prepare(
-          `UPDATE automation_triggers SET definition_version=?, version_policy=?, last_change_reason=?, version=version+1, updated_at=?
+          `UPDATE automation_triggers SET stars_generation=stars_generation+(stars_generation % 2), definition_version=?, version_policy=?, last_change_reason=?, version=version+1, updated_at=?
            WHERE id=? AND owner_id=? AND version=?`
         )
         .run(

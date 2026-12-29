@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import styles from "./personal-settings.module.css";
 
 type Trigger = {
+  stars_on_success?: boolean;
   id: string;
   project_id: string;
   workflow_id: string;
@@ -37,6 +38,8 @@ type Receipt = {
   run_id?: string;
 };
 type Run = {
+  stars_mission_id?: string;
+  stars_unavailable?: boolean;
   id: string;
   project_id: string;
   trigger_id: string;
@@ -125,15 +128,19 @@ export function AutomationSettings() {
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
   const [events, setEvents] = useState<{ at: string; kind: string; reason: string }[]>([]);
   const [notice, setNotice] = useState("");
+  const [handoffAvailable, setHandoffAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
     try {
       const [t, r, inbox] = await Promise.all([
-        api<{ items: Trigger[]; next_runs: NextRun[] }>("/triggers"),
+        api<{ items: Trigger[]; next_runs: NextRun[]; stars_handoff_available?: boolean }>(
+          "/triggers"
+        ),
         api<{ items: Run[] }>("/runs"),
         api<{ items: Receipt[] }>("/events")
       ]);
+      setHandoffAvailable(t.stars_handoff_available === true);
       setTriggers(t.items);
       setReceipts(inbox.items);
       setNextRuns(t.next_runs ?? []);
@@ -177,6 +184,22 @@ export function AutomationSettings() {
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : "Не удалось выполнить действие.");
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleStars = async (trigger: Trigger) => {
+    setBusy(true);
+    setNotice("");
+    try {
+      await api("/triggers/" + encodeURIComponent(trigger.id) + "/stars-handoff", {
+        expected_version: trigger.version,
+        enabled: !trigger.stars_on_success
+      });
+    } catch {
+      setNotice("Подтверждение не получено. Проверьте состояние в списке триггеров.");
+    } finally {
+      await reload();
       setBusy(false);
     }
   };
@@ -347,6 +370,9 @@ export function AutomationSettings() {
         <button type="button" disabled={busy} onClick={() => void create()}>
           Сохранить процедуру
         </button>
+        <button type="button" disabled={busy} onClick={() => void run(reload)}>
+          Обновить список
+        </button>
         <button type="button" disabled={busy} onClick={() => void run(() => api("/tick", {}))}>
           Серверный такт
         </button>
@@ -373,6 +399,28 @@ export function AutomationSettings() {
                   ? ` · ${MODE_LABEL[t.schedule.mode]} ${t.schedule.local_time} (${t.schedule.time_zone})`
                   : ""}
               </small>
+              {(t.stars_on_success ||
+                (handoffAvailable &&
+                  t.status === "enabled" &&
+                  (t.kind === "schedule" || !runs.some((r) => r.trigger_id === t.id)))) && (
+                <div role="group" aria-label="Передача в Stars">
+                  {t.event && (
+                    <small>
+                      {t.event.source} · {t.event.event_type} · {t.event.event_id}
+                    </small>
+                  )}
+                  <p>
+                    {t.stars_on_success ? "Черновики Stars включены" : "Черновики Stars выключены"}
+                  </p>
+                  <small>
+                    После успешной проверки файлов Stars сохранит задание с именами файлов и номером
+                    запуска. Только для новых запусков. Команда ждёт вашего подтверждения.
+                  </small>
+                  <button type="button" disabled={busy} onClick={() => void toggleStars(t)}>
+                    {t.stars_on_success ? "Отключить передачу" : "Включить черновики Stars"}
+                  </button>
+                </div>
+              )}
               {nextRuns.find((n) => n.trigger_id === t.id)?.next_due_at && (
                 <small>
                   Ближайший запуск:{" "}
@@ -458,6 +506,17 @@ export function AutomationSettings() {
               {r.error_code && (
                 <small>
                   Причина: {r.error_code} — {r.error_reason ?? ""}
+                </small>
+              )}
+              {r.status === "succeeded" && r.stars_mission_id && (
+                <a href={"/stars?mission=" + encodeURIComponent(r.stars_mission_id)}>
+                  Открыть задание в Stars
+                </a>
+              )}
+              {r.stars_unavailable && (
+                <small>
+                  Процедура завершена. Сохранить задание в Stars не удалось. Повторного запуска не
+                  было.
                 </small>
               )}
               {r.status === "succeeded" && r.dag_id && r.project_id && (
