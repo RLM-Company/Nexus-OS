@@ -8,6 +8,7 @@ import {
   type CreateStarsMission,
   type IdentityContext,
   type StarsMissionEvent,
+  type StarsWorkFiles,
   type StarsConflictDecision
 } from "@cosmora/contracts";
 import {
@@ -589,6 +590,7 @@ export function registerStarsMissionRoutes({
       expected_version: number;
       composition_id: string;
       manager_instance_id: string;
+      work_files_sha256?: string;
       order_workers?: OrderWorkers;
     };
   }>(
@@ -602,6 +604,7 @@ export function registerStarsMissionRoutes({
             expected_version: Type.Integer({ minimum: 1 }),
             composition_id: Type.String({ pattern: "^[a-f0-9]{64}$" }),
             manager_instance_id: EntityIdSchema,
+            work_files_sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
             order_workers: Type.Optional(
               Type.Object(
                 { pricing: EntityIdSchema, stock: EntityIdSchema },
@@ -625,11 +628,17 @@ export function registerStarsMissionRoutes({
       if (!dag || !teamRuns) return reply.code(503).send({ error: "STARS_EXECUTION_UNAVAILABLE" });
       if (mission.delegation) return reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
       const existing = mission.execution as
-        (MissionRun & { manager_instance_id: string; order_workers?: OrderWorkers }) | undefined;
+        | (MissionRun & {
+            manager_instance_id: string;
+            order_workers?: OrderWorkers;
+            work_files_sha256?: string;
+          })
+        | undefined;
       const { expected_version, composition_id, manager_instance_id, order_workers } = request.body;
       if (existing) {
         return existing.composition_id === composition_id &&
           existing.manager_instance_id === manager_instance_id &&
+          existing.work_files_sha256 === request.body.work_files_sha256 &&
           existing.order_workers?.pricing === order_workers?.pricing &&
           existing.order_workers?.stock === order_workers?.stock
           ? withExecution(mission, owner)
@@ -642,6 +651,19 @@ export function registerStarsMissionRoutes({
       )
         return reply.code(409).send({ error: "STARS_MISSION_NOT_READY" });
       try {
+        const source = mission.automation_source as
+          { run_id: string; goal: string; files?: StarsWorkFiles } | undefined;
+        const inputs = request.body.work_files_sha256 ? source?.files : undefined;
+        if (request.body.work_files_sha256) {
+          if (
+            !inputs ||
+            inputs.sha256 !== request.body.work_files_sha256 ||
+            mission.goal !== source?.goal ||
+            mission.id !== "mission-work-" + source?.run_id
+          )
+            return reply.code(409).send({ error: "STARS_WORK_FILES_CHANGED" });
+          dag.starsWorkEvidence(owner, mission.team_scope, inputs);
+        }
         const planned = mission as Parameters<typeof applyStarsMissionEvent>[0];
         const brief = planned.brief;
         if (!!mission.order_review_sha256 !== !!order_workers)
@@ -700,13 +722,17 @@ export function registerStarsMissionRoutes({
           graph_id: active.graph_id,
           manager_node_id: managerNode.id,
           manager_instance_id,
+          ...(inputs ? { work_files_sha256: inputs.sha256 } : {}),
           ...(order_workers ? { order_workers } : {})
         };
         return withExecution(
-          store.save(
+          store.bindExecution(
             { ...mission, version: mission.version + 1, execution },
             owner,
-            mission.version
+            mission.version,
+            () => {
+              if (inputs) dag.bindStarsWorkFiles(graph, mission.id, inputs);
+            }
           ),
           owner
         );

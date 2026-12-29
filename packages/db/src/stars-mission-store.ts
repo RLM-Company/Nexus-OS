@@ -1,3 +1,4 @@
+import { automationTransaction } from "./project-automation-store.js";
 import type { DatabaseSync } from "node:sqlite";
 
 /** Minimal structural mirror of @cosmora/core StarsMission. Kept local so the
@@ -58,6 +59,19 @@ export class StarsMissionStore {
       )
       .all(ownerId, projectId) as { state_json: string }[];
     return rows.map(({ state_json }) => JSON.parse(state_json) as StoredStarsMission);
+  }
+
+  /** A rejected mission version must also roll back its Work input grant. */
+  bindExecution(
+    next: StoredStarsMission,
+    owner: string,
+    expectedVersion: number,
+    bind: () => void
+  ) {
+    return automationTransaction(this.db, () => {
+      bind();
+      return this.save(next, owner, expectedVersion);
+    });
   }
 
   /** CAS by mission version. A stale write is rejected before any mutation. */

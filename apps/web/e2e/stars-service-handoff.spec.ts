@@ -125,4 +125,55 @@ test("verified event opens one saved Stars draft even after a lost consent respo
   const link = page.locator('a[href="/stars?mission=' + mission + '"]');
   await link.click();
   await expect(page.getByText(/Проверь результаты процедуры Koswork/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Подготовить план сохранённой миссии" }).click();
+  const files = page.getByRole("region", { name: "Файлы из Koswork" });
+  await expect(files).toContainText("result.md");
+  await expect(files.getByRole("checkbox")).toHaveCount(0);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1050 });
+    if (width === 390) await page.reload();
+    await expect(files).toContainText("result.md");
+    await expect
+      .poll(() => files.evaluate((n) => n.scrollWidth - n.clientWidth))
+      .toBeLessThanOrEqual(1);
+    if (process.env.KOSMORA_CAPTURE_IMPORT)
+      await files.screenshot({
+        path: process.env.KOSMORA_CAPTURE_IMPORT + "/files-" + width + ".png",
+        animations: "disabled"
+      });
+  }
+  // The handoff and restored mission above use the server. Isolate the
+  // consent control from Agent Studio provisioning and external execution.
+  await page.route("**/agent-studio/teams/plan", (route) =>
+    route.fulfill({
+      json: {
+        items: ["Менеджер", "Аналитик", "Редактор"].map((task, i) => ({
+          instance_id: "instance-" + i,
+          blueprint: { task_contract: task }
+        }))
+      }
+    })
+  );
+  await page.getByRole("button", { name: "Подготовить состав Agent Studio" }).click();
+  const manager = page.getByRole("combobox", { name: "Менеджер команды" });
+  await manager.selectOption("instance-0");
+  const consent = files.getByRole("checkbox");
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await manager.selectOption("instance-1");
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 1050 });
+    await expect
+      .poll(() => files.evaluate((n) => n.scrollWidth - n.clientWidth))
+      .toBeLessThanOrEqual(1);
+    if (process.env.KOSMORA_CAPTURE_IMPORT)
+      await files.screenshot({
+        path: process.env.KOSMORA_CAPTURE_IMPORT + "/consent-" + width + ".png",
+        animations: "disabled"
+      });
+  }
+  await page.reload();
+  await expect(files.getByRole("checkbox")).toHaveCount(0);
 });

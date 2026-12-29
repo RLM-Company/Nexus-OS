@@ -4,6 +4,7 @@ import {
   parseWorkPlanPackage,
   pendingWorkDagRepair,
   scheduledReadyWorkNodes,
+  type StarsWorkFiles,
   type StarsInputGrant,
   type WorkDag,
   type WorkDagControl,
@@ -3030,6 +3031,70 @@ export class WorkDagCoordinator {
       ? projected
       : this.works.dag.save(projected, "Обновлено состояние шагов");
   }
+  // A mission may use only expected files. Never pick an arbitrary winner
+  // when two Work nodes publish the same name.
+  starsManifest(
+    graphId: string,
+    names: readonly string[],
+    files: ReturnType<WorkDagCoordinator["results"]>["files"]
+  ): StarsWorkFiles | null {
+    const selected: StarsWorkFiles["files"] = [];
+    for (const name of new Set(names)) {
+      const matches = files.filter((f) => f.published && f.name === name);
+      if (matches.length !== 1) return null;
+      const { id, node_id, version, bytes, sha256 } = matches[0]!;
+      selected.push({ id, node_id, name, version, bytes, sha256 });
+    }
+    if (!selected.length) return null;
+    const ref = { graph_id: graphId, files: selected };
+    return { ...ref, sha256: createHash("sha256").update(JSON.stringify(ref)).digest("hex") };
+  }
+
+  starsWorkEvidence(owner: string, project: string, ref: StarsWorkFiles) {
+    const source = this.works.dag.get(ref.graph_id, owner);
+    if (
+      !source ||
+      source.project_id !== project ||
+      source.archived_at ||
+      source.mode !== "active" ||
+      source.nodes.some((n) => n.status !== "completed")
+    )
+      throw new WorkDagConflict("STARS_WORK_SOURCE_UNAVAILABLE");
+    const verified = this.resultsFor(source).files;
+    const current = this.starsManifest(
+      source.id,
+      ref.files.map((f) => f.name),
+      verified
+    );
+    if (!current || current.sha256 !== ref.sha256)
+      throw new WorkDagConflict("STARS_WORK_FILES_CHANGED");
+    const inputs = current.files.map((f) => ({
+      ...f,
+      content: verified.find((v) => v.node_id === f.node_id && v.id === f.id)!.content,
+      source: "koswork",
+      integrity: "published_bytes_readback"
+    }));
+    if (JSON.stringify(inputs).length > 24000)
+      throw new WorkDagConflict("DEPENDENCY_CONTEXT_LIMIT");
+    return inputs;
+  }
+
+  bindStarsWorkFiles(graph: WorkDag, missionId: string, ref: StarsWorkFiles) {
+    if (
+      graph.client_request_id !== "stars:" + createHash("sha256").update(missionId).digest("hex") ||
+      graph.archived_at ||
+      graph.execution ||
+      graph.nodes.some((n) => n.attempts.length) ||
+      graph.stars_work_files
+    )
+      throw new WorkDagConflict("STARS_WORK_BINDING_CONFLICT");
+    this.starsWorkEvidence(graph.owner_id, graph.project_id, ref);
+    this.works.dag.save(
+      { ...graph, stars_work_files: ref },
+      "Owner approved verified Koswork files for this Stars plan"
+    );
+  }
+
   results(id: string, owner: string) {
     const graph = this.get(id, owner);
     if (!graph) throw new WorkDagConflict("DAG_NOT_FOUND");
@@ -3465,7 +3530,7 @@ export class WorkDagCoordinator {
     const artifacts = node.depends_on.flatMap(
       (d) => graph.nodes.find((n) => n.id === d)!.artifacts
     );
-    const evidence = artifacts.map((a) => {
+    const dependencyFiles = artifacts.map((a) => {
       const source = graph.nodes.find((n) => n.artifacts.some((x) => x.id === a.id))!;
       const verified = this.verifiedArtifact(graph, source, a);
       return {
@@ -3485,6 +3550,12 @@ export class WorkDagCoordinator {
         owner_accepted: false
       };
     });
+    const evidence = graph.stars_work_files
+      ? [
+          ...dependencyFiles,
+          ...this.starsWorkEvidence(owner, graph.project_id, graph.stars_work_files)
+        ]
+      : dependencyFiles;
     if (JSON.stringify(evidence).length > 24000)
       throw new WorkDagConflict("DEPENDENCY_CONTEXT_LIMIT");
     const attempt = node.attempts.length + 1;

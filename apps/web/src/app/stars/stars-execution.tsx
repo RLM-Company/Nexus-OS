@@ -8,12 +8,14 @@ import { StarsStepDetails } from "./stars-step-details";
 import { StarsNodeMessages, type StarsNodeMessage } from "./stars-node-messages";
 import { StarsMap, starsStatus } from "./stars-map";
 import type {
+  StarsWorkFiles,
   AgentInstance,
   PlanAgentTeamResponse,
   ConfirmAgentTeamResponse
 } from "@cosmora/contracts";
 
 export type MissionExecution = {
+  automation_source?: { files?: StarsWorkFiles; goal: string };
   order_review_sha256?: string;
   author_id?: string;
   project_role?: "viewer" | "editor";
@@ -68,7 +70,13 @@ export function StarsExecution<Mission extends MissionExecution>({
   onSelect,
   onBound
 }: {
-  mission: Mission & { id: string; team_scope: string; version: number; stage: string };
+  mission: Mission & {
+    goal: string;
+    id: string;
+    team_scope: string;
+    version: number;
+    stage: string;
+  };
   projectDraft: boolean;
   selected: string | null;
   onSelect: (id: string) => void;
@@ -78,12 +86,22 @@ export function StarsExecution<Mission extends MissionExecution>({
   const [manager, setManager] = useState("");
   const [pricing, setPricing] = useState("");
   const [stock, setStock] = useState("");
+  const [approved, setApproved] = useState("");
+  const files =
+    mission.automation_source?.goal === mission.goal ? mission.automation_source?.files : undefined;
   const order = Boolean(mission.order_review_sha256);
   const selectedIds = order ? [manager, pricing, stock] : items.map((item) => item.instance_id);
   const canBind =
     !!manager &&
     new Set(selectedIds).size === selectedIds.length &&
     selectedIds.every((id) => items.some((item) => item.instance_id === id));
+  const consentKey = JSON.stringify([
+    mission.id,
+    mission.version,
+    files?.sha256,
+    manager,
+    selectedIds
+  ]);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const runtime = mission.execution_status;
@@ -94,6 +112,7 @@ export function StarsExecution<Mission extends MissionExecution>({
   const team = `/api/v1/projects/${project}/agent-studio/teams`;
 
   const prepare = async () => {
+    setApproved("");
     setItems([]);
     setManager("");
     setPricing("");
@@ -127,6 +146,7 @@ export function StarsExecution<Mission extends MissionExecution>({
           expected_version: mission.version,
           composition_id,
           manager_instance_id: manager,
+          ...(files && approved === consentKey ? { work_files_sha256: files.sha256 } : {}),
           ...(order ? { order_workers: { pricing, stock } } : {})
         })
       );
@@ -490,6 +510,33 @@ export function StarsExecution<Mission extends MissionExecution>({
   );
   return (
     <section aria-label="Команда из Agent Studio" className={order ? styles.orderRoles : undefined}>
+      {files && (
+        <section aria-label="Файлы из Koswork" className={styles.workFiles}>
+          <strong>Файлы из Koswork</strong>
+          <ul>
+            {files.files.map((file) => (
+              <li key={file.id}>
+                {file.name} · {file.bytes} Б · версия {file.version}
+              </li>
+            ))}
+          </ul>
+          <p>
+            Пока команда видит только названия. Передачу содержимого можно разрешить при выборе
+            состава.
+          </p>
+          {canBind && (
+            <label>
+              <input
+                type="checkbox"
+                checked={approved === consentKey}
+                disabled={pending}
+                onChange={(event) => setApproved(event.target.checked ? consentKey : "")}
+              />{" "}
+              Передать содержимое всех этих файлов выбранной команде для этой миссии
+            </label>
+          )}
+        </section>
+      )}
       <button type="button" onClick={() => void prepare()} disabled={pending}>
         Подготовить состав Agent Studio
       </button>

@@ -163,7 +163,22 @@ export type OrganizationParallelExecution = {
   status: "running" | "paused" | "stopped" | "completed";
   reason?: string;
 };
+/** Owner-approved references only. The original bytes stay in the source Work project. */
+export type StarsWorkFiles = {
+  graph_id: string;
+  files: {
+    id: string;
+    node_id: string;
+    name: string;
+    version: number;
+    bytes: number;
+    sha256: string;
+  }[];
+  sha256: string;
+};
+
 export interface WorkDag {
+  stars_work_files?: StarsWorkFiles;
   id: string;
   project_id: string;
   owner_id: string;
