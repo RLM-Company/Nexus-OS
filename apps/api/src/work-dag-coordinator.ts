@@ -73,6 +73,21 @@ export function isStarsWorkDag(graph: Pick<WorkDag, "client_request_id">): boole
   );
 }
 
+export function starsEvidence(files: ReturnType<WorkDagCoordinator["results"]>["files"]) {
+  return files.map(({ id, node_id, name, version, sha256 }) => ({
+    id,
+    node_id,
+    name,
+    version,
+    sha256
+  }));
+}
+function starsEvidenceDigest(files: ReturnType<WorkDagCoordinator["results"]>["files"]) {
+  return createHash("sha256")
+    .update(JSON.stringify(starsEvidence(files)))
+    .digest("hex");
+}
+
 export class WorkDagCoordinator {
   constructor(
     private readonly works: ManagerWorkStore,
@@ -3060,7 +3075,12 @@ export class WorkDagCoordinator {
       source.nodes.some((n) => n.status !== "completed")
     )
       throw new WorkDagConflict("STARS_WORK_SOURCE_UNAVAILABLE");
-    const verified = this.resultsFor(source).files;
+    const fromTeam = isStarsWorkDag(source);
+    // Workers can publish a file with the same name as the manager. The
+    // approved return path names one exact node, never all matching names.
+    const verified = this.resultsFor(source).files.filter(
+      (file) => !fromTeam || file.node_id === ref.files[0]?.node_id
+    );
     const current = this.starsManifest(
       source.id,
       ref.files.map((f) => f.name),
@@ -3071,7 +3091,7 @@ export class WorkDagCoordinator {
     const inputs = current.files.map((f) => ({
       ...f,
       content: verified.find((v) => v.node_id === f.node_id && v.id === f.id)!.content,
-      source: "koswork",
+      source: fromTeam ? "stars" : "koswork",
       integrity: "published_bytes_readback"
     }));
     if (JSON.stringify(inputs).length > 24000)
@@ -3093,6 +3113,49 @@ export class WorkDagCoordinator {
       { ...graph, stars_work_files: ref },
       "Owner approved verified Koswork files for this Stars plan"
     );
+  }
+
+  startAcceptedStarsWork(source: WorkDag, managerId: string, goal: string, acceptedSha: string) {
+    const owner = source.owner_id;
+    const project = source.project_id;
+    if (
+      !isStarsWorkDag(source) ||
+      source.nodes.find((n) => n.id === managerId)?.result?.review?.verdict !== "PASS"
+    )
+      throw new WorkDagConflict("STARS_RESULT_NOT_VERIFIED");
+    const { files } = this.results(source.id, owner);
+    if (starsEvidenceDigest(files) !== acceptedSha)
+      throw new WorkDagConflict("STARS_WORK_FILES_CHANGED");
+    const results = files.filter((file) => file.node_id === managerId);
+    const ref = this.starsManifest(
+      source.id,
+      results.map((f) => f.name),
+      results
+    );
+    if (!ref) throw new WorkDagConflict("STARS_RESULT_NOT_VERIFIED");
+    const key = "return:" + source.id + ":" + acceptedSha;
+    const graph = this.create(project, owner, owner, {
+      client_request_id: "stars:" + createHash("sha256").update(key).digest("hex"),
+      title: "Продолжение Stars · " + goal.slice(0, 100),
+      nodes: [
+        {
+          id: "follow-up",
+          title: "Проверить и продолжить",
+          goal,
+          depends_on: [],
+          requires_critic: true
+        }
+      ]
+    });
+    this.bindStarsWorkFiles(graph, key, ref);
+    const saved = this.works.dag.get(graph.id, owner)!;
+    this.control(saved.id, owner, {
+      version: saved.version,
+      action: "run_plan",
+      acknowledge_cost: true,
+      max_model_requests: 3
+    });
+    return { graph_id: saved.id, goal, sha256: acceptedSha };
   }
 
   results(id: string, owner: string) {

@@ -22,6 +22,7 @@ export type MissionExecution = {
   project_sharing?: { enabled: boolean };
   node_messages?: StarsNodeMessage[];
   execution?: { project_id: string; graph_id: string; manager_node_id: string };
+  work_continuation?: { graph_id: string; goal: string; sha256: string };
   execution_acceptance?: {
     graph_version: number;
     sha256: string;
@@ -102,6 +103,7 @@ export function StarsExecution<Mission extends MissionExecution>({
     manager,
     selectedIds
   ]);
+  const [nextGoal, setNextGoal] = useState("");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const runtime = mission.execution_status;
@@ -174,6 +176,61 @@ export function StarsExecution<Mission extends MissionExecution>({
           : code === "STARS_MESSAGE_ACCESS_REVOKED"
             ? "Доступ автора сообщения отозван. Сообщение сохранено в истории."
             : code || "Не удалось изменить план"
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const continueWork = async () => {
+    const accepted = mission.execution_acceptance;
+    const goal = nextGoal.trim();
+    if (
+      !accepted ||
+      !goal ||
+      pending ||
+      !window.confirm(
+        "Передать итоговые файлы менеджера и запустить следующее поручение в Koswork? До 3 запросов модели."
+      )
+    )
+      return;
+    setPending(true);
+    setNotice("");
+    try {
+      onBound(
+        await post<Mission>(missionPath + "/execution/continue-work", {
+          accepted_sha256: accepted.sha256,
+          goal,
+          acknowledge_cost: true
+        })
+      );
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      try {
+        const response = await fetch(missionPath, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000)
+        });
+        if (response.ok) {
+          const saved = (await response.json()) as Mission;
+          onBound(saved);
+          if (saved.work_continuation) {
+            if (saved.work_continuation.goal !== goal)
+              setNotice("У этого результата уже есть другое поручение.");
+            return;
+          }
+        }
+      } catch {
+        /* no automatic repeat of a potentially committed launch */
+      }
+      setNotice(
+        code === "DEPENDENCY_CONTEXT_LIMIT"
+          ? "Файлы превышают доступный объём задания. Скачайте их для отдельной работы."
+          : code === "STALE_DAG" ||
+              code === "DEPENDENCY_ARTIFACT_MISSING" ||
+              code === "STARS_WORK_FILES_CHANGED"
+            ? "Принятый результат изменился. Передача остановлена."
+            : "Запуск не подтверждён. Обновите миссию и проверьте состояние поручения."
       );
     } finally {
       setPending(false);
@@ -457,6 +514,60 @@ export function StarsExecution<Mission extends MissionExecution>({
                 <p>
                   <a href={downloadPath}>Скачать проверенные файлы ZIP</a>
                 </p>
+                {isOwner && mission.execution_acceptance && (
+                  <section className={styles.workFiles} aria-label="Продолжение в Koswork">
+                    <strong>Продолжение в Koswork</strong>
+                    {mission.work_continuation ? (
+                      <>
+                        <p>{mission.work_continuation.goal}</p>
+                        <Link
+                          href={
+                            "/?project=" +
+                            project +
+                            "&view=plan&plan=" +
+                            encodeURIComponent(mission.work_continuation.graph_id)
+                          }
+                        >
+                          Открыть следующее поручение
+                        </Link>
+                      </>
+                    ) : (
+                      <>
+                        <p>
+                          Передадим только итоговые файлы менеджера. На один результат можно
+                          запустить одно поручение.
+                        </p>
+                        <ul>
+                          {runtime.nodes
+                            .find((n) => n.id === mission.execution?.manager_node_id)
+                            ?.files.map((f) => (
+                              <li key={f.id}>
+                                {f.name} · версия {f.version}
+                              </li>
+                            ))}
+                        </ul>
+                        <label>
+                          Следующее поручение
+                          <textarea
+                            rows={3}
+                            maxLength={4000}
+                            value={nextGoal}
+                            disabled={pending}
+                            placeholder="Например, составь сводку по итогам проверки"
+                            onChange={(event) => setNextGoal(event.target.value)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={pending || !nextGoal.trim()}
+                          onClick={() => void continueWork()}
+                        >
+                          Передать и запустить в Koswork
+                        </button>
+                      </>
+                    )}
+                  </section>
+                )}
                 {mission.execution_acceptance ? (
                   <p role="status">
                     Итог принят · версия {mission.execution_acceptance.graph_version} · SHA-256{" "}

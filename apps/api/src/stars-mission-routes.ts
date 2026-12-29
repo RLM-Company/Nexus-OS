@@ -43,7 +43,7 @@ import { registerStarsOrganizationRoutes } from "./stars-organization-routes.js"
 import { starsManagerMayEdit } from "./stars-authority.js";
 import { starsRuntimeStatus } from "./stars-runtime-status.js";
 import { checkDelegatedStarsEvidence } from "./stars-runtime-evidence.js";
-import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
+import { starsEvidence, type WorkDagCoordinator } from "./work-dag-coordinator.js";
 import { projectAccess } from "./project-access.js";
 import {
   starsNodeMessages,
@@ -982,13 +982,7 @@ export function registerStarsMissionRoutes({
         return reply.code(409).send({ error: "STARS_RESULT_NOT_VERIFIED" });
       try {
         const { files } = dag.results(graph.id, owner);
-        const evidence = files.map(({ id, node_id, name, version, sha256 }) => ({
-          id,
-          node_id,
-          name,
-          version,
-          sha256
-        }));
+        const evidence = starsEvidence(files);
         const acceptance = {
           graph_id: graph.id,
           graph_version: graph.version,
@@ -1011,6 +1005,77 @@ export function registerStarsMissionRoutes({
         );
       } catch (error) {
         if (error instanceof WorkDagConflict || error instanceof StarsMissionStoreConflict)
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
+  app.post<{
+    Params: { id: string };
+    Body: { accepted_sha256: string; goal: string; acknowledge_cost: true };
+  }>(
+    base + "/:id/execution/continue-work",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            accepted_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            goal: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }),
+            acknowledge_cost: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+      const owner = identity.owner_id;
+      const mission = store.get(request.params.id, owner);
+      const run = mission?.execution as MissionRun | undefined;
+      if (
+        !mission ||
+        !run ||
+        !dag ||
+        run.project_id !== mission.team_scope ||
+        !projects?.getProject(run.project_id, owner)
+      )
+        return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+      const accepted = mission.execution_acceptance as
+        | { accepted_by: string; graph_id: string; graph_version: number; sha256: string }
+        | undefined;
+      if (
+        !accepted ||
+        accepted.accepted_by !== owner ||
+        accepted.graph_id !== run.graph_id ||
+        accepted.sha256 !== request.body.accepted_sha256
+      )
+        return reply.code(409).send({ error: "STARS_ACCEPTANCE_REQUIRED" });
+      const previous = mission.work_continuation as { goal: string; sha256: string } | undefined;
+      const goal = request.body.goal.trim();
+      if (previous)
+        return previous.goal === goal && previous.sha256 === accepted.sha256
+          ? withExecution(mission, owner)
+          : reply.code(409).send({ error: "STARS_ALREADY_CONTINUED" });
+      try {
+        const graph = dag.get(run.graph_id, owner, run.project_id);
+        if (!graph || graph.version !== accepted.graph_version)
+          return reply.code(409).send({ error: "STALE_DAG" });
+        const saved = store.continueInWork(mission, owner, () =>
+          dag.startAcceptedStarsWork(graph, run.manager_node_id, goal, accepted.sha256)
+        );
+        return withExecution(saved, owner);
+      } catch (error) {
+        if (
+          error instanceof WorkDagConflict ||
+          error instanceof StarsMissionStoreConflict ||
+          error instanceof ManagerWorkConflict
+        )
           return reply.code(409).send({ error: error.message });
         throw error;
       }

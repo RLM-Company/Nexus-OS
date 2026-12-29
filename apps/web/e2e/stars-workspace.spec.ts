@@ -357,6 +357,7 @@ test("shares a single Stars mission with project roles and fences revoked access
   browser,
   request
 }) => {
+  test.setTimeout(90000);
   const mission = await missionFixture(request, true);
   await bindTeam(page, request, mission);
   const scope = "/api/v1/projects/" + mission.project;
@@ -516,6 +517,80 @@ test("shares a single Stars mission with project roles and fences revoked access
     await expect(shared.getByRole("status").filter({ hasText: "Итог принят" })).toContainText(
       "принял " + ownerSnapshot.author_id
     );
+    const follow = page.getByRole("region", { name: "Продолжение в Koswork" });
+    await expect(follow).toContainText("result.md");
+    await expect(shared.getByRole("region", { name: "Продолжение в Koswork" })).toHaveCount(0);
+    const start = follow.getByRole("button", { name: "Передать и запустить в Koswork" });
+    await expect(start).toBeDisabled();
+    const goal = "Собери записку об итогах проверки";
+    await follow.getByLabel("Следующее поручение").fill(goal);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1050 });
+      await expect
+        .poll(() => follow.evaluate((n) => n.scrollWidth - n.clientWidth))
+        .toBeLessThanOrEqual(1);
+      if (process.env.KOSMORA_CAPTURE_IMPORT)
+        await follow.screenshot({
+          path: process.env.KOSMORA_CAPTURE_IMPORT + "/return-" + width + ".png",
+          animations: "disabled"
+        });
+    }
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    let writes = 0;
+    await page.route("**/execution/continue-work", async (route) => {
+      writes++;
+      const committed = await route.fetch();
+      expect(committed.status()).toBe(200);
+      await route.abort("failed");
+    });
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await start.click();
+    expect(writes).toBe(0);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await start.click();
+    const next = follow.getByRole("link", { name: "Открыть следующее поручение" });
+    await expect(next).toBeVisible();
+    const nextHref = await next.getAttribute("href");
+    const graphId = new URL(nextHref!, page.url()).searchParams.get("plan");
+    expect(graphId).toBeTruthy();
+    expect(graphId).not.toBe(ownerSnapshot.execution.graph_id);
+    const privatePlan = scope + "/work-dags/" + graphId;
+    expect((await participant.request.get(privatePlan)).status()).toBe(404);
+    await page.reload();
+    await expect(next).toHaveAttribute("href", nextHref!);
+    expect(writes).toBe(1);
+    await expect
+      .poll(
+        async () => {
+          const reply = await request.get(privatePlan + "/results");
+          expect(reply.status()).toBe(200);
+          const bundle = (await reply.json()) as { completed_steps: number; files: unknown[] };
+          return bundle.completed_steps === 1 && bundle.files.length > 0;
+        },
+        { timeout: 25000 }
+      )
+      .toBe(true);
+    const archive = await request.get(privatePlan + "/results.zip");
+    expect(archive.status()).toBe(200);
+    const bytes = await archive.body();
+    expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+    const files = (
+      (await (await request.get(privatePlan + "/results")).json()) as {
+        files: { name: string; content: string; sha256: string }[];
+      }
+    ).files;
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      expect(bytes.includes(Buffer.from(file.name))).toBe(true);
+      expect(file.content.length).toBeGreaterThan(0);
+      expect(createHash("sha256").update(file.content).digest("hex")).toBe(file.sha256);
+    }
+    await next.click();
+    await expect(
+      page
+        .getByRole("region", { name: "План с зависимостями", exact: true })
+        .getByLabel("Сохранённые планы")
+    ).toHaveValue(graphId!);
     await revoke();
     expect((await participant.request.get(href)).status()).toBe(404);
     const ownerZip = await request.get(plan + "/results.zip");

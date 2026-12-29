@@ -74,6 +74,22 @@ export class StarsMissionStore {
     });
   }
 
+  /** A failed launch or stale mission must leave neither a receipt nor an orphaned plan. */
+  continueInWork(
+    mission: StoredStarsMission,
+    owner: string,
+    launch: () => { graph_id: string; goal: string; sha256: string }
+  ) {
+    return automationTransaction(this.db, () => {
+      const work_continuation = launch();
+      return this.save(
+        { ...mission, version: mission.version + 1, work_continuation },
+        owner,
+        mission.version
+      );
+    });
+  }
+
   /** CAS by mission version. A stale write is rejected before any mutation. */
   save(
     next: StoredStarsMission,
