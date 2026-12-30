@@ -453,3 +453,45 @@ test("Forma never offers material from a confidential chat", async ({ page, requ
   await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
   await expect(page.locator("#task")).toHaveValue("body = box(1,2,3)");
 });
+
+for (const tool of ["Сайты", "Games", "Deep Research", "Галерея"]) {
+  test(
+    "stages one named attachment in " + tool + " and returns to the original project chat",
+    async ({ page, request }) => {
+      const id = await makeProject(request, "Передача " + tool);
+      const path = await chat(request, id);
+      const writes = watchWrites(page);
+      const hidden = "other.txt";
+      await page.goto(path);
+      await page.locator("#task").fill(draft);
+      await page
+        .getByLabel("Текстовые файлы и код")
+        .setInputFiles([
+          file,
+          { name: hidden, mimeType: "text/plain", buffer: Buffer.from("Оставить только в чате") }
+        ]);
+      await expect(page.getByRole("button", { name: "Удалить " + hidden })).toBeVisible();
+      await openSkill(page, tool);
+      if (tool === "Галерея") {
+        await page
+          .getByRole("group", { name: "Раздел изображений" })
+          .getByRole("button", { name: "Создать", exact: true })
+          .click();
+      }
+      const field = page.getByLabel(
+        tool === "Галерея" ? "Описание изображения" : "Сообщение агенту",
+        { exact: true }
+      );
+      await expect(field).toHaveValue("");
+      await page.getByText("Взять из чата", { exact: true }).click();
+      await page.getByRole("button", { name: file.name, exact: true }).click();
+      await expect(field).toHaveValue(file.buffer.toString());
+      await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
+      await expect(page).toHaveURL(path);
+      await expect(page.locator("#task")).toHaveValue(draft);
+      for (const name of [file.name, hidden])
+        await expect(page.getByRole("button", { name: "Удалить " + name })).toBeVisible();
+      expect(writes).toEqual([]);
+    }
+  );
+}
