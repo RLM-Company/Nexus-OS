@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 /** Run after the workspace build so the ledger and export use the deployed modules. */
+import console from "node:console";
+import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
@@ -38,7 +40,7 @@ try {
       applied.push(item.tag);
     } catch (err) {
       sqlite.exec("ROLLBACK");
-      throw new Error(`Migration ${item.tag}: ${err.message}`);
+      throw new Error(`Migration ${item.tag}: ${err.message}`, { cause: err });
     }
   }
   check("all migration slots and order", () => {

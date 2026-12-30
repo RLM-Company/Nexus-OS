@@ -9,15 +9,14 @@
 // NOTE: this harness is a reproducible *local* acceptance path. It is NOT the
 // production HTTP path; the API's scope wiring and real provider remain separate.
 
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
-// Prebuilt JS compiled from packages/core/src and packages/db/src. The supplied
-// ds2-resolve-hook.mjs maps @cosmora/contracts to source for these modules; the
-// core/db packages themselves use TS parameter properties that the strip-only
-// loader cannot parse, so their published dist builds are imported here.
+// Load the same prebuilt core and database modules as the other acceptance checks.
 import {
   compileSpecialization,
   evaluateSkillResult,
@@ -346,7 +345,7 @@ const codeConstraint = memory.create(
   OWNER
 );
 const secretSource = corpus.find((m) => m.content.includes("ИСТОЧНИК-СЕКРЕТ"));
-const secretDecision = memory.create(
+memory.create(
   {
     scope: "chat",
     scope_id: CHAT_A,
@@ -535,7 +534,7 @@ section("2. Decision accepted, changed, compacted, serialized, continued", () =>
  * ------------------------------------------------------------------ */
 // We need the excluded source's message to be visible in the first place, so
 // grant chat A to the target and include project B grants.
-const settingsA = setSettings(targetA, OWNER, {
+setSettings(targetA, OWNER, {
   source_chat_ids: [CHAT_A],
   project_ids: [PROJECT_A]
 });

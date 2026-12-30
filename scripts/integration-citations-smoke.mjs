@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Validate citations against compiled runtime exports, without model dispatch. */
+import console from "node:console";
 import assert from "node:assert/strict";
 import {
   parseResearchAnswer,

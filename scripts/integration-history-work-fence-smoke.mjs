@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Use the built stores, including their real dependencies, with isolated in-memory SQLite. */
+import console from "node:console";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";

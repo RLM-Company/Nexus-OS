@@ -1,9 +1,11 @@
 /** Stars acceptance: one mission, two results, senior verification, combined
  * file, restart and continuation. Pure local run through the real core state
  * machine; no model, network or VPS. */
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, URL } from "node:url";
 import {
   applyStarsMissionEvent,
   createStarsMission,
