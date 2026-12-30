@@ -1,9 +1,8 @@
 // Reproducible local acceptance harness for Harness 2 (memory + skills).
-// Run from the repository root with:
-//   node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-//     --import ./scripts/ds2-resolve-hook.mjs scripts/memory-acceptance.mjs
+// After building the workspace, run from the repository root with:
+//   node scripts/memory-acceptance.mjs
 //
-// It uses the REAL production modules (packages/core/src and packages/db/dist),
+// It uses compiled production modules (packages/core/dist and packages/db/dist),
 // a real in-memory SQLite database and deterministic fixtures. It never calls a
 // model, a live provider or the network, and it creates no new store.
 //

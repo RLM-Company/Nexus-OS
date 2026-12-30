@@ -1,45 +1,29 @@
 #!/usr/bin/env node
-import { ts } from "./offline-typescript.mjs";
-/** Offline, deterministic smoke of real migration DDL, owner-budget ledger and export ZIP. */
+/** Run after the workspace build so the ledger and export use the deployed modules. */
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { createHash } from "node:crypto";
+import { AccountStore } from "../apps/api/dist/account-settings/account-store.js";
+import {
+  createArchive,
+  verifiedOriginal
+} from "../apps/api/dist/account-settings/privacy/archive.js";
+import {
+  AgentStudioPrivacyAdapter,
+  PolicyProjectsPrivacyAdapter,
+  WorkPrivacyAdapter
+} from "../apps/api/dist/account-settings/privacy/integrated-adapters.js";
 const repo = resolve(import.meta.dirname, "..");
-const temp = mkdtempSync(join(tmpdir(), "kosmora-native-smoke-"));
 let count = 0;
 const check = (name, fn) => {
   fn();
   count++;
   console.log("PASS", name);
 };
-const compile = (source, target) => {
-  const output = ts.transpileModule(readFileSync(resolve(repo, source), "utf8"), {
-    fileName: source,
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
-  }).outputText;
-  const path = join(temp, target);
-  mkdirSync(resolve(path, ".."), { recursive: true });
-  writeFileSync(path, output);
-};
+const sqlite = new DatabaseSync(":memory:");
 try {
-  writeFileSync(join(temp, "package.json"), '{"type":"module"}');
-  compile(
-    "apps/api/src/account-settings/communication-preferences.ts",
-    "communication-preferences.js"
-  );
-  compile("apps/api/src/account-settings/account-store.ts", "account-store.js");
-  compile("apps/api/src/account-settings/migration.ts", "migration.js");
-  compile("apps/api/src/account-settings/privacy/archive.ts", "archive.js");
-  compile("apps/api/src/account-settings/privacy/integrated-adapters.ts", "integrated-adapters.js");
-  const { AccountStore } = await import(pathToFileURL(join(temp, "account-store.js")));
-  const { createArchive, verifiedOriginal } = await import(pathToFileURL(join(temp, "archive.js")));
-  const { AgentStudioPrivacyAdapter, PolicyProjectsPrivacyAdapter, WorkPrivacyAdapter } =
-    await import(pathToFileURL(join(temp, "integrated-adapters.js")));
-  const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys=ON");
   const journal = JSON.parse(
     readFileSync(resolve(repo, "packages/db/migrations/meta/_journal.json"))
@@ -58,11 +42,28 @@ try {
     }
   }
   check("all migration slots and order", () => {
-    assert.equal(applied.length, journal.entries.length);
+    const files = readdirSync(resolve(repo, "packages/db/migrations"))
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
     assert.deepEqual(
-      journal.entries.filter((x) => x.idx >= 25).map((x) => x.idx),
-      [25, 26, 27, 28, 30, 31, 32, 34, 35, 138]
+      applied.map((tag) => tag + ".sql"),
+      files
     );
+    // These historical gaps predate the unified journal. No new gaps are allowed.
+    const skipped = new Set([29, 33, 74, 76]);
+    const expected = Array.from({ length: files.length + skipped.size }, (_, i) => i).filter(
+      (i) => !skipped.has(i)
+    );
+    assert.deepEqual(
+      journal.entries.map((entry) => entry.idx),
+      expected
+    );
+    assert.deepEqual(
+      applied.map((tag) => Number(tag.split("_")[0])),
+      expected
+    );
+    assert.equal(journal.entries.find((entry) => entry.idx === 139)?.tag, "0139_stars_watch");
+    assert.equal(sqlite.prepare("PRAGMA foreign_key_check").all().length, 0);
     assert.equal(sqlite.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   });
   const now = new Date().toISOString();
@@ -278,8 +279,7 @@ try {
     assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
     assert.ok(zip.includes(bytes));
   });
-  sqlite.close();
   console.log("TOTAL PASS", count);
 } finally {
-  rmSync(temp, { recursive: true, force: true });
+  sqlite.close();
 }

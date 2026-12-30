@@ -1,39 +1,14 @@
 #!/usr/bin/env node
-import { ts } from "./offline-typescript.mjs";
-/** Owner isolation and durable Work queue fence on real migrated SQLite, offline. */
+/** Use the built stores, including their real dependencies, with isolated in-memory SQLite. */
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { ChatHistorySearchStore } from "../packages/db/dist/chat-history-search-store.js";
+import { ManagerWorkStore } from "../packages/db/dist/manager-work-store.js";
 const repo = resolve(import.meta.dirname, "..");
-const dir = mkdtempSync(join(tmpdir(), "kosmora-history-fence-"));
-const emit = (file, dst) => {
-  const text = readFileSync(join(repo, file), "utf8");
-  const p = join(dir, dst);
-  mkdirSync(resolve(p, ".."), { recursive: true });
-  writeFileSync(
-    p,
-    ts.transpileModule(text, {
-      fileName: file,
-      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
-    }).outputText
-  );
-};
+const sql = new DatabaseSync(":memory:");
 try {
-  writeFileSync(join(dir, "package.json"), '{"type":"module"}');
-  for (const name of ["project-memory-store", "work-runtime-store", "project-store"])
-    writeFileSync(
-      join(dir, name + ".js"),
-      `export class ${{ "project-memory-store": "ProjectMemoryStore", "work-runtime-store": "WorkRuntimeStore", "project-store": "ProjectStore" }[name]} { constructor(){} }`
-    );
-  emit("packages/db/src/chat-history-search-store.ts", "history.js");
-  emit("packages/db/src/manager-work-store.ts", "manager-work-store.js");
-  emit("packages/db/src/work-dag-store.ts", "work-dag-store.js");
-  const { ChatHistorySearchStore } = await import(pathToFileURL(join(dir, "history.js")));
-  const { ManagerWorkStore } = await import(pathToFileURL(join(dir, "manager-work-store.js")));
-  const sql = new DatabaseSync(":memory:");
   sql.exec("PRAGMA foreign_keys=ON");
   const journal = JSON.parse(
     readFileSync(join(repo, "packages/db/migrations/meta/_journal.json"), "utf8")
@@ -139,7 +114,6 @@ try {
   assert.equal(work.ownerWritable("alice"), false);
   console.log("PASS Work queue: durable quiesce, resume, delete fence; other owner allowed");
   assert.equal(sql.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
-  sql.close();
 } finally {
-  rmSync(dir, { recursive: true, force: true });
+  sql.close();
 }
