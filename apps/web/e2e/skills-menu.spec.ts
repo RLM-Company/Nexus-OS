@@ -52,7 +52,9 @@ for (const [skill, surface, region] of [
       data: { title: "Тест " + skill, client_project_id: crypto.randomUUID() }
     });
     expect(created.status()).toBe(201);
-    const id = (await created.json()).project.id;
+    const {
+      project: { id }
+    } = (await created.json()) as { project: { id: string } };
     await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
     await page.goto("/?mode=kosmora");
     await page.getByRole("button", { name: "Добавить в чат" }).click();
@@ -71,3 +73,60 @@ for (const [skill, surface, region] of [
     await page.screenshot({ path: info.outputPath(surface + ".png") });
   });
 }
+
+test("one photo picker and one document picker share the batch limit without disabling skills", async ({
+  page
+}) => {
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  await page.goto("/");
+  const draft = page.getByLabel("Сообщение Kosmora");
+  await draft.fill("Оставь черновик");
+  const plus = page.getByRole("button", { name: "Добавить в чат" });
+  const menu = page.getByRole("group", { name: "Файлы и навыки", exact: true });
+  const photos = menu.getByRole("button", { name: "Прикрепить фото", exact: true });
+  const documents = menu.getByRole("button", { name: "Прикрепить файл", exact: true });
+  const list = page.getByRole("list", { name: "Прикреплённые файлы" });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 16;
+    canvas.getContext("2d")!.fillRect(0, 0, 16, 16);
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  await plus.click();
+  const [photo] = await Promise.all([page.waitForEvent("filechooser"), photos.click()]);
+  expect(photo.isMultiple()).toBe(true);
+  expect(await photo.element().getAttribute("accept")).toBe(".png,.jpg,.jpeg");
+  await photo.setFiles(
+    ["one.png", "two.PNG"].map((name) => ({
+      name,
+      mimeType: "image/png",
+      buffer: Buffer.from(png, "base64")
+    }))
+  );
+  await expect(list.getByRole("img")).toHaveCount(2);
+  await plus.click();
+  await expect(photos).toBeDisabled();
+  await expect(documents).toBeEnabled();
+  const [files] = await Promise.all([page.waitForEvent("filechooser"), documents.click()]);
+  expect(files.isMultiple()).toBe(true);
+  expect(await files.element().getAttribute("accept")).toContain(".md");
+  expect(await files.element().getAttribute("accept")).not.toContain(".png");
+  await files.setFiles(
+    ["work.md", "draft.txt"].map((name) => ({
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from("текст")
+    }))
+  );
+  await expect(list.getByRole("listitem")).toHaveCount(4);
+  await plus.click();
+  await expect(photos).toBeDisabled();
+  await expect(documents).toBeDisabled();
+  await expect(menu.getByRole("button", { name: "Анализ файлов" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await list.getByRole("button", { name: "Удалить one.png" }).click();
+  await plus.click();
+  await expect(photos).toBeEnabled();
+  await expect(documents).toBeEnabled();
+  await expect(draft).toHaveValue("Оставь черновик");
+});

@@ -17,7 +17,8 @@ if (process.env.DRAFT_STRESS_CPU === "1") {
         if (records.length < 250)
           records.push({ kind, key, value, at: performance.now(), url: location.search });
       };
-      const write = Storage.prototype.setItem;
+      const write = Object.getOwnPropertyDescriptor(Storage.prototype, "setItem")!
+        .value as Storage["setItem"];
       Storage.prototype.setItem = function (key, value) {
         if (key.startsWith("cosmora:composer-draft:")) remember("storage", key, value);
         return write.call(this, key, value);
@@ -109,7 +110,7 @@ test("restores text and files after closing the tab, isolates chats, removes and
   expect(await cancelled.json()).toEqual({ run_id, status: "cancelled" });
   const seed = await request.get(`/api/v1/chats/${chat.id}`);
   expect(seed.ok()).toBe(true);
-  expect((await seed.json()).messages).toEqual(
+  expect(((await seed.json()) as GeneralChatDetailResponse).messages).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ role: "assistant", run_id, status: "cancelled" })
     ])
@@ -165,7 +166,7 @@ test("restores text and files after closing the tab, isolates chats, removes and
   await expect(reopened.getByLabel("Сообщение Kosmora")).toHaveValue("");
   const persisted = await request.get(`/api/v1/chats/${chat.id}`);
   expect(persisted.ok()).toBe(true);
-  expect((await persisted.json()).messages).toEqual(
+  expect(((await persisted.json()) as GeneralChatDetailResponse).messages).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         role: "user",
@@ -805,7 +806,10 @@ test("long Markdown retains the complete answer in copy and chat export", async 
   expect(download.suggestedFilename()).toMatch(/\.md$/);
   const stream = await download.createReadStream();
   const chunks: Buffer[] = [];
-  for await (const chunk of stream!) chunks.push(Buffer.from(chunk as Buffer));
+  for await (const chunk of stream) {
+    if (!Buffer.isBuffer(chunk)) throw new Error("Expected binary download");
+    chunks.push(chunk);
+  }
   expect(Buffer.concat(chunks).toString("utf8").replace(/\r\n/g, "\n")).toContain(copied);
 });
 
@@ -1018,4 +1022,40 @@ test("never restores or persists a confidential chat draft in browser storage", 
     .poll(() => page.evaluate((draftKey) => localStorage.getItem(draftKey), key))
     .toBeNull();
   await expect(editor).toHaveValue("Text available only within the current tab");
+});
+
+test("attaches a second draft during a running chat without changing the active request", async ({
+  page
+}) => {
+  await page.goto("/");
+  const input = page.getByLabel("Сообщение Kosmora");
+  await input.fill("Останови этот тестовый запуск");
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
+  await expect(page.locator(".message.assistant")).toContainText(
+    "Тестовый запуск ожидает остановки."
+  );
+  const stop = page.getByRole("button", { name: "Остановить", exact: true });
+  await expect(stop).toBeEnabled();
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/chats(?:\/[^/]+\/messages)?$/.test(r.url()))
+      writes.push(r.url());
+  });
+  await input.fill("Второй черновик");
+  await page.getByRole("button", { name: "Добавить в чат" }).click();
+  const [dialog] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Прикрепить файл", exact: true }).click()
+  ]);
+  await dialog.setFiles(draftFiles);
+  const files = page.getByRole("list", { name: "Прикреплённые файлы" });
+  await expect(files).toContainText("draft.ts");
+  await stop.click();
+  await expect(page.getByRole("status")).toHaveText(/Остановлен/);
+  await expect(input).toHaveValue("Второй черновик");
+  await expect(files).toContainText("draft.ts");
+  await page.reload();
+  await expect(input).toHaveValue("Второй черновик");
+  await expect(files).toContainText("draft.ts");
+  expect(writes).toEqual([]);
 });

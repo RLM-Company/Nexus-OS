@@ -847,6 +847,13 @@ export default function Home() {
         null);
   const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
   const chatAttachments = useChatAttachments(attachmentScope);
+  // An accepted run can stream while the next draft is being prepared. Keep the
+  // picker locked during the initial POST, before the conversation is known.
+  const attachmentInputDisabled =
+    loading ||
+    !initialRouteReady ||
+    draftStorageReadyKey !== attachmentScope ||
+    (sending && (!activeRunId || (!activeLocalChatId && !activeProject)));
   const origin =
     skillOrigin?.scope === attachmentScope && COMPOSER_SKILLS.some((item) => item.id === surface)
       ? skillOrigin
@@ -4274,14 +4281,7 @@ export default function Home() {
           onDragOver={(event) => {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
-            if (
-              !sending &&
-              !loading &&
-              initialRouteReady &&
-              !chatAttachments.reading &&
-              draftStorageReadyKey === attachmentScope
-            )
-              setFileDragActive(true);
+            if (!attachmentInputDisabled && !chatAttachments.reading) setFileDragActive(true);
           }}
           onDragLeave={(event) => {
             if (
@@ -4294,14 +4294,7 @@ export default function Home() {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
             setFileDragActive(false);
-            if (
-              sending ||
-              loading ||
-              !initialRouteReady ||
-              chatAttachments.reading ||
-              draftStorageReadyKey !== attachmentScope
-            )
-              return;
+            if (attachmentInputDisabled || chatAttachments.reading) return;
             const files = Array.from(event.dataTransfer.files);
             if (files.length) void chatAttachments.add(files);
           }}
@@ -4353,12 +4346,7 @@ export default function Home() {
                   files={chatAttachments.files}
                   reading={chatAttachments.reading}
                   error={chatAttachments.error ?? draftNotice ?? draftRecoveryNotice}
-                  disabled={
-                    sending ||
-                    loading ||
-                    !initialRouteReady ||
-                    draftStorageReadyKey !== attachmentScope
-                  }
+                  disabled={attachmentInputDisabled}
                   onOpenTool={(tool) => {
                     setSkillOrigin({
                       scope: attachmentScope,
