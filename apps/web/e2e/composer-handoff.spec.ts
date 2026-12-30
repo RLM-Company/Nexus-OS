@@ -24,7 +24,7 @@ async function makeProject(request: APIRequestContext, title: string) {
     data: { title, client_project_id: randomUUID() }
   });
   expect(result.status()).toBe(201);
-  return (await result.json()).project.id as string;
+  return ((await result.json()) as { project: { id: string } }).project.id;
 }
 async function chat(request: APIRequestContext, projectId: string, confidential = false) {
   const created = await request.post("/api/v1/chats", {
@@ -35,7 +35,10 @@ async function chat(request: APIRequestContext, projectId: string, confidential 
     }
   });
   expect(created.status()).toBe(201);
-  const { chat, stream_url } = await created.json();
+  const { chat, stream_url } = (await created.json()) as {
+    chat: { id: string };
+    stream_url: string;
+  };
   await request.get(stream_url);
   if (confidential)
     expect(
@@ -380,4 +383,73 @@ test("Documents exports an edited chat copy without publishing it or changing th
   await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
   await expect(page.locator("#task")).toHaveValue(draft);
   expect(events).toEqual([]);
+});
+
+test("Forma validates only an explicit source in its own project and protects edited code", async ({
+  page,
+  request
+}) => {
+  const id = await makeProject(request, "Мастерская");
+  const path = await chat(request, id);
+  const other = await makeProject(request, "Другая мастерская");
+  const writes = watchWrites(page);
+  await page.goto(path);
+  const text = "body = box(3, 4, 5)";
+  const code = "body = box(6, 7, 8)";
+  const editor = page.getByRole("textbox", { name: "Исходник Forma-Pipe" });
+  await page.locator("#task").fill(text);
+  await page
+    .getByLabel("Текстовые файлы и код")
+    .setInputFiles([
+      file,
+      { name: "copy.forma", mimeType: "text/plain", buffer: Buffer.from(code) },
+      { name: "blocked.forma", mimeType: "text/plain", buffer: Buffer.from('load("remote")') }
+    ]);
+  await expect(page.getByRole("button", { name: "Удалить copy.forma" })).toBeVisible();
+  await openSkill(page, "3D-модели");
+  const region = page.getByRole("region", { name: "3D-моделирование Forma" });
+  const project = page.getByRole("combobox", { name: "Проект", exact: true });
+  const pick = region.getByText("Взять из чата", { exact: true });
+  await expect(project).toHaveValue(id);
+  await expect(editor).toHaveValue(/bevel/);
+  await project.selectOption(other);
+  await expect(pick).toHaveCount(0);
+  await project.selectOption(id);
+  await pick.click();
+  await expect(region.getByRole("button", { name: "facts.md", exact: true })).toHaveCount(0);
+  await region.getByRole("button", { name: "blocked.forma", exact: true }).click();
+  await expect(region.getByText(/Не удалось прочитать исходник/)).toBeVisible();
+  await expect(editor).toHaveValue(/bevel/);
+  await pick.click();
+  await region.getByRole("button", { name: "copy.forma", exact: true }).click();
+  await expect(editor).toHaveValue(code);
+  const changed = code + " | bevel(0.1)";
+  await editor.fill(changed);
+  await pick.click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await region.getByRole("button", { name: "Текст сообщения", exact: true }).click();
+  await expect(editor).toHaveValue(changed);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await project.selectOption(other);
+  await expect(project).toHaveValue(id);
+  await expect(editor).toHaveValue(changed);
+  await pick.click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await region.getByRole("button", { name: "Текст сообщения", exact: true }).click();
+  await expect(editor).toHaveValue(text);
+  await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
+  await expect(page.locator("#task")).toHaveValue(text);
+  await expect(page.getByRole("button", { name: "Удалить copy.forma" })).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test("Forma never offers material from a confidential chat", async ({ page, request }) => {
+  const id = await makeProject(request, "Личная мастерская");
+  await page.goto(await chat(request, id, true));
+  await page.locator("#task").fill("body = box(1,2,3)");
+  await openSkill(page, "3D-модели");
+  await expect(page.getByRole("textbox", { name: "Исходник Forma-Pipe" })).toHaveValue(/bevel/);
+  await expect(page.getByText("Взять из чата", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Вернуться в чат", exact: true }).click();
+  await expect(page.locator("#task")).toHaveValue("body = box(1,2,3)");
 });
