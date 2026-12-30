@@ -12,6 +12,7 @@
     "e2e/stars-watch.spec.ts",
     "e2e/chat-reliability.spec.ts",
     "e2e/composer-handoff.spec.ts",
+    "e2e/forma-modeling.spec.ts",
     "e2e/project-materials.spec.ts",
     "e2e/skills-menu.spec.ts",
     "e2e/terminal-run-recovery.spec.ts",

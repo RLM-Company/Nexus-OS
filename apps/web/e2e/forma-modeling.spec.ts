@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { formaFixtureFiles as modelFixture } from "./fixtures/forma-model";
-import { formaFixtureRecord } from "./fixtures/forma-model";
+import { readFile } from "node:fs/promises";
+import { importFormaSource } from "../src/app/forma/forma-bundle";
+import { formaFixtureFiles as modelFixture, formaFixtureRecord } from "./fixtures/forma-model";
 
 type NativeInput = {
   action: string;
@@ -10,7 +11,7 @@ type NativeInput = {
   dimensions?: number[];
   source?: string;
 };
-async function bridge(page: Page, request: (input: NativeInput) => unknown | Promise<unknown>) {
+async function bridge(page: Page, request: (input: NativeInput) => unknown) {
   await page.exposeFunction("formaFixtureRequest", request);
   await page.addInitScript(() =>
     Object.assign(window, {
@@ -66,7 +67,7 @@ async function savedChat(page: Page) {
 
 test("chat source builds only on request; exports and a failed revision preserve the model", async ({
   page
-}) => {
+}, info) => {
   await page.addInitScript(
     ({ files, source }) => {
       const records: unknown[] = [];
@@ -117,19 +118,48 @@ test("chat source builds only on request; exports and a failed revision preserve
   await viewer.scrollIntoViewIfNeeded();
   await expect(panel.locator("canvas")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
-  await viewer.screenshot({ path: "../../output/playwright/forma-chat-desktop.png" });
-  const file = page.waitForEvent("download");
-  await panel.getByRole("button", { name: "Скачать GLB", exact: true }).click();
-  expect((await file).suggestedFilename()).toBe("model.glb");
+  await viewer.screenshot({ path: info.outputPath("forma-chat-desktop.png") });
+  const hint = viewer.getByText(/Поворачивайте модель/);
+  await expect(hint).toBeVisible();
+  const contrast = await hint.evaluate((element) => {
+    const luminance = (rgb: string) => {
+      const channels = rgb.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+      if (!channels) throw new Error("Expected an opaque sRGB colour, got " + rgb);
+      const linear = (index: number) => {
+        const c = Number(channels[index]) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * linear(1) + 0.7152 * linear(2) + 0.0722 * linear(3);
+    };
+    const style = getComputedStyle(element);
+    const fg = luminance(style.color);
+    // The hint can overlap bright geometry, so it needs its own opaque background.
+    const bg = luminance(style.backgroundColor);
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+  });
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
+  await expect(hint).toHaveCSS("pointer-events", "none");
+  await expect(viewer).toHaveAccessibleDescription(/Поворачивайте модель/);
+  const readGlb = async () => {
+    const download = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "Скачать GLB", exact: true }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("model.glb");
+    return readFile(await file.path());
+  };
+  const savedGlb = await readGlb();
+  expect(savedGlb.toString("base64")).toBe(
+    modelFixture().find((file) => file.name === "model.glb")!.data
+  );
   await panel.getByRole("textbox", { name: "Исходник Forma-Pipe" }).fill("invalid shape");
   await panel.getByRole("button", { name: "Построить модель", exact: true }).click();
   await expect(panel.getByText("Введите исходник Forma-Pipe размером до 32 КБ.")).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Скачать GLB", exact: true })).toBeVisible();
+  expect(await readGlb()).toEqual(savedGlb);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
     true
   );
-  await page.screenshot({ path: "../../output/playwright/forma-chat-mobile.png", fullPage: true });
+  await page.screenshot({ path: info.outputPath("forma-chat-mobile.png"), fullPage: true });
 });
 
 test("plain web chat keeps the source downloadable and explains the missing local tool", async ({
@@ -146,7 +176,7 @@ test("agent receives explicit dimensions, returns a model and exports a checked 
 }) => {
   let record: ReturnType<typeof formaFixtureRecord> | null = null;
   let starts = 0;
-  await bridge(page, async (input) => {
+  await bridge(page, (input) => {
     if (input.action === "status") return { ok: true, installed: true, agent_supported: true };
     if (input.action === "history") return { ok: true, records: record ? [record] : [] };
     if (input.action === "agent-status") return { ok: true, agent: null };
@@ -181,7 +211,12 @@ test("agent receives explicit dimensions, returns a model and exports a checked 
   );
   const download = page.waitForEvent("download");
   await panel.getByRole("button", { name: "Скачать пакет модели", exact: true }).click();
-  expect((await download).suggestedFilename()).toBe("forma-model.zip");
+  const bundle = await download;
+  expect(bundle.suggestedFilename()).toBe("forma-model.zip");
+  const bytes = await readFile(await bundle.path());
+  expect(await importFormaSource(bundle.suggestedFilename(), bytes)).toBe(
+    "body = box(1.5,0.6,0.8)"
+  );
   expect(starts).toBe(1);
 });
 
@@ -202,7 +237,7 @@ test("an interrupted agent resumes the saved task rather than starting a new one
     preview_used: false,
     goal: "Продолжи эту модель"
   };
-  await bridge(page, async (input) => {
+  await bridge(page, (input) => {
     if (input.action === "status") return { ok: true, installed: true, agent_supported: true };
     if (input.action === "history") return { ok: true, records: [record] };
     if (input.action === "agent-status") return { ok: true, agent: state };
