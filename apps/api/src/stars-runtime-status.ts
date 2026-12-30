@@ -50,6 +50,9 @@ export function starsRuntimeStatus(
   return {
     ...base,
     version: graph.version,
+    ...(completed && (graph.archived_at || graph.mode !== "active")
+      ? { result_blocker: graph.archived_at ? "archived" : graph.mode }
+      : {}),
     ...(binding.composition_version !== undefined
       ? { composition_version: binding.composition_version }
       : {}),

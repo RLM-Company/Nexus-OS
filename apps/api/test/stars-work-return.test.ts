@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { ProjectMembershipStore, StarsMissionStore } from "@cosmora/db";
 import type { IdentityContext } from "@cosmora/contracts";
 import Fastify from "fastify";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { registerStarsMissionRoutes } from "../src/stars-mission-routes.js";
 import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
 
 for (const mode of [
   "success",
+  "rename",
+  "restore",
   "changed",
   "rollback",
   "chain",
@@ -164,6 +166,51 @@ for (const mode of [
     const count = () => works.dag.list(projA, owner).length;
     const initial = count(),
       before = calls.length;
+    const rename = () =>
+      coordinator.dag.rename(id, owner, {
+        expected_version: graph().version,
+        title: "Уточнённое имя плана"
+      });
+    const confirm = (expected_version = graph().version) =>
+      post(app, mission.base + "/execution/accept", { expected_version });
+    if (mode === "rename" || mode === "restore") {
+      const firstVersion = graph().version;
+      if (mode === "rename") rename();
+      else {
+        coordinator.dag.archive(id, owner, { expected_version: firstVersion, archived: true });
+        expect((await confirm()).statusCode).toBe(409);
+        expect((await app.inject(mission.base)).json()).toMatchObject({
+          execution_status: { result_blocker: "archived" }
+        });
+        coordinator.dag.archive(id, owner, { expected_version: graph().version, archived: false });
+      }
+      const stale = await post(app, endpoint, input);
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).toEqual({ error: "STALE_DAG" });
+      expect((await confirm(graph().version + 1)).statusCode).toBe(409);
+      const verified = coordinator.dag.results(id, owner);
+      const alternate = vi.spyOn(coordinator.dag, "results").mockReturnValueOnce({
+        ...verified,
+        files: verified.files.map((file) => ({ ...file, name: "replacement.md" }))
+      });
+      try {
+        expect((await confirm()).json()).toEqual({ error: "STARS_WORK_FILES_CHANGED" });
+      } finally {
+        alternate.mockRestore();
+      }
+      const updated = await confirm();
+      expect(updated.statusCode, updated.body).toBe(200);
+      const receipt = updated.json<{ version: number; execution_acceptance: unknown }>();
+      expect(receipt.execution_acceptance).toMatchObject({
+        graph_version: graph().version,
+        sha256: input.accepted_sha256,
+        accepted_by: owner
+      });
+      expect((await confirm()).json()).toMatchObject({ version: receipt.version });
+      expect((await confirm(firstVersion)).statusCode).toBe(409);
+      expect(count()).toBe(initial);
+      expect(calls).toHaveLength(before);
+    }
     if (mode === "revoke before continuation") {
       const account = "other-viewer";
       membership.invite(projA, owner, { account_id: account, role: "viewer" });
@@ -206,6 +253,8 @@ for (const mode of [
       const denied = await post(app, endpoint, input);
       expect(denied.statusCode, denied.body).toBe(409);
       expect(denied.json()).toEqual({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
+      rename();
+      expect((await confirm()).json()).toEqual({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
       expect(count()).toBe(initial);
       expect(calls).toHaveLength(before);
       expect((await app.inject(mission.base)).json()).not.toHaveProperty("work_continuation");
@@ -216,6 +265,9 @@ for (const mode of [
       db.sqlite
         .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
         .run("bad", artifact.id);
+      expect((await post(app, endpoint, input)).statusCode).toBe(409);
+      rename();
+      expect((await confirm()).statusCode).toBe(409);
       expect((await post(app, endpoint, input)).statusCode).toBe(409);
       expect(count()).toBe(initial);
       expect(calls).toHaveLength(before);
@@ -285,6 +337,10 @@ for (const mode of [
     expect((await post(app, endpoint, { ...input, goal: "Изменено" })).statusCode).toBe(409);
     expect(count()).toBe(initial + 1);
     expect(calls).toHaveLength(before);
+    if (mode === "success") {
+      rename();
+      expect((await confirm()).json()).toEqual({ error: "STARS_RESULT_ALREADY_ACCEPTED" });
+    }
     await step(next);
     const messages = JSON.stringify(calls.slice(before));
     expect(messages).toContain("manager-final-442");

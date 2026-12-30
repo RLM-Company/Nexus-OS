@@ -42,6 +42,7 @@ export type MissionExecution = {
     project_id: string;
     status: string;
     version: number | null;
+    result_blocker?: "archived" | "cancelled" | "paused";
     reason: string | null;
     nodes: {
       id: string;
@@ -187,7 +188,9 @@ export function StarsExecution<Mission extends MissionExecution>({
           ? "План обновился. Проверьте текущую версию и подтвердите действие снова."
           : code === "STARS_MESSAGE_ACCESS_REVOKED"
             ? "Доступ автора сообщения отозван. Сообщение сохранено в истории."
-            : code || "Не удалось изменить план"
+            : code === "STARS_WORK_FILES_CHANGED"
+              ? "Файлы отличаются от принятого результата. Повторное подтверждение остановлено."
+              : code || "Не удалось изменить план"
       );
     } finally {
       setPending(false);
@@ -199,6 +202,8 @@ export function StarsExecution<Mission extends MissionExecution>({
     const goal = nextGoal.trim();
     if (
       !accepted ||
+      runtime?.result_blocker ||
+      accepted.graph_version !== runtime?.version ||
       !goal ||
       steps.some((s) => !s.trim()) ||
       pending ||
@@ -339,6 +344,13 @@ export function StarsExecution<Mission extends MissionExecution>({
   if (runtime) {
     const { graph_id: graphId, version, status } = runtime;
     const graph = encodeURIComponent(graphId);
+    const needsConfirmation = Boolean(
+      isOwner &&
+      mission.execution_acceptance &&
+      !mission.work_continuation &&
+      mission.execution_acceptance.graph_version !== version
+    );
+    const blocked = !mission.work_continuation && runtime.result_blocker;
     const downloadPath = isOwner
       ? `/api/v1/projects/${project}/work-dags/${graph}/results.zip`
       : missionPath + "/project-results.zip";
@@ -348,6 +360,7 @@ export function StarsExecution<Mission extends MissionExecution>({
     const canDraftConflict =
       isOwner &&
       status === "completed" &&
+      !blocked &&
       mission.execution?.project_id === projectId &&
       mission.execution.graph_id === graphId &&
       mission.execution.manager_node_id === node?.id &&
@@ -610,7 +623,7 @@ export function StarsExecution<Mission extends MissionExecution>({
                 <p>
                   <a href={downloadPath}>Скачать проверенные файлы ZIP</a>
                 </p>
-                {isOwner && mission.execution_acceptance && (
+                {isOwner && !blocked && !needsConfirmation && mission.execution_acceptance && (
                   <section className={styles.workFiles} aria-label="Продолжение в Koswork">
                     <strong>Продолжение в Koswork</strong>
                     {mission.work_continuation ? (
@@ -721,7 +734,15 @@ export function StarsExecution<Mission extends MissionExecution>({
                     )}
                   </section>
                 )}
-                {mission.execution_acceptance ? (
+                {isOwner && blocked ? (
+                  <p role="status">
+                    {blocked === "archived"
+                      ? "Чтобы продолжить, восстановите план из архива Koswork."
+                      : blocked === "paused"
+                        ? "Чтобы продолжить, возобновите проект в Koswork."
+                        : "План отменён. Продолжение недоступно."}
+                  </p>
+                ) : mission.execution_acceptance && !needsConfirmation ? (
                   <p role="status">
                     Итог принят · версия {mission.execution_acceptance.graph_version} · SHA-256{" "}
                     {mission.execution_acceptance.sha256}
@@ -730,13 +751,22 @@ export function StarsExecution<Mission extends MissionExecution>({
                   </p>
                 ) : (
                   isOwner && (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => void updateRun("accept", { expected_version: version })}
-                    >
-                      Принять результат команды
-                    </button>
+                    <>
+                      {needsConfirmation && (
+                        <p role="status">
+                          Версия плана изменилась. Перед продолжением проверьте результат.
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => void updateRun("accept", { expected_version: version })}
+                      >
+                        {needsConfirmation
+                          ? "Подтвердить результат заново"
+                          : "Принять результат команды"}
+                      </button>
+                    </>
                   )
                 )}
               </>

@@ -12,12 +12,12 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { ManagerService } from "@cosmora/core";
 import {
@@ -61,6 +61,20 @@ const sources: Record<string, string> = {
 };
 const browserFixture = process.env.KOSCODE_RUN_BROWSER_FIXTURE === "1";
 const directories: string[] = [];
+// Migrate an empty database once. Only copy after close so no live WAL or
+// account state is shared between otherwise independent Git workbenches.
+let schemaPath: string;
+beforeAll(async () => {
+  const directory = await mkdtemp(join(tmpdir(), "oc5-koscode-schema-"));
+  directories.push(directory);
+  schemaPath = join(directory, "empty.sqlite");
+  const seed = openDatabase(schemaPath);
+  try {
+    await runMigrations(seed);
+  } finally {
+    seed.close();
+  }
+});
 afterAll(async () => {
   await Promise.all(directories.map((d) => rm(d, { recursive: true, force: true })));
 });
@@ -122,8 +136,9 @@ async function harness(
   const { baseSha, baseTree, git, command } = repo;
   const directory = await mkdtemp(join(tmpdir(), "oc5-koscode-workbench-"));
   directories.push(directory);
-  const database = openDatabase(join(directory, "workbench.sqlite"));
-  await runMigrations(database);
+  const pathToDatabase = join(directory, "workbench.sqlite");
+  await copyFile(schemaPath, pathToDatabase);
+  const database = openDatabase(pathToDatabase);
   const projects = new ProjectStore(database.sqlite),
     policy = new PolicyStore(database.sqlite),
     emergency = new EmergencyStopStore(database.sqlite),
@@ -542,6 +557,21 @@ describe("OC5 Koscode workbench local acceptance", () => {
       expect(f.prompts).toHaveLength(0);
       expect((await f.call("", intent)).id).toBe(run.id);
       await f.call("", { ...intent, expected_base_sha: repo.git("rev-parse", "HEAD") }, 409);
+    } finally {
+      await f.close();
+      f.database.close();
+    }
+  });
+
+  it("pins the prepared revision on reopen even when the initial branch head already moved", async () => {
+    const repo = await createTestRepository();
+    const f = await harness(repo, {
+      run: () => {
+        throw Error("Unexpected executor");
+      }
+    });
+    try {
+      repo.git("commit", "--allow-empty", "-qm", "move branch before preparation");
       const previouslyRead = await f.call("", {
         task: "Resume without a model route",
         base_branch: "main",
@@ -549,12 +579,14 @@ describe("OC5 Koscode workbench local acceptance", () => {
       });
       const stopped = await f.wait(previouslyRead.id, "failed");
       const recordedBase = repo.git("rev-parse", "HEAD");
+      expect(recordedBase).not.toBe(repo.baseSha);
       expect(stopped.base_sha).toBe(recordedBase);
       repo.git("commit", "--allow-empty", "-qm", "move branch after preparation");
       expect((await f.call(`/${previouslyRead.id}/reopen`, {})).id).toBe(previouslyRead.id);
       const resumed = await f.wait(previouslyRead.id, "failed");
       expect(resumed.error).toBe("GITHUB_BASE_CHANGED");
       expect(resumed.base_sha).toBe(recordedBase);
+      expect(resumed.model_run_ids ?? []).toHaveLength(0);
       expect(f.prompts).toHaveLength(0);
     } finally {
       await f.close();

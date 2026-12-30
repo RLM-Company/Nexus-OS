@@ -522,6 +522,18 @@ test("Stars offers a conflict draft only for the accepted manager and waits for 
   const goal = follow.getByLabel("Следующее поручение");
   const launch = follow.getByRole("button", { name: "Передать и запустить в Koswork" });
   await expect(goal).toHaveValue("");
+  const renamed = await request.put(root + "/work-dags/" + execution.graph_id + "/title", {
+    data: { expected_version: graph.version, title: "Новая версия плана менеджера" }
+  });
+  expect(renamed.ok()).toBe(true);
+  await page.reload();
+  const confirmAgain = page.getByRole("button", { name: "Подтвердить результат заново" });
+  await expect(confirmAgain).toBeVisible();
+  await expect(follow).toHaveCount(0);
+  await expect(draft).toHaveCount(0);
+  await confirmAgain.click();
+  await expect(goal).toHaveValue("");
+  expect(writes).toBe(0);
   await open(worker.title);
   await expect(draft).toHaveCount(0);
   await open(manager.title);

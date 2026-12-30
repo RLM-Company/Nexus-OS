@@ -56,6 +56,13 @@ import { CollaborationError } from "@cosmora/db";
 import { StarsConflictDecisionSchema } from "@cosmora/contracts";
 
 type OrderWorkers = { pricing: string; stock: string };
+type AcceptedResult = {
+  accepted_by: string;
+  graph_id: string;
+  graph_version: number;
+  sha256: string;
+};
+
 type MissionRun = {
   project_id: string;
   composition_id: string;
@@ -869,21 +876,20 @@ export function registerStarsMissionRoutes({
       const run = mission?.execution as MissionRun | undefined;
       if (!mission || !run || !dag?.owns(run.graph_id, owner, run.project_id))
         return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
-      let graph = dag.get(run.graph_id, owner, run.project_id);
+      const graph = dag.get(run.graph_id, owner, run.project_id);
       if (!graph) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
-      const cancellable = graph.nodes.filter((node) =>
-        ["pending", "running", "blocked"].includes(node.status)
-      );
-      if (cancellable.length && request.body.expected_version !== graph.version)
-        return reply.code(409).send({ error: "STALE_DAG" });
+      // Preserve the legacy acknowledgement on replay, including after a lost response.
+      if (!graph.nodes.some((node) => ["pending", "running", "blocked"].includes(node.status)))
+        return withExecution(mission, owner);
       try {
-        for (const node of cancellable) {
-          graph = dag.control(graph.id, owner, {
-            version: graph.version,
-            action: "cancel_step",
-            node_id: node.id
-          });
-        }
+        // Fence the entire mission before cancelling its children, as /execution/control does.
+        dag.controlMissionMode(
+          graph.id,
+          owner,
+          run.project_id,
+          request.body.expected_version,
+          "cancel"
+        );
         return withExecution(mission, owner);
       } catch (error) {
         if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
@@ -965,17 +971,23 @@ export function registerStarsMissionRoutes({
       if (!mission || !run || !dag) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
       if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
         return reply.code(403).send({ error: "STARS_OWNER_ACCEPTANCE_REQUIRED" });
-      const accepted = mission.execution_acceptance as { graph_version: number } | undefined;
-      if (accepted)
-        return accepted.graph_version === request.body.expected_version
-          ? withExecution(mission, owner)
-          : reply.code(409).send({ error: "STARS_RESULT_ALREADY_ACCEPTED" });
+      const accepted = mission.execution_acceptance as AcceptedResult | undefined;
+      if (accepted) {
+        if (accepted.accepted_by !== owner || accepted.graph_id !== run.graph_id)
+          return reply.code(409).send({ error: "STARS_ACCEPTANCE_REQUIRED" });
+        if (accepted.graph_version === request.body.expected_version)
+          return withExecution(mission, owner);
+        if (mission.work_continuation)
+          return reply.code(409).send({ error: "STARS_RESULT_ALREADY_ACCEPTED" });
+      }
       const graph = dag.get(run.graph_id, owner, run.project_id);
       if (!graph) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
       if (graph.version !== request.body.expected_version)
         return reply.code(409).send({ error: "STALE_DAG" });
       const manager = graph.nodes.find((node) => node.id === run.manager_node_id);
       if (
+        graph.archived_at ||
+        graph.mode !== "active" ||
         !graph.nodes.every((node) => node.status === "completed" && node.artifacts.length > 0) ||
         manager?.result?.review?.verdict !== "PASS"
       )
@@ -985,13 +997,18 @@ export function registerStarsMissionRoutes({
           return reply.code(409).send({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
         const { files } = dag.results(graph.id, owner);
         const evidence = starsEvidence(files);
+        // Metadata changes bump the plan version. A renewed receipt can only
+        // bind the same verified files, never silently replace the accepted set.
+        const sha256 = createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
+        if (accepted && accepted.sha256 !== sha256)
+          return reply.code(409).send({ error: "STARS_WORK_FILES_CHANGED" });
         const acceptance = {
           graph_id: graph.id,
           graph_version: graph.version,
           accepted_at: new Date().toISOString(),
           accepted_by: identity.actor_id,
           evidence,
-          sha256: createHash("sha256").update(JSON.stringify(evidence)).digest("hex")
+          sha256
         };
         return withExecution(
           store.save(
@@ -1062,9 +1079,7 @@ export function registerStarsMissionRoutes({
         !projects?.getProject(run.project_id, owner)
       )
         return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
-      const accepted = mission.execution_acceptance as
-        | { accepted_by: string; graph_id: string; graph_version: number; sha256: string }
-        | undefined;
+      const accepted = mission.execution_acceptance as AcceptedResult | undefined;
       if (
         !accepted ||
         accepted.accepted_by !== owner ||
@@ -1089,7 +1104,12 @@ export function registerStarsMissionRoutes({
           : reply.code(409).send({ error: "STARS_ALREADY_CONTINUED" });
       try {
         const graph = dag.get(run.graph_id, owner, run.project_id);
-        if (!graph || graph.version !== accepted.graph_version)
+        if (
+          !graph ||
+          graph.archived_at ||
+          graph.mode !== "active" ||
+          graph.version !== accepted.graph_version
+        )
           return reply.code(409).send({ error: "STALE_DAG" });
         const saved = store.continueInWork(mission, owner, () =>
           dag.startAcceptedStarsWork(

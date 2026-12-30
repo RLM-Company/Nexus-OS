@@ -4518,7 +4518,9 @@ async function verifyStarsReplacement(replan: boolean) {
   const identityFor = (request: { headers: { [key: string]: unknown } }) =>
     request.headers["x-fixture-owner"]
       ? { ...scoped, owner_id: "another-owner", actor_id: "another-owner" }
-      : scoped;
+      : request.headers["x-fixture-agent"]
+        ? { ...scoped, actor_kind: "agent" as const, actor_id: "assistant" }
+        : scoped;
   registerStarsMissionRoutes({
     app,
     store,
@@ -4757,10 +4759,35 @@ async function verifyStarsReplacement(replan: boolean) {
     expect(pending.nodes.some((node) => node.status === "running")).toBe(true);
     const callsBeforeCancel = f.calls.length;
     const cancel = { expected_version: pending.version };
+    const cancelUrl = second.url + "/execution/cancel";
+    for (const [header, status] of [
+      ["x-fixture-owner", 404],
+      ["x-fixture-agent", 403]
+    ] as const) {
+      const denied = await app.inject({
+        method: "POST",
+        url: cancelUrl,
+        headers: { [header]: "1" },
+        payload: cancel
+      });
+      expect(denied.statusCode).toBe(status);
+    }
+    await post(cancelUrl, { expected_version: pending.version - 1 }, 409);
+    expect(f.dag.get(secondGraph, owner)).toEqual(pending);
     const cancelled = await post<RunFixture>(second.url + "/execution/cancel", cancel);
     expect(
       cancelled.runtime.nodes.every((node: { status: string }) => node.status === "cancelled")
     ).toBe(true);
+    expect(cancelled.runtime).toMatchObject({
+      mode: "cancelled",
+      status: "cancelled",
+      reason: "STARS_MISSION_CANCELLED"
+    });
+    await post(
+      second.url + "/execution/control",
+      { action: "resume", expected_version: cancelled.runtime.version },
+      409
+    );
     expect((await post<RunFixture>(second.url + "/execution/cancel", cancel)).runtime).toEqual(
       cancelled.runtime
     );
@@ -4768,6 +4795,21 @@ async function verifyStarsReplacement(replan: boolean) {
     expect(f.store.pending()).toHaveLength(0);
     expect(f.calls).toHaveLength(callsBeforeCancel);
     expect(f.dag.get(another.id, owner)).toEqual(another);
+    const pausedProject = f.dag.control(another.id, owner, {
+      version: another.version,
+      action: "pause"
+    });
+    const resumedProject = f.dag.control(another.id, owner, {
+      version: pausedProject.version,
+      action: "resume"
+    });
+    expect(resumedProject.mode).toBe("active");
+    expect(f.dag.get(secondGraph, owner)).toMatchObject({
+      mode: "cancelled",
+      version: cancelled.runtime.version,
+      execution: { status: "stopped", reason: "STARS_MISSION_CANCELLED" }
+    });
+    expect(f.calls).toHaveLength(callsBeforeCancel);
   } finally {
     await app.close();
   }
@@ -6281,6 +6323,74 @@ describe("executable durable Work DAG", () => {
     graph = await autoTick(f, graph.id);
     expect(graph.nodes[0]!.attempts).toHaveLength(1);
     expect(f.calls).toHaveLength(calls);
+  });
+
+  it("keeps a Stars mission manually paused across project controls", async () => {
+    const f = await fixture();
+    let graph = arm(f, f.create());
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const id = graph.nodes[0]!.attempts[0]!.work_id;
+    graph = f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "pause");
+    graph = f.dag.control(graph.id, owner, { version: graph.version, action: "pause" });
+    graph = f.dag.control(graph.id, owner, { version: graph.version, action: "resume" });
+    expect(graph.mode).toBe("paused");
+    expect(f.store.get(id, owner)?.status).toBe("paused");
+    await autoTick(f, graph.id);
+    expect(f.calls).toHaveLength(0);
+    graph = f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "resume");
+    expect(graph.mode).toBe("active");
+    expect(f.store.pending().map((work) => work.id)).toEqual([id]);
+  });
+
+  it("finishes an interrupted Stars cancellation on restart without replaying the child", async () => {
+    const f = await fixture();
+    let graph = arm(f, f.create());
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const id = graph.nodes[0]!.attempts[0]!.work_id;
+    const crash = vi.spyOn(f.coordinator, "control").mockImplementationOnce(() => {
+      throw new Error("interrupted after graph save");
+    });
+    expect(() =>
+      f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "cancel")
+    ).toThrow("interrupted after graph save");
+    crash.mockRestore();
+    expect(f.dag.get(graph.id, owner)?.mode).toBe("cancelled");
+    expect(f.store.get(id, owner)?.status).toBe("queued");
+    expect(f.store.pending()).toHaveLength(0);
+    f.store.recover();
+    f.dag.recoverAutomation();
+    const child = f.store.get(id, owner)!;
+    expect(child.status).toBe("cancelled");
+    f.dag.recoverAutomation();
+    expect(f.store.get(id, owner)?.version).toBe(child.version);
+    graph = f.dag.get(graph.id, owner)!;
+    graph = f.dag.archive(graph.id, owner, { expected_version: graph.version, archived: true });
+    graph = f.dag.archive(graph.id, owner, { expected_version: graph.version, archived: false });
+    expect(graph.mode).toBe("cancelled");
+    await autoTick(f, graph.id);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("leaves a mismatched Stars attempt untouched when recovering a cancellation", async () => {
+    const f = await fixture();
+    let graph = arm(f, f.create());
+    f.dag.advance();
+    graph = f.dag.get(graph.id, owner)!;
+    const id = graph.nodes[0]!.attempts[0]!.work_id;
+    const queued = f.store.get(id, owner)!;
+    f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "cancel");
+    const current = f.store.get(id, owner)!;
+    const stale = f.store.save({
+      ...queued,
+      version: current.version,
+      dag_binding: { ...queued.dag_binding!, attempt: queued.dag_binding!.attempt + 1 }
+    });
+    f.dag.recoverAutomation();
+    expect(f.store.get(id, owner)).toMatchObject({ version: stale.version, status: "queued" });
+    expect(f.store.pending()).toHaveLength(0);
+    expect(f.calls).toHaveLength(0);
   });
 
   it("refuses to resume a Stars mission after recovery finds an unknown dispatch", async () => {
