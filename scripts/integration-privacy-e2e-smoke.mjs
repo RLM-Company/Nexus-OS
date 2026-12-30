@@ -48,6 +48,7 @@ try {
   for (const [src, dst] of [
     ["apps/api/src/account-settings/communication-preferences.ts", "communication-preferences.js"],
     ["apps/api/src/account-settings/account-store.ts", "account-store.js"],
+    ["apps/api/src/research/research-store.ts", "research-store.js"],
     ["apps/api/src/account-settings/spend-policy.ts", "spend-policy.js"],
     ["apps/api/src/account-settings/entitlements.ts", "entitlements.js"],
     ["packages/db/src/account-profile-upgrade.ts", "account-profile-upgrade.js"],
@@ -219,24 +220,31 @@ try {
       }
     })
   );
-  let fenced = false;
-  privacy.register(
-    new ResearchIntegratedPrivacyAdapter(
-      sql,
-      {
-        list: () => [],
-        isFenced: () => fenced,
-        unfence: () => {
-          fenced = false;
-        },
-        deleteOwner: () => 0
-      },
-      () => ({
-        quiesce: async () => {
-          fenced = true;
-        }
-      })
+  const { ResearchStore } = await load("research-store.js");
+  const research = new ResearchStore(sql);
+  const own = research.create("alice", "alice", "project-alice", "First report");
+  const other = research.create("bob", "bob", "project-bob", "Other report");
+  const excludedUrl = "https://example.org/excluded";
+  const excludedId = createHash("sha256").update(excludedUrl).digest("hex");
+  sql
+    .prepare(
+      "INSERT INTO project_source_exclusions (owner_id, project_id, source_kind, source_id, excluded_at, reason) VALUES (?,?,?,?,?,?)"
     )
+    .run("alice", "project-alice", "research_page", excludedId, now, "removed");
+  assert.ok(
+    research.update(own.id, "alice", [own.status], (run) => {
+      run.status = "completed";
+      run.sources = [{ url: excludedUrl, title: "Omitted page" }];
+      run.answer = "Omitted evidence";
+    })
+  );
+  assert.throws(() => research.privacyList("alice"), /RESEARCH_QUIESCE_REQUIRED/);
+  privacy.register(
+    new ResearchIntegratedPrivacyAdapter(sql, research, () => ({
+      quiesce: async (owner) => {
+        research.fence(owner);
+      }
+    }))
   );
   privacy.register(
     new MediaIntegratedPrivacyAdapter({
@@ -269,6 +277,7 @@ try {
   };
   await assert.rejects(privacy.exportArchive("alice"), /Original changed during snapshot/);
   assert.equal(privacy.overview("alice").lifecycle, "active");
+  assert.equal(research.isFenced("alice"), false);
   documents.readBinary = canonicalRead;
   console.log("PASS archive rejects changed binary metadata; non-destructive fence released");
   const buffer = await privacy.exportArchive("alice");
@@ -290,6 +299,18 @@ try {
   const manifest = JSON.parse(names.find((x) => x.name === "manifest.json").bytes.toString());
   assert.equal(manifest.complete, true);
   assert.equal(manifest.original_count, 1);
+  const runs = manifest.sections.research.records.research;
+  assert.deepEqual(
+    runs.map((run) => run.id),
+    [own.id]
+  );
+  assert.deepEqual(runs[0].sources, []);
+  assert.equal(runs[0].answer, null);
+  assert.equal(research.isFenced("alice"), false);
+  assert.equal(research.get(own.id, "alice").answer, "Omitted evidence");
+  console.log(
+    "PASS Research export redacts excluded pages, releases the owner fence and preserves the source"
+  );
   assert.deepEqual(names.find((x) => x.name === "originals/documents/00000.bin").bytes, original);
   assert.equal(
     manifest.archive_originals[0].sha256,
@@ -306,6 +327,8 @@ try {
     challenge.required_phrase
   );
   assert.equal(result.deleted, true);
+  assert.deepEqual(research.list("alice"), []);
+  assert.deepEqual(research.get(other.id, "bob"), other);
   assert.equal(privacy.overview("alice").lifecycle, "deleted");
   assert.equal(sql.prepare("SELECT count(*) n FROM projects WHERE owner_id='alice'").get().n, 0);
   assert.equal(
