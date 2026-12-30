@@ -1,4 +1,4 @@
-import type { RecordMapping } from "@cosmora/core/connector-records";
+import type { RecordMapping } from "@cosmora/core/integrations-browser";
 import styles from "./builder.module.css";
 
 type Issue = {

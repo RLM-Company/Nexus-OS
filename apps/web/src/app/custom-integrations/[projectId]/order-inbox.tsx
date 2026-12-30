@@ -1,6 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { orderCsv, parseOrder, reviewStock, type ParsedOrder } from "@cosmora/core/order-review";
+import {
+  orderCsv,
+  parseOrder,
+  reviewStock,
+  type ParsedOrder
+} from "@cosmora/core/integrations-browser";
 import { OrderReviewPanel } from "./order-review";
 import { orderMoney } from "../../order-money";
 import type { OrderHandoff } from "./order-stars";

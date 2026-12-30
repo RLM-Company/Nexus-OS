@@ -1,4 +1,4 @@
-import { scoreConnectorTask } from "@cosmora/core/connector-ranking";
+import { scoreConnectorTask } from "@cosmora/core/integrations-browser";
 
 type Action = { id: string; method: string; path: string; exact_auth?: unknown };
 type Access = {

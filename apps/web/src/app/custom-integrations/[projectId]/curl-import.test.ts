@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { curlSamples } from "../../../../test-fixtures/connector-curl";
 import { importCurl } from "./curl-import";
 
 it("keeps structure and required parameter names, discards example values, bearer and numeric ID", () => {
@@ -6,7 +7,7 @@ it("keeps structure and required parameter names, discards example values, beare
     "crm",
     [
       "curl 'https://service.example.com/v1/orders/651716?name=Alice&city=London'",
-      "-H 'Authorization: Bearer private-fixture'",
+      curlSamples.bearer,
       "-H 'Content-Type: application/json; charset=utf-8'",
       '-X PATCH --data-raw \'{"rows":[{"text":"Bob","qty":1729}],"done":true}\''
     ].join(" \\\r\n")
@@ -44,12 +45,9 @@ it("keeps structure and required parameter names, discards example values, beare
   });
 });
 it("recognizes the API key header and infers POST from inline JSON", () => {
-  const parsed = importCurl(
-    "items",
-    'curl.exe --url "https://service.example.com/items" --header "X-API-Key: secret123" --json "{\\"customer\\":\\"Alice\\"}"'
-  );
+  const parsed = importCurl("items", curlSamples.jsonPost);
   expect(parsed).toMatchObject({ auth: "api_key", method: "POST" });
-  expect(parsed.template.document).toContain("X-API-Key");
+  expect(parsed.template.document).toContain(curlSamples.apiKeyHeader);
   expect(parsed.template.document).not.toMatch(/secret123|Alice/);
 });
 it("does not require authentication for a simple public query", () => {
@@ -77,10 +75,10 @@ it.each([
   "curl https://service.example.com/items?api_key=private-fixture",
   "curl https://service.example.com/items?%74oken=private-fixture",
   "curl https://service.example.com/items?q=one&q=two",
-  "curl -H 'Authorization: Basic private-fixture' https://service.example.com/items",
-  "curl -H 'X-API-Key: one' -H 'Authorization: Bearer two' https://service.example.com/items",
+  curlSamples.basic,
+  curlSamples.multiple,
   "curl -H 'Cookie: private-fixture' https://service.example.com/items",
-  "curl -H 'Authorization: Bearer private-fixture https://service.example.com/items",
+  curlSamples.unclosed,
   "curl https://service.example.com/items --json @file",
   'curl https://service.example.com/items --json \'{"password":"private-fixture"}\'',
   "curl https://service.example.com/items --json '{\"items\":[]}'",

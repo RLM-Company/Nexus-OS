@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { recordIdPath, type RecordMapping } from "@cosmora/core/connector-records";
+import { recordIdPath, type RecordMapping } from "@cosmora/core/integrations-browser";
 import type { Draft } from "./compatibility";
 import styles from "./builder.module.css";
 

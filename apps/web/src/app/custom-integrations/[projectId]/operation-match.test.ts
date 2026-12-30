@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { orderConnectorTools } from "@cosmora/core/connector-ranking";
+import { orderConnectorTools } from "@cosmora/core/integrations-browser";
 import { proposalCapacity, suggestActions } from "./operation-match";
 import { revisionChanges } from "./revision-changes";
 import type { Draft } from "./compatibility";

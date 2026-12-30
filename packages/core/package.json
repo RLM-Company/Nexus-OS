@@ -29,6 +29,10 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./integrations-browser": {
+      "types": "./src/integrations-browser.ts",
+      "default": "./src/integrations-browser.ts"
+    },
     "./documents-browser": {
       "types": "./src/documents-v2-browser.ts",
       "default": "./src/documents-v2-browser.ts"

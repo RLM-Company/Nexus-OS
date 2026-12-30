@@ -9,7 +9,7 @@ import { PublicationPreview } from "./publication";
 import { ModeProposals } from "./mode-proposals";
 import { ConnectorGrant } from "./execution";
 import { RecordReadbackEditor } from "./record-readback";
-import { recordMapping, type RecordMapping } from "@cosmora/core/connector-records";
+import { recordMapping, type RecordMapping } from "@cosmora/core/integrations-browser";
 import { Compatibility, saveBlocker, type Draft, type Preview } from "./compatibility";
 import { RevisionChanges } from "./revision-changes";
 import { OrderInboxPanel } from "./order-inbox";

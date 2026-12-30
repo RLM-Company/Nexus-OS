@@ -1,6 +1,6 @@
 "use client";
 import { useId, useState } from "react";
-import { orderWorkBrief, reviewStock, type ParsedOrder } from "@cosmora/core/order-review";
+import { orderWorkBrief, reviewStock, type ParsedOrder } from "@cosmora/core/integrations-browser";
 import { OrderStars, type OrderHandoff, type HandoffResult } from "./order-stars";
 import styles from "./builder.module.css";
 

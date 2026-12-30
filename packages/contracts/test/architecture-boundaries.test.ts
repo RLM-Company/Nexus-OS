@@ -13,6 +13,22 @@ const sourceFiles = (directory: string): string[] =>
   });
 
 describe("architecture boundaries", () => {
+  it("resolves web integration helpers from source before the server packages are built", () => {
+    const coreDir = resolve(sourceRoot, "../../../packages/core");
+    const manifest = JSON.parse(readFileSync(join(coreDir, "package.json"), "utf8")) as {
+      exports: Record<string, { default: string }>;
+    };
+    const entry = manifest.exports["./integrations-browser"]?.default;
+    expect(entry).toBe("./src/integrations-browser.ts");
+    const source = readFileSync(join(coreDir, entry!), "utf8");
+    expect(source).not.toMatch(/from\s+["'](?:node:|@cosmora\/core["'])/u);
+    for (const file of sourceFiles(join(sourceRoot, "app", "custom-integrations"))) {
+      expect(readFileSync(file, "utf8"), file).not.toMatch(
+        /@cosmora\/core\/(?:connector-records|connector-ranking|order-review)["']/u
+      );
+    }
+  });
+
   it("keeps provider adapters and credentials out of the web application", () => {
     const forbidden = [
       /@cosmora\/model-gateway/,
