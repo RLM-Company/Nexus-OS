@@ -1,0 +1,21 @@
+services:
+  search:
+    environment:
+      GRANIAN_WORKERS: "1"
+      GRANIAN_ACCESS_LOG: "false"
+    security_opt:
+      - no-new-privileges:true
+    memswap_limit: 448m
+    logging:
+      driver: none
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/searxng/.venv/bin/python
+        - -c
+        - "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200"
+      interval: 60s
+      start_period: 25s
+      start_interval: 4s
+      timeout: 5s
+      retries: 3

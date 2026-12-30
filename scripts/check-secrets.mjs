@@ -13,6 +13,7 @@ const textExtensions = new Set([
   ".md",
   ".mjs",
   ".ps1",
+  ".py",
   ".sh",
   ".txt",
   ".sql",
@@ -77,6 +78,9 @@ const indexSource = (path) => {
 
 const findings = [];
 const scanSource = (relativeFile, source, suffix = "") => {
+  if (/(?:^|[\\/])private[\\/]search-settings\.yml$/iu.test(relativeFile)) {
+    findings.push(`${relativeFile}${suffix}: private search settings`);
+  }
   for (const pattern of patterns) {
     if (pattern.value.test(source)) {
       findings.push(`${relativeFile}${suffix}: ${pattern.name}`);

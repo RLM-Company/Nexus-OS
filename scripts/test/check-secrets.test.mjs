@@ -71,6 +71,29 @@ test("force-adding an ignored environment file still fails", () =>
     assert.ok(!result.stderr.includes(fixtureKey));
   }));
 
+test("scan Python sources and block staged private search settings without logging either value", () =>
+  repository(({ directory, git, scan }) => {
+    mkdirSync(join(directory, "private"));
+    const secret = "1".repeat(64);
+    writeFileSync(
+      join(directory, "private", "search-settings.yml"),
+      `server:\n  secret_key: "${secret}"\n`
+    );
+    assert.equal(scan().status, 0);
+    git("add", "-f", "private/search-settings.yml");
+    writeFileSync(join(directory, "init-search.py"), `credential = "${fixtureKey}"`);
+    const result = scan();
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /private\/search-settings\.yml \(staged\): private search settings/
+    );
+    assert.match(result.stderr, /init-search\.py: OpenAI-style key/);
+    for (const value of [secret, fixtureKey]) {
+      assert.ok(!(result.stdout + result.stderr).includes(value));
+    }
+  }));
+
 test("a clean working copy cannot hide a credential already staged for commit", () =>
   repository(({ directory, git, scan }) => {
     writeFileSync(join(directory, "runtime.json"), JSON.stringify({ credential: fixtureKey }));

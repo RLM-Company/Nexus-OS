@@ -253,13 +253,44 @@ branch, or verifies a signed-in user's session. A successful check reports
 `publication: "untested"`. Validate the session separately. Any live write
 requires review and explicit approval of the patch in a disposable repository.
 
-Optional search uses `compose.search.yaml` in every Compose invocation. Create private
-`search-settings.yml` with default settings, JSON search format, a generated server secret, and an
-explicit list of free engines. No search port is published. This overlay pins the tested official
-SearXNG image digest and limits its CPU/memory. The API accepts only a configured internal origin;
-it never follows arbitrary result links. Search requests are owner-operated and sent as POST bodies
-to avoid putting the query in API request logs. Search engines may throttle the VPS: surface an
-unavailable or empty result instead of fabricating sources or changing to a paid provider.
+### Optional private web search and Deep Research
+
+The API uses the internal SearXNG origin. No search port is published. Only queries
+meant for public search should be submitted. Query text is sent to external engines.
+The private overlay disables the SearXNG container log driver and access log, limits
+the worker count and checks the local health endpoint.
+
+On a **fresh** Linux host with Python 3, from `deploy/alpha`, run the following
+as the operator. Run the initializer as root. The private directory must be
+owned by root with mode 0700. It is excluded from Git and Docker build contexts.
+
+```sh
+python3 test/search_settings_test.py
+python3 init-search.py
+```
+
+The initializer creates a new random server secret, pins the settings file to
+UID/GID 977 and mode 0400 and refuses to replace an existing file. Check the
+SearXNG account and healthcheck path when updating the image digest. On upgrades
+or restore, retain the original private file. Do not initialize a replacement.
+Back up the active Compose files, service wrapper, private settings and data
+before switching. Test the restore separately.
+
+Append `-f compose.search.yaml -f compose.search-private.yaml` **after the existing
+files in every Compose invocation**, including maintenance. Keep the existing
+project name, working directory and environment. Inspect the resolved config
+privately. Only the search service and API `WEB_SEARCH_ORIGIN` should change.
+Start search first, wait for healthy, then recreate the API during an idle window.
+Check API and web revisions and keep authorization settings unchanged.
+
+Verify unauthenticated access is denied. After login check
+`GET /api/v1/web-search/status` and `GET /api/v1/research/status`, a text query and
+an image query via `POST /api/v1/web-search`. Use a disposable project for research.
+Check A0 denial, A1 success with `synthesize: false`, real excerpts and both
+downloads. Empty or throttled engines are not proof of success. Keep paid
+synthesis and any external write separate. For rollback restore the previous
+wrapper and API settings, recreate and verify the API, then stop only the
+newly introduced search service. Never remove the data volume.
 
 Back up before applying migrations 0021–0024. Rollback to the previous image remains compatible
 because these migrations only add tables/columns and retain all existing records.
