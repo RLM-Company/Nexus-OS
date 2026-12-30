@@ -13,6 +13,7 @@ on:
       - integration/kosmora-capability-readiness-review
       - integration/kosmora-session-fence-review
       - integration/kosmora-complete-acceptance-review
+      - integration/kosmora-1.0-local-3215bb030
       - integration/kosmora-release-evidence-review
       - integration/kosmora-integrations-v2-drafts
       - integration/kosmora-integrations-v2-execution

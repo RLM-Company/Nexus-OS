@@ -11,6 +11,7 @@ on:
       - integration/kosmora-final-offline-candidate
       - integration/kosmora-capability-readiness-review
       - integration/kosmora-complete-acceptance-review
+      - integration/kosmora-1.0-local-3215bb030
       - integration/kosmora-release-evidence-review
       - integration/kosmora-staging-integrations-review
 
