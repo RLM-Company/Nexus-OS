@@ -85,12 +85,57 @@ describe("Stars trigger dispatch", () => {
     missions.save(workingMission("m-tick"), owner, 0);
     const first = tickStarsAutomation(missions, [owner], at);
     expect(first.some((item) => item.applied)).toBe(true);
-    const second = tickStarsAutomation(missions, [owner], at);
+    const second = tickStarsAutomation(
+      new StarsMissionStore(db.sqlite),
+      [owner],
+      "2026-12-08T10:00:15.000Z"
+    );
     expect(second.every((item) => !item.applied)).toBe(true);
     const saved = missions.get("m-tick", owner) as unknown as { messages: unknown[] };
     expect(saved.messages).toHaveLength(1);
   });
 
+  it("checks actual agent dependencies and issues just one daily notification across ticks", () => {
+    const mission = workingMission("dependent");
+    expect(missions.listActiveOwnerIds()).not.toContain(owner);
+    const worker = { ...mission.agents[0]!, role: "executor" as const, id: "pricing" };
+    missions.save(
+      { ...mission, agents: [...mission.agents, worker], dependencies: { manager: ["pricing"] } },
+      owner,
+      0
+    );
+    const poll = (date: string) =>
+      tickStarsAutomation(missions, missions.listActiveOwnerIds(), date).filter((r) => r.applied);
+    expect(poll(at)).toHaveLength(0);
+    missions.save(
+      {
+        ...mission,
+        version: 2,
+        agents: [...mission.agents, { ...worker, status: "completed" }],
+        dependencies: { manager: ["pricing"] }
+      },
+      owner,
+      1
+    );
+    expect(poll(at)).toHaveLength(1);
+    expect(poll("2026-12-08T23:59:59.999Z")).toHaveLength(0);
+    expect(poll("2026-12-09T00:00:00.000Z")).toHaveLength(1);
+    expect(missions.get("dependent", owner)?.messages).toHaveLength(2);
+  });
+  it("recognises reminders saved before daily key normalisation", () => {
+    missions.save(workingMission("older"), owner, 0);
+    expect(
+      dispatchStarsTrigger(missions, owner, {
+        source_id: "condition:older:2026-12-08",
+        mission_id: "older",
+        kind: "event",
+        project_id: null,
+        at
+      }).applied
+    ).toBe(true);
+    expect(tickStarsAutomation(missions, [owner], "2026-12-08T10:15:00.000Z")).toHaveLength(0);
+    expect(missions.get("older", owner)?.messages).toHaveLength(1);
+  });
   it("never trusts a foreign owner id and stays inside mission scope", () => {
     missions.save(workingMission("m-3"), owner, 0);
     const result = dispatchStarsTrigger(missions, "other-owner", {

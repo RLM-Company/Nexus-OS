@@ -25,6 +25,8 @@ export function McpToolRunner({
   initialArguments = "{}",
   title = "Инструменты сервиса",
   argumentField,
+  noArguments = false,
+  onExecuted,
   onCompose
 }: {
   path: string;
@@ -32,6 +34,8 @@ export function McpToolRunner({
   tools: Tool[];
   stopped: boolean;
   initialArguments?: string;
+  noArguments?: boolean;
+  onExecuted?: () => void;
   title?: string;
   argumentField?: { name: string; label: string; placeholder: string };
   onCompose?: (prompt: string, files?: ChatAttachment[]) => void;
@@ -113,6 +117,7 @@ export function McpToolRunner({
       if (signal.aborted) return;
       if (!value.status) throw Error();
       setResult(value);
+      if (response.ok && value.status === "EXECUTED") onExecuted?.();
     } catch {
       if (!signal.aborted)
         setError(
@@ -171,7 +176,7 @@ export function McpToolRunner({
           </OrbitSelect>
         </label>
       )}
-      {argumentField ? (
+      {noArguments ? null : argumentField ? (
         <label>
           {argumentField.label}
           <input

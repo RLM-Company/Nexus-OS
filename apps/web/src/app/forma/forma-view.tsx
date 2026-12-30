@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Mesh, Texture } from "three";
 import styles from "./forma.module.css";
 export default function FormaView({
@@ -12,6 +12,7 @@ export default function FormaView({
   fallback?: string | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const hintId = useId();
   const [error, setError] = useState(false);
   const [visible, setVisible] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -184,18 +185,19 @@ export default function FormaView({
         className={styles.viewer}
         ref={host}
         role="img"
+        aria-describedby={hintId}
         aria-label="Интерактивный просмотр 3D-модели"
       >
         {(error || !visible || !ready) && fallback && (
           <img src={"data:image/png;base64," + fallback} alt="Четыре вида построенной модели" />
         )}
-        <p>
+        <span className={styles.hint} id={hintId}>
           {error
             ? fallback
               ? "Показан сохранённый просмотр модели."
               : "Не удалось отобразить GLB. Проверьте модель и поддержку WebGL."
             : "Поворачивайте модель мышью или жестом. Колесо меняет масштаб."}
-        </p>
+        </span>
       </div>
       {playback && visible && ready && !error && (
         <button

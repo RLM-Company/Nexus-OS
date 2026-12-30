@@ -411,6 +411,18 @@ export class ContextMemoryStore {
       .get(id, owner) as Row | undefined;
     return row ? this.decode(row) : null;
   }
+  /** Scope in SQL, before decoding provenance and before any owner-wide pagination. */
+  projectContextEntries(projectId: string, owner: string): ContextMemoryEntry[] {
+    this.active(owner);
+    this.owned({ kind: "project", id: projectId }, owner, true);
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM context_memory_entries WHERE owner_id=? AND scope='project' AND project_id=? AND chat_id IS NULL ORDER BY pinned DESC,updated_at DESC,id LIMIT 1000"
+      )
+      .all(owner, projectId) as Row[];
+    const cache = new Map<string, SourceMessage | null>();
+    return rows.map((row) => this.decode(row, cache));
+  }
   list(owner: string, offset = 0, query = "") {
     this.active(owner);
     if (!Number.isInteger(offset) || offset < 0 || offset > 1000 || query.length > 160)

@@ -28,7 +28,7 @@ export class ResearchPrivacyAdapter {
     return {
       adapter: this.id,
       complete: true,
-      items: this.store.list(ownerId).map((run) => ({
+      items: this.store.privacyList(ownerId).map((run) => ({
         id: run.id,
         project_id: run.project_id,
         status: run.status,

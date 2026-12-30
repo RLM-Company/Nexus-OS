@@ -51,15 +51,18 @@ export class ServiceGrantCipher {
   }
   seal(scope: Scope, grant: OAuthGrant) {
     if (!validOAuthGrant(grant)) throw Error("SERVICE_INVALID_GRANT");
-    const nonce = randomBytes(12),
-      cipher = createCipheriv("aes-256-gcm", this.key, nonce);
-    cipher.setAAD(this.aad(scope));
     const value = JSON.stringify({
       accessToken: grant.accessToken,
       ...(grant.refreshToken ? { refreshToken: grant.refreshToken } : {}),
       expiresAt: grant.expiresAt,
       scope: grant.scope
     });
+    return this.encrypt(this.aad(scope), value);
+  }
+  private encrypt(aad: Buffer, value: string) {
+    const nonce = randomBytes(12),
+      cipher = createCipheriv("aes-256-gcm", this.key, nonce);
+    cipher.setAAD(aad);
     return [
       "v1",
       nonce.toString("base64url"),
@@ -68,8 +71,22 @@ export class ServiceGrantCipher {
     ].join(".");
   }
   open(scope: Scope, envelope: string): OAuthGrant {
+    const value = this.decrypt(this.aad(scope), envelope, 32768);
+    if (!validOAuthGrant(value)) throw Error("SERVICE_GRANT_UNREADABLE");
+    return value;
+  }
+  meeting(scope: Pick<Scope, "projectId" | "ownerId">, id: string) {
+    const aad = Buffer.from(
+      JSON.stringify(["kosmora-work-mail-v1", scope.ownerId, scope.projectId, id])
+    );
+    return {
+      seal: (value: unknown) => this.encrypt(aad, JSON.stringify(value)),
+      open: (envelope: string) => this.decrypt(aad, envelope, 262144)
+    };
+  }
+  private decrypt(aad: Buffer, envelope: string, max: number): unknown {
     try {
-      if (envelope.length > 32_768) throw Error();
+      if (envelope.length > max) throw Error();
       const [version, n, data, t, extra] = envelope.split(".");
       if (
         version !== "v1" ||
@@ -92,12 +109,11 @@ export class ServiceGrantCipher {
       )
         throw Error();
       const decipher = createDecipheriv("aes-256-gcm", this.key, nonce);
-      decipher.setAAD(this.aad(scope));
+      decipher.setAAD(aad);
       decipher.setAuthTag(tag);
       const value: unknown = JSON.parse(
         Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")
       );
-      if (!validOAuthGrant(value)) throw Error();
       return value;
     } catch {
       throw Error("SERVICE_GRANT_UNREADABLE");
@@ -106,6 +122,9 @@ export class ServiceGrantCipher {
 }
 /** No startup DDL or plaintext tokens. Revision/epoch checks fence reconnect, refresh and erasure races. */
 export class ServiceAccountStore {
+  meeting(scope: Pick<Scope, "projectId" | "ownerId">, id: string) {
+    return this.cipher.meeting(scope, id);
+  }
   constructor(
     readonly db: DatabaseSync,
     private readonly cipher: ServiceGrantCipher,

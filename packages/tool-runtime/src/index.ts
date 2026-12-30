@@ -42,6 +42,8 @@ export interface ToolInvocation<Input> {
   objectIds: string[];
   purpose: string;
   idempotencyKey: string;
+  /** Do not admit a new confirmation when its mutually exclusive sibling exists. */
+  confirmationConflictKey?: string;
   input: Input;
 }
 
@@ -288,12 +290,24 @@ export class GuardedToolRuntime {
 
     try {
       if (verdict.verdict === "NEEDS_CONFIRMATION") {
-        const confirmation = this.#policyStore.createConfirmation(intent, verdict, evaluatedAt);
+        const confirmation = this.#policyStore.createConfirmation(
+          intent,
+          verdict,
+          evaluatedAt,
+          undefined,
+          invocation.confirmationConflictKey
+        );
         return { status: "WAITING_CONFIRMATION", verdict, confirmation };
       }
       if (verdict.verdict === "DENY" || verdict.verdict === "PAUSE") {
         const status = verdict.verdict === "DENY" ? "DENIED" : "PAUSED";
-        this.#policyStore.recordBlocked(intent, verdict, status, evaluatedAt);
+        this.#policyStore.recordBlocked(
+          intent,
+          verdict,
+          status,
+          evaluatedAt,
+          invocation.confirmationConflictKey
+        );
         return { status, verdict };
       }
 

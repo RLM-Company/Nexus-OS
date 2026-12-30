@@ -1,5 +1,6 @@
 "use client";
 import { Fragment } from "react";
+import { useProposalInbox } from "./custom-integrations/[projectId]/proposal-inbox";
 import { Pet } from "./pet";
 import { Companion } from "./companion";
 
@@ -78,6 +79,7 @@ import {
 import { ProjectContextPanel } from "./project-context-panel";
 import { ProjectContextPreview } from "./project-context-preview";
 import { ManagerWorkPanel } from "./manager-work-panel";
+import { MailMeeting } from "./mail-meeting";
 import { ChatWorkProgress } from "./chat-work-progress";
 import {
   applyLiveDelta,
@@ -786,6 +788,13 @@ export default function Home() {
   );
   const localChatMessages = activeLocalChat?.messages ?? EMPTY_LOCAL_CHAT_MESSAGES;
   const queueMessages = activeProject ? messages : localChatMessages;
+  const proposalCards = useProposalInbox(
+    activeProject?.id ?? (activeLocalChat?.confidential ? null : activeLocalChat?.project_id),
+    activeProject ? "project_chat" : "chat",
+    queueMessages.findLast(
+      (message) => message.role === "assistant" && message.status === "completed"
+    )?.run_id
+  );
   const queuedChatMessages = queueMessages.filter(
     (message) =>
       message.role === "user" &&
@@ -830,8 +839,21 @@ export default function Home() {
   };
   // No confirmed browser owner is a usable in-memory scope, not a pending lookup.
   const attachmentOwner = draftOwnerScope === undefined ? "pending" : (draftOwnerScope ?? "memory");
+  const tabProjectId =
+    privateChatDraft || attachmentOwner === "pending" || (activeLocalChatId && !activeLocalChat)
+      ? null
+      : (activeProject?.id ??
+        (activeLocalChatId ? activeLocalChat?.project_id : pendingProjectId) ??
+        null);
   const attachmentScope = `${composerDraftKey}:${attachmentOwner}:${privateChatDraft}:${viewEpochRef.current}`;
   const chatAttachments = useChatAttachments(attachmentScope);
+  // An accepted run can stream while the next draft is being prepared. Keep the
+  // picker locked during the initial POST, before the conversation is known.
+  const attachmentInputDisabled =
+    loading ||
+    !initialRouteReady ||
+    draftStorageReadyKey !== attachmentScope ||
+    (sending && (!activeRunId || (!activeLocalChatId && !activeProject)));
   const origin =
     skillOrigin?.scope === attachmentScope && COMPOSER_SKILLS.some((item) => item.id === surface)
       ? skillOrigin
@@ -3293,15 +3315,10 @@ export default function Home() {
             )}
             {surface === "manager" && (
               <ChatTabs
-                key={JSON.stringify([
-                  attachmentOwner,
-                  draftEpoch,
-                  privateChatDraft,
-                  activeProject?.id
-                ])}
+                key={JSON.stringify([attachmentOwner, draftEpoch, privateChatDraft, tabProjectId])}
                 messages={activeProject ? messages : localChatMessages}
                 files={chatAttachments.files}
-                project={activeProject?.id ?? activeLocalChat?.project_id ?? null}
+                project={tabProjectId}
                 chat={activeLocalChatId ?? chatId}
                 busy={
                   sending ||
@@ -3588,6 +3605,7 @@ export default function Home() {
 
         {activeProject && projectView === "plan" && (
           <div className="project-context view-panel" role="tabpanel" aria-label="План">
+            <MailMeeting project={activeProject.id} key={"mail-" + activeProject.id} />
             <ManagerWorkPanel
               key={activeProject.id}
               projectId={activeProject.id}
@@ -3767,6 +3785,9 @@ export default function Home() {
                           }}
                         />
                         <ChatMessageAttachments files={message.attachments ?? []} />
+                        {message.role === "assistant" &&
+                          message.status === "completed" &&
+                          proposalCards(message.run_id)}
                       </div>
                     </article>
                   ))}
@@ -4017,6 +4038,9 @@ export default function Home() {
                           </button>
                         )}
                         <ChatMessageAttachments files={message.attachments ?? []} />
+                        {message.role === "assistant" &&
+                          message.status === "completed" &&
+                          proposalCards(message.run_id)}
                         {chatMode === "kosmora" &&
                           activeLocalChatId &&
                           message.role === "user" &&
@@ -4257,14 +4281,7 @@ export default function Home() {
           onDragOver={(event) => {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
-            if (
-              !sending &&
-              !loading &&
-              initialRouteReady &&
-              !chatAttachments.reading &&
-              draftStorageReadyKey === attachmentScope
-            )
-              setFileDragActive(true);
+            if (!attachmentInputDisabled && !chatAttachments.reading) setFileDragActive(true);
           }}
           onDragLeave={(event) => {
             if (
@@ -4277,14 +4294,7 @@ export default function Home() {
             if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
             setFileDragActive(false);
-            if (
-              sending ||
-              loading ||
-              !initialRouteReady ||
-              chatAttachments.reading ||
-              draftStorageReadyKey !== attachmentScope
-            )
-              return;
+            if (attachmentInputDisabled || chatAttachments.reading) return;
             const files = Array.from(event.dataTransfer.files);
             if (files.length) void chatAttachments.add(files);
           }}
@@ -4336,12 +4346,7 @@ export default function Home() {
                   files={chatAttachments.files}
                   reading={chatAttachments.reading}
                   error={chatAttachments.error ?? draftNotice ?? draftRecoveryNotice}
-                  disabled={
-                    sending ||
-                    loading ||
-                    !initialRouteReady ||
-                    draftStorageReadyKey !== attachmentScope
-                  }
+                  disabled={attachmentInputDisabled}
                   onOpenTool={(tool) => {
                     setSkillOrigin({
                       scope: attachmentScope,

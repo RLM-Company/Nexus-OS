@@ -11,6 +11,7 @@ import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { configuredServiceConnections } from "./service-integrations.js";
 import { configuredServiceAccounts } from "./integrations/oauth-runtime.js";
 import { CustomConnectorStore } from "./integrations/custom-connector-store.js";
+import { OrderInbox } from "./integrations/custom-connector-orders.js";
 import { CustomConnectorGrantStore } from "./integrations/custom-connector-grant-store.js";
 import { CustomConnectorExecution } from "./integrations/custom-connector-execution.js";
 import {
@@ -315,6 +316,21 @@ try {
     customConnectorStore
   );
   const customKey = connectorMasterKey(process.env);
+  const orderInbox = (() => {
+    if (process.env.KOSMORA_ORDER_INBOX_ENABLED !== "true" || !customKey) return undefined;
+    const key = Buffer.from(customKey, "base64url");
+    if (key.length !== 32 || key.toString("base64url") !== customKey)
+      throw Error("ORDER_KEY_INVALID");
+    return new OrderInbox(
+      database.sqlite,
+      customConnectorStore,
+      new CustomCredentialCipher(key),
+      (scope) =>
+        ownerPrivacy.overview(scope.ownerId).lifecycle !== "active" ||
+        !projectStore.getProject(scope.projectId, scope.ownerId) ||
+        Boolean(emergencyStopStore.getBlockingStop(scope.projectId, scope.ownerId))
+    );
+  })();
   const customConnectorRuntime = (() => {
     if (
       process.env.KOSMORA_CUSTOM_CONNECTOR_EXECUTION_ENABLED !== "true" ||
@@ -602,6 +618,7 @@ try {
   const starsMissionStore = new StarsMissionStore(database.sqlite);
   app = buildApp({
     customConnectorStore,
+    ...(orderInbox ? { orderInbox } : {}),
     ...(customConnectorCatalog ? { customConnectorCatalog } : {}),
     customConnectorModeStore,
     ...(customConnectorBuilder ? { customConnectorBuilder } : {}),
@@ -866,7 +883,7 @@ try {
     },
     starsAutomation: {
       missions: starsMissionStore,
-      ownerIds: starsMissionStore.listActiveOwnerIds()
+      dag: managerWorkStore.dag
     },
     runner: new AutomationRunner({
       store: automationStore,

@@ -1,24 +1,22 @@
 // Reproducible local acceptance harness for Harness 2 (memory + skills).
-// Run from the repository root with:
-//   node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-//     --import ./scripts/ds2-resolve-hook.mjs scripts/memory-acceptance.mjs
+// After building the workspace, run from the repository root with:
+//   node scripts/memory-acceptance.mjs
 //
-// It uses the REAL production modules (packages/core/src and packages/db/dist),
+// It uses compiled production modules (packages/core/dist and packages/db/dist),
 // a real in-memory SQLite database and deterministic fixtures. It never calls a
 // model, a live provider or the network, and it creates no new store.
 //
 // NOTE: this harness is a reproducible *local* acceptance path. It is NOT the
 // production HTTP path; the API's scope wiring and real provider remain separate.
 
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
-// Prebuilt JS compiled from packages/core/src and packages/db/src. The supplied
-// ds2-resolve-hook.mjs maps @cosmora/contracts to source for these modules; the
-// core/db packages themselves use TS parameter properties that the strip-only
-// loader cannot parse, so their published dist builds are imported here.
+// Load the same prebuilt core and database modules as the other acceptance checks.
 import {
   compileSpecialization,
   evaluateSkillResult,
@@ -347,7 +345,7 @@ const codeConstraint = memory.create(
   OWNER
 );
 const secretSource = corpus.find((m) => m.content.includes("ИСТОЧНИК-СЕКРЕТ"));
-const secretDecision = memory.create(
+memory.create(
   {
     scope: "chat",
     scope_id: CHAT_A,
@@ -536,7 +534,7 @@ section("2. Decision accepted, changed, compacted, serialized, continued", () =>
  * ------------------------------------------------------------------ */
 // We need the excluded source's message to be visible in the first place, so
 // grant chat A to the target and include project B grants.
-const settingsA = setSettings(targetA, OWNER, {
+setSettings(targetA, OWNER, {
   source_chat_ids: [CHAT_A],
   project_ids: [PROJECT_A]
 });

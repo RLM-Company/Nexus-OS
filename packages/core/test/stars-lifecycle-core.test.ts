@@ -43,7 +43,8 @@ const mission = () => {
     type: "plan",
     agents: [
       { id: "manager", role: "manager", task: "координировать", context_scopes: ["team"] },
-      { id: "alice", role: "executor", task: "извлечь", context_scopes: ["team", "alice-private"] }
+      { id: "alice", role: "executor", task: "извлечь", context_scopes: ["team", "alice-private"] },
+      { id: "other", role: "executor", task: "other confidential task", context_scopes: ["team"] }
     ],
     dependencies: {}
   });
@@ -54,10 +55,39 @@ describe("Stars lifecycle core", () => {
     const org = createStarsOrg("team", [
       node("chief", "chief", null, ["*"], ["p"]),
       node("sub", "submanager", "chief", ["research"], ["p"]),
-      node("alice", "executor", "sub", ["research"], [])
+      node("alice", "executor", "sub", ["research"], []),
+      node("alice2", "executor", "sub", ["research"], []),
+      { ...node("paused", "executor", "sub", ["research"], []), status: "paused" }
     ]);
     let state = mission();
-    state = applyStarsMissionEvent(state, { type: "fail", agent_id: "alice", reason: "PROVIDER" });
+    expect(() => buildStarsHandoff(state, org, "alice", "alice2", at)).toThrow(
+      "HANDOFF_NOT_ALLOWED"
+    );
+    state = applyStarsMissionEvent(state, {
+      type: "fail",
+      agent_id: "alice",
+      reason: "PRIVATE_ERROR"
+    });
+    for (const recipient of ["missing", "paused", "chief", "alice"]) {
+      expect(() => buildStarsHandoff(state, org, "alice", recipient, at)).toThrow(
+        "HANDOFF_NOT_ALLOWED"
+      );
+    }
+    expect(() =>
+      buildStarsHandoff(state, { ...org, team_scope: "foreign" }, "alice", "alice2", at)
+    ).toThrow("HANDOFF_NOT_ALLOWED");
+    for (const invalid of [
+      org.nodes.map((n) => (n.id === "sub" ? { ...n, status: "paused" as const } : n)),
+      org.nodes.map((n) => (n.id === "alice2" ? { ...n, manager_id: "chief" } : n)),
+      org.nodes.map((n) => (n.id === "alice2" ? { ...n, responsibility_zones: ["other"] } : n)),
+      org.nodes.map((n) =>
+        n.id === "alice2" ? { ...n, effective_from: "2028-01-01T00:00:00Z" } : n
+      )
+    ]) {
+      expect(() =>
+        buildStarsHandoff(state, { ...org, nodes: invalid }, "alice", "alice2", at)
+      ).toThrow("HANDOFF_NOT_ALLOWED");
+    }
     const packet = buildStarsHandoff(state, org, "alice", "alice2", at);
     expect(packet).toMatchObject({
       format: "kosmora.stars-handoff.v1",
@@ -67,8 +97,35 @@ describe("Stars lifecycle core", () => {
       to: "alice2"
     });
     expect(packet.unfinished[0]).toMatchObject({ task: "извлечь", reason: "executor_failed" });
-    expect(packet.context_scopes).toEqual(["team", "alice-private"]);
-    expect(packet.context_scopes).not.toContain("manager-private");
+    expect(packet.context_scopes).toEqual(["team"]);
+    expect(packet.unfinished).toHaveLength(1);
+    expect(JSON.stringify(packet)).not.toMatch(
+      /PRIVATE_ERROR|other confidential task|alice-private/
+    );
+    state = applyStarsMissionEvent(state, {
+      type: "result",
+      agent_id: "other",
+      summary: "confidential summary",
+      artifact_ref: "confidential-file"
+    });
+    state = applyStarsMissionEvent(state, {
+      type: "verify",
+      agent_id: "other",
+      verified_by: "manager",
+      verdict: "verified"
+    });
+    const withHistory = buildStarsHandoff(state, org, "alice", "alice2", at);
+    expect(withHistory.completed_results).toEqual([
+      {
+        agent_id: "other",
+        verified_by: "manager",
+        verification: "verified",
+        summary: "",
+        artifact_ref: null
+      }
+    ]);
+    expect(JSON.stringify(withHistory)).not.toContain("confidential");
+    expect(state.results[0]?.artifact_ref).toBe("confidential-file");
   });
 
   it("wakes only for relevant in-progress missions and cheap conditions", () => {

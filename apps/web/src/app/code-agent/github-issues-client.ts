@@ -44,6 +44,17 @@ export const issueMessages: Record<string, string> = {
   PROJECT_NOT_FOUND: "Выбранный проект недоступен.",
   UNAUTHORIZED: "Вход истёк. Войдите снова."
 };
+function validSummary(item: Partial<IssueSummary> | null | undefined) {
+  return (
+    !!item &&
+    Number.isSafeInteger(item.number) &&
+    (item.number ?? 0) > 0 &&
+    typeof item.title === "string" &&
+    typeof item.updated_at === "string" &&
+    (item.state === "open" || item.state === "closed")
+  );
+}
+
 export async function readGithubIssues<T>(
   project: string,
   suffix: string,
@@ -63,14 +74,39 @@ export async function readGithubIssues<T>(
       signal.aborted ? "Чтение отменено." : "Нет ответа API. Повторите чтение вручную."
     );
   });
-  const value = (await response.json()) as {
+  const value = (await response.json().catch(() => null)) as {
     repository?: string;
+    issue?: Partial<IssueDetail>;
+    items?: IssueSummary[];
+    page?: number;
+    next_page?: number | null;
     error?: { code?: string };
   } | null;
   if (!response.ok)
     throw new Error(issueMessages[value?.error?.code ?? ""] ?? "Не удалось прочитать Issues.");
-  if (!value || value.repository !== repository)
+  if (!value) throw new Error(issueMessages.GITHUB_ISSUES_UNAVAILABLE);
+  if (value.repository !== repository)
     throw new Error("Репозиторий изменился. Обновите подключение перед чтением Issues.");
+  if (suffix.startsWith("/")) {
+    const item = value.issue;
+    if (
+      !item ||
+      !validSummary(item) ||
+      item.number !== Number(suffix.slice(1)) ||
+      typeof item.body !== "string" ||
+      typeof item.body_truncated !== "boolean" ||
+      !Number.isSafeInteger(item.body_total_chars) ||
+      (item.body_total_chars ?? -1) < item.body.length
+    )
+      throw new Error(issueMessages.GITHUB_ISSUES_UNAVAILABLE);
+  } else if (
+    !Array.isArray(value.items) ||
+    !value.items.every(validSummary) ||
+    value.page !== Number(new URLSearchParams(suffix).get("page") ?? 1) ||
+    (value.next_page !== null && value.next_page !== value.page + 1)
+  ) {
+    throw new Error(issueMessages.GITHUB_ISSUES_UNAVAILABLE);
+  }
   return value as T;
 }
 /** Bounds include JSON framing and metadata, matching the server's 8,000-character Code input. */

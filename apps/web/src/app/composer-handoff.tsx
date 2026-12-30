@@ -7,6 +7,7 @@ import styles from "./composer-handoff.module.css";
 export type ComposerSources = { text: string; files: ChatAttachment[] };
 
 const copyHints = {
+  forma: "Скопировать исходник Forma-Pipe в редактор. Сборка запускается отдельно.",
   canvas: "Открыть копию в новом черновике выбранного проекта",
   agent: "Добавить в черновик агента без отправки",
   tables: "Открыть копию таблицы локально",
@@ -42,6 +43,8 @@ export function ComposerSourcePicker({
       ? [{ name: "Текст сообщения", content: sources.text }]
       : []),
     ...sources.files.filter((file) => {
+      if (target === "forma")
+        return "content" in file && !file.source_type && /\.forma$/i.test(file.name);
       if (target === "tables") return "content" in file && /\.(csv|tsv)$/i.test(file.name);
       return "content" in file || target === "agent" || target === "files" || target === "images";
     })

@@ -19,8 +19,37 @@ type OrgNode = {
   status: "active" | "paused" | "removed";
   effective_from: string;
 };
-type Org = { team_scope: string; version: number; nodes: OrgNode[]; checksum: string };
+type Org = { team_scope: string; version: number; nodes: OrgNode[]; checksum?: string };
 type Edit = { editing?: true; id: string; role: OrgNode["role"]; manager: string; zones: string };
+
+// A scoped agent view deliberately omits the owner's checksum. Malformed
+// responses must never be treated as an empty team or crash the mission.
+async function readRoster(response: Response, scope: string): Promise<Org> {
+  const org = (await response.json()) as Org;
+  const texts = (value: unknown) =>
+    Array.isArray(value) && value.every((text) => typeof text === "string");
+  if (
+    !org ||
+    org.team_scope !== scope ||
+    !Number.isSafeInteger(org.version) ||
+    (org.checksum !== undefined && typeof org.checksum !== "string") ||
+    !Array.isArray(org.nodes) ||
+    !org.nodes.every(
+      (node) =>
+        node &&
+        typeof node.id === "string" &&
+        typeof node.role === "string" &&
+        Object.hasOwn(roles, node.role) &&
+        (node.manager_id === null || typeof node.manager_id === "string") &&
+        texts(node.responsibility_zones) &&
+        texts(node.project_ids) &&
+        typeof node.effective_from === "string" &&
+        ["active", "paused", "removed"].includes(node.status)
+    )
+  )
+    throw Error("INVALID_STARS_ROSTER");
+  return org;
+}
 
 export function StarsOrgPanel({ scope }: { scope: string }) {
   const [org, setOrg] = useState<Org | null>(null);
@@ -38,7 +67,7 @@ export function StarsOrgPanel({ scope }: { scope: string }) {
     fetch(url, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok && response.status !== 404) throw new Error();
-        const value = response.ok ? ((await response.json()) as Org) : null;
+        const value = response.ok ? await readRoster(response, scope) : null;
         if (!controller.signal.aborted) {
           setOrg(value);
           setReady(true);
@@ -66,7 +95,7 @@ export function StarsOrgPanel({ scope }: { scope: string }) {
         const { error: detail } = (await response.json()) as { error?: { code?: string } };
         if (detail?.code === "STALE_VERSION") {
           const latest = await fetch(url, { cache: "no-store" });
-          if (latest.ok) setOrg((await latest.json()) as Org);
+          if (latest.ok) setOrg(await readRoster(latest, scope));
           setError("Состав изменился в другой вкладке. Сверьте его перед повтором.");
         } else {
           setError(
@@ -77,7 +106,7 @@ export function StarsOrgPanel({ scope }: { scope: string }) {
         }
         return;
       }
-      setOrg((await response.json()) as Org);
+      setOrg(await readRoster(response, scope));
       setCurrent(null);
     } catch {
       setError("Не удалось подтвердить изменение состава. Откройте миссию повторно.");
@@ -123,7 +152,10 @@ export function StarsOrgPanel({ scope }: { scope: string }) {
       {org && (
         <>
           <p>
-            Версия {org.version} · контрольная сумма {org.checksum.slice(0, 12)}
+            Версия {org.version}
+            {org.checksum
+              ? " · контрольная сумма " + org.checksum.slice(0, 12)
+              : " · только просмотр"}
           </p>
           <ul>
             {org.nodes.map((node) => (
@@ -138,7 +170,7 @@ export function StarsOrgPanel({ scope }: { scope: string }) {
                   : node.status === "removed"
                     ? " · удалён"
                     : ""}
-                {node.status !== "removed" && (
+                {org.checksum && node.status !== "removed" && (
                   <span>
                     {" "}
                     <button
@@ -188,7 +220,7 @@ export function StarsOrgPanel({ scope }: { scope: string }) {
           </ul>
         </>
       )}
-      {ready && (
+      {ready && (!org || org.checksum) && (
         <button
           type="button"
           disabled={busy}
@@ -204,7 +236,7 @@ export function StarsOrgPanel({ scope }: { scope: string }) {
           {org ? "Добавить агента" : "Создать состав"}
         </button>
       )}
-      {current && (
+      {current && (!org || org.checksum) && (
         <form className={styles.setup} onSubmit={submit}>
           <label>
             Имя или ID агента

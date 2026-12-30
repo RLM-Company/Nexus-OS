@@ -35,6 +35,7 @@ import {
   type StarsInitiativeEvidence,
   type OrganizationMeeting,
   type OrganizationMeetingTurnReport,
+  type StarsInputGrant,
   type StarsProactiveRule,
   type WorkDag,
   type StarsOrganization
@@ -526,6 +527,20 @@ export class ManagerWorkStore {
         )
         .all(projectId, ownerId, ownerId) as { state_json: string }[]
     ).map((row) => JSON.parse(row.state_json) as ManagerWork);
+  }
+
+  /** A stop can be interrupted after the graph fence but before child checkpoints. */
+  interruptedCancellations(): Array<{ id: string; owner_id: string }> {
+    return this.sqlite
+      .prepare(
+        `SELECT w.id, w.owner_id FROM manager_work w
+       JOIN work_dags d ON d.id = json_extract(w.state_json, '$.dag_binding.graph_id')
+       AND d.project_id = w.project_id AND d.owner_id = w.owner_id
+       WHERE json_extract(d.state_json, '$.mode') = 'cancelled'
+       AND json_extract(w.state_json, '$.status') IN ('queued','paused','blocked','awaiting_approval')
+       AND json_extract(w.state_json, '$.dag_binding.bound') = 1`
+      )
+      .all() as Array<{ id: string; owner_id: string }>;
   }
 
   liveWorkCount(): number {
@@ -1351,6 +1366,56 @@ export class ManagerWorkStore {
       stage.assignments.some(
         (a) => a.node_id === node.id && a.assignment_id === rule.input.assignment_id
       )
+    );
+  }
+
+  // A published file is not a new grant. Carry the original checks into
+  // downstream steps, including handoffs through an accepted Stars bundle.
+  activeStarsGrants(graph: WorkDag, roots: readonly string[]): StarsInputGrant[] | null {
+    const seen = new Set<string>();
+    const grants: StarsInputGrant[] = [];
+    let current = graph;
+    let selected = roots;
+    for (;;) {
+      if (
+        seen.has(current.id) ||
+        current.project_id !== graph.project_id ||
+        current.owner_id !== graph.owner_id
+      )
+        return null;
+      seen.add(current.id);
+      const steps = new Map(current.nodes.map((item) => [item.id, item]));
+      const pending = new Set(selected);
+      for (const id of pending) {
+        const node = steps.get(id);
+        if (!node) return null;
+        if (node.stars_input_grants) grants.push(...node.stars_input_grants);
+        for (const dependency of node.depends_on) pending.add(dependency);
+      }
+      const ref = current.stars_work_files;
+      if (!ref) break;
+      const source = this.dag.get(ref.graph_id, graph.owner_id);
+      if (!source || source.archived_at || source.mode !== "active" || !ref.files.length)
+        return null;
+      current = source;
+      selected = ref.files.map((file) => file.node_id);
+    }
+    return this.starsInputsAllowed(graph.project_id, graph.owner_id, grants) ? grants : null;
+  }
+
+  // Older queued jobs only captured direct grants. Re-read the dependency
+  // chain before model use and again inside the publication transaction.
+  workStarsInputsAllowed(work: ManagerWork): boolean {
+    const binding = work.dag_binding;
+    if (!binding) return true;
+    if (!this.starsInputsAllowed(work.project_id, work.owner_id, binding.stars_input_grants))
+      return false;
+    if (binding.organization_dispatch) return true;
+    const graph = this.dag.get(binding.graph_id, work.owner_id);
+    return (
+      !!graph &&
+      graph.project_id === work.project_id &&
+      this.activeStarsGrants(graph, [binding.node_id]) !== null
     );
   }
 
@@ -2799,9 +2864,7 @@ export class ManagerWorkStore {
         JSON.stringify(state.draft) !== JSON.stringify(files)
       )
         throw new ManagerWorkConflict("EXECUTION_NOT_PUBLISHABLE");
-      if (
-        !this.starsInputsAllowed(state.project_id, ownerId, state.dag_binding?.stars_input_grants)
-      )
+      if (!this.workStarsInputsAllowed(state))
         throw new ManagerWorkConflict("STARS_MESSAGE_ACCESS_REVOKED");
       if (!this.organizationWorkAllowed(state))
         throw new ManagerWorkConflict("ORGANIZATION_DISPATCH_REVOKED");

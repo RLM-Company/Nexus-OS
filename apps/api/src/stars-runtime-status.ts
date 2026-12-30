@@ -1,3 +1,4 @@
+import { correctionOutcome } from "./work-correction.js";
 import type { WorkDag } from "@cosmora/contracts";
 import type { StoredStarsOrg } from "@cosmora/db";
 
@@ -49,6 +50,9 @@ export function starsRuntimeStatus(
   return {
     ...base,
     version: graph.version,
+    ...(completed && (graph.archived_at || graph.mode !== "active")
+      ? { result_blocker: graph.archived_at ? "archived" : graph.mode }
+      : {}),
     ...(binding.composition_version !== undefined
       ? { composition_version: binding.composition_version }
       : {}),
@@ -60,6 +64,7 @@ export function starsRuntimeStatus(
       const instance = instances.get(node.id);
       const manager = assignment?.manager_node_id;
       const attempt = node.attempts.at(-1);
+      const correction = correctionOutcome(node);
       return {
         id: node.id,
         title: node.title,
@@ -91,6 +96,7 @@ export function starsRuntimeStatus(
               ...(attempt.repair ? { repair: attempt.repair } : {})
             }
           : null,
+        ...(correction ? { correction } : {}),
         review: node.result?.review ?? null,
         sources: node.result?.sources ?? [],
         files: node.artifacts

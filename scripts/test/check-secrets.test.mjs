@@ -1,3 +1,5 @@
+import process from "node:process";
+import { URL } from "node:url";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -49,6 +51,18 @@ test("new non-ignored source containing a key fails without printing the key", (
     assert.ok(!result.stderr.includes(fixtureKey));
   }));
 
+test("a PEM header in a test file still blocks delivery without printing the header", () =>
+  repository(({ directory, git, scan }) => {
+    const header = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+    writeFileSync(join(directory, "fixture.test.ts"), JSON.stringify(header));
+    git("add", "fixture.test.ts");
+    writeFileSync(join(directory, "fixture.test.ts"), "export {};");
+    const result = scan();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /fixture\.test\.ts \(staged\): private key/);
+    assert.ok(!result.stderr.includes(header));
+  }));
+
 test("force-adding an ignored environment file still fails", () =>
   repository(({ directory, git, scan }) => {
     writeFileSync(join(directory, ".env"), `MODEL_API_KEY=${fixtureKey}\n`);
@@ -57,6 +71,29 @@ test("force-adding an ignored environment file still fails", () =>
     assert.equal(result.status, 1);
     assert.match(result.stderr, /configured model credential/);
     assert.ok(!result.stderr.includes(fixtureKey));
+  }));
+
+test("scan Python sources and block staged private search settings without logging either value", () =>
+  repository(({ directory, git, scan }) => {
+    mkdirSync(join(directory, "private"));
+    const secret = "1".repeat(64);
+    writeFileSync(
+      join(directory, "private", "search-settings.yml"),
+      `server:\n  secret_key: "${secret}"\n`
+    );
+    assert.equal(scan().status, 0);
+    git("add", "-f", "private/search-settings.yml");
+    writeFileSync(join(directory, "init-search.py"), `credential = "${fixtureKey}"`);
+    const result = scan();
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /private\/search-settings\.yml \(staged\): private search settings/
+    );
+    assert.match(result.stderr, /init-search\.py: OpenAI-style key/);
+    for (const value of [secret, fixtureKey]) {
+      assert.ok(!(result.stdout + result.stderr).includes(value));
+    }
   }));
 
 test("a clean working copy cannot hide a credential already staged for commit", () =>

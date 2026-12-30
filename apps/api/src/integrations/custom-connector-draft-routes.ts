@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
-import { compileCustomConnectorDraft } from "./custom-connector-draft.js";
+import { previewCustomConnectorDraft } from "./custom-connector-draft.js";
 
 /** Preview only: no registry mutation, credential storage, network or execution. */
 export function registerCustomConnectorDraftRoutes(
@@ -41,7 +41,7 @@ export function registerCustomConnectorDraftRoutes(
       )
         return reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
       try {
-        return compileCustomConnectorDraft({
+        return previewCustomConnectorDraft({
           connectorId: request.body.connector_id,
           baseUrl: request.body.base_url,
           document: request.body.document

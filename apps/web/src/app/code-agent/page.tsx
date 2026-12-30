@@ -17,14 +17,15 @@ import { GithubRunMonitor } from "./github-run-monitor";
 import { TerminalOutput } from "../ui/terminal-output";
 import { CodePatchEditor } from "./patch-editor";
 import { codePatchMessages, type CodePatchPreview } from "./patch-client";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import styles from "./code-agent.module.css";
 import { codeAgentUnifiedDiff } from "./unified-diff";
 import { CodeRepositoryContext } from "./repository-context";
 import { GithubIssuesPicker } from "./github-issues-picker";
 import { GithubIssueContextEditor } from "./github-issue-context-editor";
 import { issueInputSize, type IssueContext } from "./github-issues-client";
-import { readSessionDrafts, writeSessionDrafts, type LocalCodeDraft } from "./session-drafts";
+import { draftKey, editorIdentity, type LocalCodeDraft } from "./session-drafts";
+import { useEditorDrafts } from "./use-editor-drafts";
 
 type FileChange = { path: string; before: string | null; content: string };
 type CheckAttempt = {
@@ -44,7 +45,11 @@ type CheckAttempt = {
   truncated: boolean;
   journal: Array<{ event: string; detail: string }>;
 };
+type EditorAction = "update" | "replace" | "review" | "reconcile";
+
 type Run = {
+  project_id?: string;
+  editor_scope?: string;
   id: string;
   version?: number;
   status: string;
@@ -96,6 +101,7 @@ type Run = {
     pr_url?: string | null;
     published_sha?: string | null;
     plan: {
+      base_sha?: string;
       review_hash: string;
       branch: string;
       title: string;
@@ -224,6 +230,11 @@ function rememberRun(project: string, run?: string) {
 function publicationKey(project: string, run: string) {
   return `kosmora-code-publish:${project}:${run}`;
 }
+function rejectedApproval(value: Run, error: string): Run {
+  const revoked = { ...value, error };
+  delete revoked.publication_token;
+  return revoked;
+}
 function failureMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : "Операция не завершена.";
 }
@@ -302,21 +313,27 @@ export default function CodeAgentPage() {
   const [checkType, setCheckType] = useState("syntax");
   const [autoCheck, setAutoCheck] = useState(false);
   const [proofDirty, updateProofDirty] = useState(false);
-  const [patchTextDirty, updatePatchTextDirty] = useState(false);
-  const editorDirty = useRef({ files: false, patch: false });
-  const sessionDrafts = useRef<Map<string, LocalCodeDraft>>(new Map());
-  const draftsLoaded = useRef(false);
-  if (typeof window !== "undefined" && !draftsLoaded.current) {
-    sessionDrafts.current = readSessionDrafts();
-    draftsLoaded.current = true;
-  }
+  const [patchDraft, updatePatchDraft] = useState<string | null>(null);
+  const patchTextDirty = patchDraft !== null;
+  const localOmissions = edits.some(
+    (file) =>
+      !file.selected &&
+      file.content !== run?.proposal?.find((item) => item.path === file.path)?.content
+  );
+  const editorDirty = useRef({ files: false, patch: false, omitted: false });
+  const activeKey = useRef<string | null>(null);
+  const { drafts, remember, unavailable: storageUnavailable } = useEditorDrafts();
+  const currentKey = run ? draftKey(project, run) : null;
   const draftBasis = useRef<Pick<LocalCodeDraft, "identity" | "reviewHash"> | null>(null);
   const [restoredDiff, setRestoredDiff] = useState<string>();
-  const patchDraft = useRef<string | null>(null);
+
   const [editorConflict, updateEditorConflict] = useState(false);
+  const [serverVersion, setServerVersion] = useState<Run | null>(null);
   const observedEditorConflict = useRef(false);
   const [editorRevision, setEditorRevision] = useState(0);
-  const confirmDiscard = useCodeEditorNavigationGuard(proofDirty || patchTextDirty);
+  const confirmDiscard = useCodeEditorNavigationGuard(
+    proofDirty || patchTextDirty || localOmissions
+  );
   const invalidation = useRef<Promise<void> | null>(null);
   const editingInvalidated = useRef(false);
   const editorReviewHash = useRef<string | null>(null);
@@ -339,55 +356,108 @@ export default function CodeAgentPage() {
     editorDirty.current.files = dirty;
     updateProofDirty(dirty);
   }
-  function setPatchTextDirty(dirty: boolean) {
-    editorDirty.current.patch = dirty;
-    updatePatchTextDirty(dirty);
+  function setPatchDraft(text: string | null) {
+    editorDirty.current.patch = text !== null;
+    updatePatchDraft(text);
   }
 
   function setEditorConflict(conflicted: boolean) {
     observedEditorConflict.current = conflicted;
     updateEditorConflict(conflicted);
+    if (!conflicted) setServerVersion(null);
   }
 
-  function rememberDraft() {
-    if (!activeRun.current) return;
-    const key = project + ":" + activeRun.current;
-    sessionDrafts.current.delete(key);
-    if (!editorDirty.current.files && !editorDirty.current.patch) {
-      writeSessionDrafts(sessionDrafts.current);
+  useLayoutEffect(() => {
+    editorDirty.current.omitted = localOmissions;
+    if (!run?.proposal?.length || run.id !== activeRun.current || currentKey !== activeKey.current)
       return;
-    }
-    sessionDrafts.current.set(key, {
-      identity: draftBasis.current?.identity ?? proposalIdentity.current,
-      reviewHash: draftBasis.current ? draftBasis.current.reviewHash : editorReviewHash.current,
-      edits,
-      diff: patchDraft.current,
-      filesDirty: editorDirty.current.files
-    });
-    writeSessionDrafts(sessionDrafts.current);
-  }
+    remember(
+      currentKey,
+      proofDirty || localOmissions || patchDraft !== null
+        ? {
+            identity: draftBasis.current?.identity ?? proposalIdentity.current,
+            reviewHash: draftBasis.current
+              ? draftBasis.current.reviewHash
+              : editorReviewHash.current,
+            edits,
+            diff: patchDraft,
+            filesDirty: proofDirty
+          }
+        : null
+    );
+  }, [currentKey, edits, localOmissions, patchDraft, proofDirty, remember, run]);
 
-  function accept(
-    value: Run,
-    restore = false,
-    sequence = ++snapshotSequence.current,
-    saved?: LocalCodeDraft
-  ): boolean {
+  function accept(value: Run, sequence: number, mode: EditorAction | "load" = "update"): boolean {
+    const restore = mode === "load" || mode === "replace";
+    const key = draftKey(project, value);
+    if (
+      (value.project_id !== undefined && value.project_id !== project) ||
+      (value.id === activeRun.current && activeKey.current !== key)
+    ) {
+      // A stale tab must not copy its editor or approvals to another account.
+      epoch.current++;
+      activeRun.current = null;
+      activeKey.current = null;
+      acceptedSnapshot.current = null;
+      setRun(null);
+      setRuns([]);
+      setEdits([]);
+      setServerVersion(null);
+      setProofDirty(false);
+      setPatchDraft(null);
+      setRestoredDiff(undefined);
+      setCheckApproved(false);
+      setPublishApproved(false);
+      setUnknownPublish(false);
+      clearTaskInput();
+      setError("Доступ к задаче изменился. Обновите страницу для проверки проекта и репозитория.");
+      return false;
+    }
     if (!acceptsCodeSnapshot(acceptedSnapshot.current, value, sequence)) return false;
     acceptedSnapshot.current = {
       id: value.id,
       version: value.version ?? null,
       sequence: Math.max(sequence, acceptedSnapshot.current?.sequence ?? 0)
     };
-    const identity = `${value.id}:${value.proposal_hash ?? ""}`;
+    const identity = editorIdentity(value);
+    // A worker can temporarily omit the proposal. Restore when it is available again.
+    const saved =
+      (mode === "load" || (mode === "update" && !run?.proposal?.length)) &&
+      key &&
+      value.proposal?.length
+        ? drafts.get(key)
+        : undefined;
+    const reviewHash = value.draft?.plan.review_hash ?? null;
+    if (mode === "review") {
+      if (
+        value.id !== activeRun.current ||
+        identity !== proposalIdentity.current ||
+        currentKey !== key ||
+        !reviewHash ||
+        !value.draft ||
+        value.draft.plan.files.length !== selected.length ||
+        !selected.every((edit) =>
+          value.draft?.plan.files.some(
+            (file) => file.path === edit.path && file.content === edit.content
+          )
+        )
+      ) {
+        throw new Error("Сервер не подтвердил выбранные изменения. Черновик оставлен в редакторе.");
+      }
+      editingInvalidated.current = false;
+      editorReviewHash.current = reviewHash;
+      draftBasis.current = null;
+      setProofDirty(false);
+    }
     if (
       !restore &&
       activeRun.current === value.id &&
-      proposalIdentity.current !== identity &&
-      (editorDirty.current.files || editorDirty.current.patch)
+      (proposalIdentity.current !== identity || editorReviewHash.current !== reviewHash) &&
+      (editorDirty.current.files || editorDirty.current.patch || editorDirty.current.omitted)
     ) {
       // Keep the observed version watermark so even explicit reload cannot rewind it.
       setEditorConflict(true);
+      setServerVersion(value);
       setCheckApproved(false);
       setPublishApproved(false);
       throw new Error(
@@ -396,17 +466,23 @@ export default function CodeAgentPage() {
     }
     setRun(value);
     activeRun.current = value.id;
+    activeKey.current = key;
     setRuns((current) => [value, ...current.filter((item) => item.id !== value.id)]);
-    const approvalVersion = `${value.id}:${value.draft?.plan.review_hash ?? ""}:${value.publication_token ?? ""}`;
+    const approvalVersion = JSON.stringify([identity, reviewHash, value.publication_token]);
     if (approvalIdentity.current !== approvalVersion) {
       approvalIdentity.current = approvalVersion;
       setCheckApproved(false);
       setPublishApproved(false);
     }
-    if (restore || proposalIdentity.current !== identity) {
+    if (
+      restore ||
+      saved ||
+      proposalIdentity.current !== identity ||
+      editorReviewHash.current !== reviewHash
+    ) {
       if (restore && value.check?.check_type) setCheckType(value.check.check_type);
       setEditorConflict(false);
-      if (restore) setEditorRevision((version) => version + 1);
+      setEditorRevision((version) => version + 1);
       editingInvalidated.current = false;
       editorReviewHash.current = value.draft?.plan.review_hash ?? null;
       draftBasis.current = saved
@@ -414,9 +490,8 @@ export default function CodeAgentPage() {
         : null;
       invalidation.current = null;
       setProofDirty(saved?.filesDirty ?? false);
-      patchDraft.current = saved?.diff ?? null;
+      setPatchDraft(saved?.diff ?? null);
       setRestoredDiff(saved?.diff ?? undefined);
-      setPatchTextDirty(patchDraft.current !== null);
       proposalIdentity.current = identity;
       const selected = value.draft?.plan.files;
       setEdits(
@@ -430,8 +505,20 @@ export default function CodeAgentPage() {
       setCheckApproved(false);
       setPublishApproved(false);
       setUnknownPublish(storedUncertainty(project, value.id));
-      if (saved && (saved.identity !== identity || saved.reviewHash !== editorReviewHash.current))
+      if (
+        saved &&
+        (saved.identity !== identity ||
+          saved.reviewHash !== reviewHash ||
+          saved.edits.length !== value.proposal?.length ||
+          saved.edits.some(
+            (file, i) =>
+              file.path !== value.proposal?.[i]?.path || file.before !== value.proposal?.[i]?.before
+          ) ||
+          !["proposed", "review", "checked", "failed"].includes(value.status))
+      ) {
         setEditorConflict(true);
+        setServerVersion(value);
+      }
     }
     if (value.status === "published" || value.error === "GITHUB_BASE_CHANGED") {
       markPublication(project, value.id, false);
@@ -476,6 +563,7 @@ export default function CodeAgentPage() {
   useEffect(() => {
     const requestEpoch = ++epoch.current;
     activeRun.current = null;
+    activeKey.current = null;
     acceptedSnapshot.current = null;
     setEditorConflict(false);
     proposalIdentity.current = "";
@@ -483,6 +571,10 @@ export default function CodeAgentPage() {
     setRun(null);
     setRuns([]);
     setEdits([]);
+    setProofDirty(false);
+    setPatchDraft(null);
+    setRestoredDiff(undefined);
+    draftBasis.current = null;
     setUnknownPublish(false);
     setCheckApproved(false);
     setPublishApproved(false);
@@ -498,7 +590,7 @@ export default function CodeAgentPage() {
         if (epoch.current !== requestEpoch) return;
         if (wanted && (!desired || desired.id !== wanted))
           throw new Error("Ответ не подтверждает запрошенную задачу. Другая задача не открыта.");
-        if (desired) accept(desired, true, sequence);
+        if (desired) accept(desired, sequence, "load");
         linkedRun.current = null;
       })
       .catch((reason: unknown) => {
@@ -518,7 +610,7 @@ export default function CodeAgentPage() {
       void readRun(root, id)
         .then((value) => {
           if (alive && epoch.current === requestEpoch && activeRun.current === id)
-            accept(value, false, sequence);
+            accept(value, sequence);
         })
         .catch((reason: unknown) => {
           if (alive && epoch.current === requestEpoch && activeRun.current === id)
@@ -574,6 +666,7 @@ export default function CodeAgentPage() {
         result.project
       ]);
       clearTaskInput();
+      remember(currentKey, null);
       setProject(result.project.id);
       rememberRun(result.project.id);
       projectAttempt.current = null;
@@ -585,7 +678,8 @@ export default function CodeAgentPage() {
     }
   }
 
-  async function action(operation: () => Promise<Run>, reconcile = false, replacesEditor = false) {
+  async function action(operation: () => Promise<Run>, mode: EditorAction = "update") {
+    const replacesEditor = mode === "replace";
     if (requestBusy.current || (replacesEditor && !confirmDiscard())) return;
     if (replacesEditor) {
       epoch.current++;
@@ -599,16 +693,16 @@ export default function CodeAgentPage() {
     try {
       const value = await operation();
       if (epoch.current !== actionEpoch) return;
-      if (!accept(value, replacesEditor, sequence)) {
+      if (!accept(value, sequence, mode)) {
+        if (epoch.current !== actionEpoch) return;
         setError("Получено устаревшее состояние задачи. Показана последняя принятая версия.");
         return;
       }
       if (replacesEditor) {
-        sessionDrafts.current.delete(project + ":" + value.id);
-        writeSessionDrafts(sessionDrafts.current);
+        remember(currentKey, null);
         rememberRun(project, value.id);
       }
-      if (reconcile && !["uncertain", "publishing"].includes(value.status)) {
+      if (mode === "reconcile" && !["uncertain", "publishing"].includes(value.status)) {
         markPublication(project, value.id, false);
         setUnknownPublish(false);
       }
@@ -639,7 +733,7 @@ export default function CodeAgentPage() {
       const recovered = await api<Run>(`${root}/${encodeURIComponent(id)}/reconcile`, {});
       if (recovered.id !== id) throw new Error("Ответ сверки не подтверждает выбранную задачу.");
       return recovered;
-    }, true);
+    }, "reconcile");
   }, [project, run?.id, run?.status, run?.publication_token, busy, editorConflict]);
 
   const selected = edits.filter((file) => file.selected);
@@ -654,7 +748,13 @@ export default function CodeAgentPage() {
     selected.every((file) =>
       review.files.some((item) => item.path === file.path && item.content === file.content)
     );
+  const baseChanged =
+    run?.error === "GITHUB_BASE_CHANGED" ||
+    (!!review?.base_sha && review.base_sha !== run?.base_sha) ||
+    (!!run?.expected_base_sha && !!run.base_sha && run.expected_base_sha !== run.base_sha);
   const checkingPassed =
+    !editorConflict &&
+    !baseChanged &&
     !proofDirty &&
     !patchTextDirty &&
     run?.status === "checked" &&
@@ -665,6 +765,7 @@ export default function CodeAgentPage() {
     run.check.review_hash === review?.review_hash &&
     matchesReview;
   const editable =
+    !baseChanged &&
     !!run &&
     ["proposed", "review", "checked", "failed"].includes(run.status) &&
     !unknownPublish &&
@@ -687,8 +788,7 @@ export default function CodeAgentPage() {
       expected_review_hash: editorReviewHash.current
     })
       .then((value) => {
-        if (epoch.current === requestEpoch && activeRun.current === id)
-          accept(value, false, sequence);
+        if (epoch.current === requestEpoch && activeRun.current === id) accept(value, sequence);
       })
       .catch((e: unknown) => {
         if (epoch.current === requestEpoch && activeRun.current === id) {
@@ -704,8 +804,7 @@ export default function CodeAgentPage() {
     return pending;
   }
   function applyPreview(preview: CodePatchPreview) {
-    patchDraft.current = null;
-    setPatchTextDirty(false);
+    setPatchDraft(null);
     setEdits((current) =>
       current.map((file) => {
         const changed = preview.files.find((f) => f.path === file.path);
@@ -727,6 +826,7 @@ export default function CodeAgentPage() {
 
   function selectCodeProject(id: string) {
     if (busy || id === project || !confirmProjectChange()) return;
+    remember(currentKey, null);
     epoch.current++;
     linkedRun.current = null;
     clearTaskInput();
@@ -745,9 +845,7 @@ export default function CodeAgentPage() {
     try {
       const current = await readRun(root, id);
       if (epoch.current !== requestEpoch) return;
-      rememberDraft();
-      const saved = sessionDrafts.current.get(project + ":" + id);
-      if (!accept(current, true, sequence, saved)) return;
+      if (!accept(current, sequence, "load")) return;
       linkedRun.current = null;
       rememberRun(project, id);
       setMobileOpen(false);
@@ -1126,38 +1224,34 @@ export default function CodeAgentPage() {
                   !issueReady
                 }
                 onClick={() =>
-                  void action(
-                    async () => {
-                      const input = {
-                        task: task.trim(),
-                        ...(issueContext ? { issue_context: issueContext } : {}),
-                        base_branch: branch.trim(),
-                        ...(autoCheck ? { auto_check: { check: checkType, approve: true } } : {}),
-                        ...(sourceSha ? { expected_base_sha: sourceSha } : {}),
-                        ...(sourcePaths.length ? { files: sourcePaths } : {})
-                      };
-                      const signature = JSON.stringify([project, input]);
-                      if (createAttempt.current?.signature !== signature)
-                        createAttempt.current = { signature, id: crypto.randomUUID() };
-                      taskInputEdited.current = false;
-                      const id = createAttempt.current.id;
-                      let value: Run;
+                  void action(async () => {
+                    const input = {
+                      task: task.trim(),
+                      ...(issueContext ? { issue_context: issueContext } : {}),
+                      base_branch: branch.trim(),
+                      ...(autoCheck ? { auto_check: { check: checkType, approve: true } } : {}),
+                      ...(sourceSha ? { expected_base_sha: sourceSha } : {}),
+                      ...(sourcePaths.length ? { files: sourcePaths } : {})
+                    };
+                    const signature = JSON.stringify([project, input]);
+                    if (createAttempt.current?.signature !== signature)
+                      createAttempt.current = { signature, id: crypto.randomUUID() };
+                    taskInputEdited.current = false;
+                    const id = createAttempt.current.id;
+                    let value: Run;
+                    try {
+                      value = await api<Run>(root, { ...input, client_request_id: id });
+                    } catch (cause) {
                       try {
-                        value = await api<Run>(root, { ...input, client_request_id: id });
-                      } catch (cause) {
-                        try {
-                          value = await api<Run>(root + "/by-request/" + encodeURIComponent(id));
-                        } catch {
-                          taskInputEdited.current = true;
-                          throw cause;
-                        }
+                        value = await api<Run>(root + "/by-request/" + encodeURIComponent(id));
+                      } catch {
+                        taskInputEdited.current = true;
+                        throw cause;
                       }
-                      createAttempt.current = null;
-                      return value;
-                    },
-                    false,
-                    true
-                  )
+                    }
+                    createAttempt.current = null;
+                    return value;
+                  }, "replace")
                 }
               >
                 {autoCheck ? "Предложить и проверить исправление" : "Предложить исправление"}
@@ -1200,9 +1294,12 @@ export default function CodeAgentPage() {
                     </button>
                     <button
                       disabled={
-                        busy || unknownPublish || !run.proposal || (!editable && !editorConflict)
+                        busy ||
+                        unknownPublish ||
+                        !run.proposal ||
+                        (!editable && !editorConflict && !baseChanged)
                       }
-                      onClick={() => void action(() => readRun(root, run.id), false, true)}
+                      onClick={() => void action(() => readRun(root, run.id), "replace")}
                     >
                       Загрузить сохранённые правки
                     </button>
@@ -1366,6 +1463,9 @@ export default function CodeAgentPage() {
                         " Общий бюджет владельца пока не подключён."}
                     </p>
                   )}
+                  {baseChanged && run.error !== "GITHUB_BASE_CHANGED" && (
+                    <p role="alert">{errors.GITHUB_BASE_CHANGED}</p>
+                  )}
                   {run.error && (
                     <p role="alert">
                       {errors[run.error] ?? run.error}
@@ -1479,20 +1579,53 @@ export default function CodeAgentPage() {
                     {patchTextDirty && (
                       <p role="status">
                         Текст diff ещё не перенесён в выбранные изменения. Проверьте применимость
-                        или отмените правки diff; сохранение выбранных файлов не сохраняет этот
-                        черновик.
+                        или отмените правки diff. При сохранении выбранных файлов этот черновик
+                        останется в редакторе.
                       </p>
                     )}
-                    {proofDirty && (
-                      <p role="status">
-                        Правки ещё не сохранены. Черновик доступен при переключении задач на этой
-                        странице.
+                    {editorConflict ? (
+                      <div className={styles.notice} role="status">
+                        <strong>Есть другая версия правок</strong>
+                        <p>
+                          Ваш черновик открыт только для чтения. Скопируйте нужные изменения, затем
+                          нажмите «Загрузить сохранённые правки» и заново проверьте результат.
+                        </p>
+                        {serverVersion && (
+                          <details>
+                            <summary>Сравнить с сохранённой версией</summary>
+                            <p>
+                              Основа на сервере · <code>{serverVersion.base_sha}</code>
+                            </p>
+                            {(serverVersion.draft?.plan.files ?? serverVersion.proposal ?? []).map(
+                              (file) => (
+                                <div key={file.path}>
+                                  <code>{file.path}</code>
+                                  <pre>{file.content}</pre>
+                                </div>
+                              )
+                            )}
+                          </details>
+                        )}
+                      </div>
+                    ) : (
+                      (proofDirty || localOmissions || patchTextDirty) && (
+                        <p role="status">
+                          {proofDirty
+                            ? "Правки ещё не сохранены. "
+                            : localOmissions &&
+                              "Правки невыбранных файлов остались только в этой вкладке. "}
+                          {storageUnavailable || !currentKey
+                            ? "Восстановление после перезагрузки недоступно. Скопируйте правки перед выходом."
+                            : "Черновик доступен после перезагрузки этой вкладки."}
+                        </p>
+                      )
+                    )}
+                    {!editorConflict && !baseChanged && (
+                      <p className={styles.muted}>
+                        Снимите выбор с ненужных файлов. Можно изменить итоговый текст, чтобы
+                        принять отдельные изменения. Затем сохраните просмотр.
                       </p>
                     )}
-                    <p className={styles.muted}>
-                      Снимите выбор с ненужных файлов. Можно изменить итоговый текст, чтобы принять
-                      отдельные изменения. Затем сохраните просмотр.
-                    </p>
                     {run.proposal_diff && run.proposal_snapshot_digest && run.proposal_hash && (
                       <CodePatchEditor
                         key={`${run.id}:${run.proposal_hash}:${editorRevision}`}
@@ -1503,16 +1636,14 @@ export default function CodeAgentPage() {
                         proposalHash={run.proposal_hash}
                         initialDiff={run.proposal_diff}
                         draftDiff={restoredDiff}
+                        readOnly={editorConflict || baseChanged}
                         disabled={!editable}
                         isCurrent={() =>
                           activeRun.current === run.id &&
-                          proposalIdentity.current === `${run.id}:${run.proposal_hash ?? ""}` &&
+                          proposalIdentity.current === editorIdentity(run) &&
                           !observedEditorConflict.current
                         }
-                        onDraftChange={(draft) => {
-                          patchDraft.current = draft;
-                          setPatchTextDirty(draft !== null);
-                        }}
+                        onDraftChange={setPatchDraft}
                         onDirty={invalidateProof}
                         onApply={applyPreview}
                       />
@@ -1539,7 +1670,10 @@ export default function CodeAgentPage() {
                               rows={Math.min(18, Math.max(4, file.content.split("\n").length))}
                               spellCheck={false}
                               value={file.content}
-                              disabled={!editable || !file.selected}
+                              readOnly={editorConflict || baseChanged}
+                              disabled={
+                                !editorConflict && !baseChanged && (!editable || !file.selected)
+                              }
                               onChange={(event) => edit(index, { content: event.target.value })}
                             />
                           </label>
@@ -1576,20 +1710,12 @@ export default function CodeAgentPage() {
                       onClick={() =>
                         void action(async () => {
                           if (invalidation.current) await invalidation.current;
-                          const reviewed = await api<Run>(
-                            `${root}/${encodeURIComponent(run.id)}/review`,
-                            {
-                              proposal_hash: run.proposal_hash,
-                              expected_review_hash: editorReviewHash.current,
-                              files: selected.map(({ path, content }) => ({ path, content }))
-                            }
-                          );
-                          editingInvalidated.current = false;
-                          editorReviewHash.current = reviewed.draft?.plan.review_hash ?? null;
-                          draftBasis.current = null;
-                          setProofDirty(false);
-                          return reviewed;
-                        })
+                          return api<Run>(`${root}/${encodeURIComponent(run.id)}/review`, {
+                            proposal_hash: run.proposal_hash,
+                            expected_review_hash: editorReviewHash.current,
+                            files: selected.map(({ path, content }) => ({ path, content }))
+                          });
+                        }, "review")
                       }
                     >
                       Сохранить выбранные изменения
@@ -1696,13 +1822,19 @@ export default function CodeAgentPage() {
                       <input
                         type="checkbox"
                         checked={checkApproved}
-                        disabled={!editable || !matchesReview}
+                        disabled={!editable || !matchesReview || proofDirty || patchTextDirty}
                         onChange={(event) => setCheckApproved(event.target.checked)}
                       />
                       Разрешаю запуск выбранной проверки для этих изменений
                     </label>
                     <button
-                      disabled={!editable || !matchesReview || !checkApproved}
+                      disabled={
+                        !editable ||
+                        !matchesReview ||
+                        !checkApproved ||
+                        proofDirty ||
+                        patchTextDirty
+                      }
                       onClick={() =>
                         void action(() =>
                           api<Run>(`${root}/${encodeURIComponent(run.id)}/check`, {
@@ -1844,6 +1976,12 @@ export default function CodeAgentPage() {
                                 markPublication(project, run.id, false);
                                 setUnknownPublish(false);
                                 setPublishApproved(false);
+                                // The refresh below may fail too. Never retain a rejected approval.
+                                setRun((current) =>
+                                  current?.id === run.id
+                                    ? rejectedApproval(current, reason.code)
+                                    : current
+                                );
                               }
                               const saved = await api<Run>(
                                 `${root}/${encodeURIComponent(run.id)}`
@@ -1855,6 +1993,11 @@ export default function CodeAgentPage() {
                               )
                                 return saved;
                             }
+                            if (
+                              reason instanceof ApiFailure &&
+                              reason.code === "GITHUB_BASE_CHANGED"
+                            )
+                              return rejectedApproval(run, reason.code);
                             throw reason;
                           })
                         );
@@ -1874,6 +2017,10 @@ export default function CodeAgentPage() {
                             run.publication.stage
                           ) &&
                           run.publication_token &&
+                          !editorConflict &&
+                          !baseChanged &&
+                          !proofDirty &&
+                          !patchTextDirty &&
                           run.check?.check_type === checkType && (
                             <button
                               disabled={busy}
@@ -1886,7 +2033,7 @@ export default function CodeAgentPage() {
                                       check: checkType,
                                       approve: true
                                     }),
-                                  true
+                                  "reconcile"
                                 )
                               }
                             >
@@ -1898,7 +2045,7 @@ export default function CodeAgentPage() {
                           onClick={() =>
                             void action(
                               () => api<Run>(`${root}/${encodeURIComponent(run.id)}/reconcile`, {}),
-                              true
+                              "reconcile"
                             )
                           }
                         >

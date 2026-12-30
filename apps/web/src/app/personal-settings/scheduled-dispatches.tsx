@@ -29,6 +29,7 @@ type Dispatch = {
 type Occurrence = {
   id: string;
   schedule_id: string;
+  mission_id?: string;
   due_at: string;
   state: "pending" | "dispatched" | "reminded" | "failed";
   error_code: string | null;
@@ -150,8 +151,15 @@ export function ScheduledDispatches() {
         (!/^[1-9][0-9]{0,15}$/.test(githubRun) || !/^[a-f0-9]{40}$/.test(githubSha) || !until)
       )
         throw Error("Укажите run ID, полный SHA и срок наблюдения.");
+      if (kind === "team_task" && until && new Date(until).getTime() <= new Date(due).getTime())
+        throw Error("Укажите окончание после первого срабатывания.");
       const body = {
-        client_request_id: crypto.randomUUID(),
+        ...(kind === "team_task"
+          ? {
+              time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              ...(until ? { until_at: new Date(until).toISOString() } : {})
+            }
+          : {}),
         kind,
         mode: automaticMode && (repeatInterval || watchCI) ? "once" : mode,
         ...(automaticMode
@@ -173,7 +181,11 @@ export function ScheduledDispatches() {
             : { chat_id: target }
           : { project_id: target })
       };
-      await api("", { method: "POST", body: JSON.stringify(body) });
+      const key = JSON.stringify(body);
+      const client_request_id = requests.current.get(key) ?? crypto.randomUUID();
+      requests.current.set(key, client_request_id);
+      await api("", { method: "POST", body: JSON.stringify({ ...body, client_request_id }) });
+      requests.current.delete(key);
       setText("");
       setNotice("Добавлено в расписание.");
     });
@@ -289,6 +301,12 @@ export function ScheduledDispatches() {
               </label>
             )}
           </>
+        )}
+        {kind === "team_task" && (
+          <label>
+            Завершить расписание (необязательно)
+            <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />
+          </label>
         )}
         <label>
           Повтор
@@ -429,12 +447,32 @@ export function ScheduledDispatches() {
                     dateStyle: "medium",
                     timeStyle: "short"
                   })}{" "}
-                  · {OCCURRENCE_LABEL[entry.state]}
+                  ·{" "}
+                  {entry.mission_id
+                    ? "Миссия Stars подготовлена"
+                    : entry.state === "dispatched" &&
+                        items.some(
+                          (item) => item.id === entry.schedule_id && item.kind === "team_task"
+                        )
+                      ? "Миссия Stars недоступна"
+                      : OCCURRENCE_LABEL[entry.state]}
                   {entry.run_status
                     ? " · " + (RUN_LABEL[entry.run_status] ?? entry.run_status)
                     : ""}
                 </small>
-                {entry.error_code && <small>{entry.error_code}</small>}
+                {entry.mission_id &&
+                  !items.some((item) => item.mission_id === entry.mission_id) && (
+                    <a href={"/stars?mission=" + encodeURIComponent(entry.mission_id)}>
+                      Открыть миссию Stars
+                    </a>
+                  )}
+                {entry.error_code && (
+                  <small>
+                    {entry.error_code === "SCHEDULE_EXPIRED"
+                      ? "Срок расписания истёк. Миссия не создавалась."
+                      : entry.error_code}
+                  </small>
+                )}
                 {entry.mail_state && (
                   <small>
                     Почта:{" "}

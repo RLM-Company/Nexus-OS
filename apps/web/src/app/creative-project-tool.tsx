@@ -95,7 +95,12 @@ export function CreativeProjectTool({
           />
         )}
       {projectId && tool === "forma" && (
-        <FormaWorkbench key={projectId} scope={"games:" + projectId} />
+        <FormaWorkbench
+          key={projectId}
+          scope={"games:" + projectId}
+          onDirtyChange={setDirty}
+          {...(source ? { composerSources: source } : {})}
+        />
       )}
       {tool === "documents" && (
         <>

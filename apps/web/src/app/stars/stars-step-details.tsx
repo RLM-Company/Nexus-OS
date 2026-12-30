@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { WorkDag } from "@cosmora/contracts";
+import { useProposalInbox } from "../custom-integrations/[projectId]/proposal-inbox";
 
 export function StarsStepDetails({
   project,
@@ -46,6 +47,24 @@ export function StarsStepDetails({
     return () => controller.abort();
   }, [project, graph, nodeId, version, retry]);
 
+  const node =
+    plan?.project_id === project && plan.id === graph && plan.version >= version
+      ? plan.nodes.find((entry) => entry.id === nodeId)
+      : undefined;
+  const attempt = node?.attempts.at(-1);
+  // The plan read can be ahead of the map while mission polling catches up.
+  const workId =
+    plan?.version === version &&
+    node?.status === "completed" &&
+    node.result?.review?.verdict === "PASS"
+      ? attempt?.work_id
+      : undefined;
+  const proposalCards = useProposalInbox(
+    project,
+    "stars",
+    workId ? JSON.stringify([graph, version, nodeId, workId]) : null
+  );
+
   if (error)
     return (
       <>
@@ -55,10 +74,7 @@ export function StarsStepDetails({
         </button>
       </>
     );
-  if (!plan || plan.version < version) return null;
-  const node = plan.nodes.find((entry) => entry.id === nodeId);
-  if (!node) return null;
-  const attempt = node.attempts.at(-1);
+  if (!plan || !node) return null;
   const sources = new Map(
     plan.nodes.flatMap((source) =>
       source.artifacts
@@ -81,6 +97,7 @@ export function StarsStepDetails({
           Проверка · {node.result.review.verdict} · {node.result.review.reason}
         </p>
       )}
+      {proposalCards(workId)}
       {attempt && Number.isFinite(Date.parse(attempt.started_at)) && (
         <p>
           Начало попытки ·{" "}

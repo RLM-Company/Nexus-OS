@@ -16,6 +16,7 @@ export class OwnerSkillError extends Error {
   constructor(
     readonly code:
       | "INVALID_SKILL"
+      | "SKILL_CONTAINS_CREDENTIAL"
       | "NOT_FOUND"
       | "VERSION_CONFLICT"
       | "LIMIT_REACHED"
@@ -93,6 +94,25 @@ export class OwnerSkillStore {
       .all(owner, id) as unknown as SkillRevision[];
     return { skill, versions };
   }
+  /** Re-check source visibility on reads. Never expose a chat, a run ID or its text. */
+  experienceOrigin(owner: string, id: string) {
+    const row = this.sql
+      .prepare(
+        `SELECT a.updated_at AS earlier,b.updated_at AS later
+           FROM owner_skill_origins o JOIN owner_skills s ON s.id=o.skill_id
+           JOIN general_chat_runs a ON a.id=o.first_run_id AND a.status='succeeded'
+           JOIN general_chat_runs b ON b.id=o.second_run_id AND b.status='succeeded' AND b.chat_id=a.chat_id
+           JOIN general_chats c ON c.id=a.chat_id AND c.owner_id=s.owner_id
+          WHERE s.owner_id=? AND s.id=? AND c.confidential=0 AND c.project_id IS NULL`
+      )
+      .get(owner, id) as { earlier: string; later: string } | undefined;
+    if (!row) return undefined;
+    return {
+      kind: "experience",
+      version: 1,
+      examples: [{ completed_at: row.earlier }, { completed_at: row.later }]
+    } as const;
+  }
   private requestId(value: string): void {
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value))
       throw new OwnerSkillError("INVALID_SKILL");
@@ -108,7 +128,12 @@ export class OwnerSkillStore {
     if (!receipt.skill_id) throw new OwnerSkillError("CREATION_DELETED");
     return this.get(owner, receipt.skill_id).skill;
   }
-  create(owner: string, input: SkillDraft, requestId?: string): SavedSkill {
+  create(
+    owner: string,
+    input: SkillDraft,
+    requestId?: string,
+    completedRuns?: readonly [string, string]
+  ): SavedSkill {
     const draft = validate(input);
     if (requestId !== undefined) this.requestId(requestId);
     const fingerprint = createHash("sha256")
@@ -150,6 +175,19 @@ export class OwnerSkillStore {
             "INSERT INTO owner_skill_creations(owner_id,request_id,draft_sha256,skill_id,created_at) VALUES(?,?,?,?,?)"
           )
           .run(owner, requestId, fingerprint, id, at);
+      if (completedRuns) {
+        try {
+          this.sql
+            .prepare(
+              "INSERT INTO owner_skill_origins(skill_id,first_run_id,second_run_id) VALUES(?,?,?)"
+            )
+            .run(id, ...completedRuns);
+        } catch (cause) {
+          if (cause instanceof Error && cause.message.includes("INVALID_SKILL_ORIGIN"))
+            throw new OwnerSkillError("INVALID_SKILL");
+          throw cause;
+        }
+      }
       return this.get(owner, id).skill;
     });
   }

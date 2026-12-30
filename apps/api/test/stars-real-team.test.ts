@@ -1,51 +1,16 @@
-/* eslint-disable @typescript-eslint/require-await -- the local model adapter is deterministic. */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Fastify inject() returns a loosely-typed response; assertions would be stripped by the same lint rule. */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument -- Fastify inject() responses are checked by assertions. */
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadServerConfig } from "@cosmora/config";
-import type { IdentityContext, ModelRequest } from "@cosmora/contracts";
-import {
-  AgentBlueprintStore,
-  AgentInstanceStore,
-  AgentTeamStore,
-  AgentTeamRunStore,
-  PatternLibraryStore,
-  DeveloperApiStore,
-  EmergencyStopStore,
-  ManagerWorkStore,
-  PolicyStore,
-  ProjectStore,
-  StarsMissionStore,
-  StarsOrgStore,
-  openDatabase,
-  runMigrations
-} from "@cosmora/db";
-import { ModelGateway, ModelRegistry, ModelRouter } from "@cosmora/model-gateway";
-import { afterEach, describe, expect, it } from "vitest";
-import { TeamGraphAdapter } from "../src/team-graph-adapter.js";
-import { validateAgentDelegation } from "@cosmora/policy-engine";
-import { buildApp } from "../src/app.js";
-import { ManagerWorkCoordinator } from "../src/manager-work-coordinator.js";
-import { buildModelRuntime, loadModelRegistryDocument } from "../src/model-runtime.js";
-import { StaticIdentityResolver } from "../src/identity.js";
+import { AgentInstanceStore } from "@cosmora/db";
+import { describe, expect, it, vi } from "vitest";
+import { CustomConnectorGrantStore } from "../src/integrations/custom-connector-grant-store.js";
+import { CustomCredentialCipher } from "../src/integrations/custom-connector-credentials.js";
+import { CustomConnectorHandoff } from "../src/integrations/custom-connector-handoff.js";
+import { CustomConnectorExecution } from "../src/integrations/custom-connector-execution.js";
 import type { starsRuntimeStatus } from "../src/stars-runtime-status.js";
-import { createDeveloperIdentityResolver } from "../src/developer-api/developer-key-resolver.js";
-import { AccountStore as OwnerAccounts } from "../src/account-settings/account-store.js";
+import { owner, post, starsWorkRuntime } from "./fixtures/stars-work-runtime.js";
 
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
-});
-const owner = "stars-owner";
-const identity: IdentityContext = {
-  owner_id: owner,
-  actor_id: owner,
-  actor_kind: "owner",
-  session_id: "test",
-  assurance: "local",
-  authenticated_at: "2026-11-28T00:00:00.000Z"
-} as IdentityContext;
 const orgNodes = (projA: string) => [
   {
     id: "owner",
@@ -104,128 +69,120 @@ const orgNodes = (projA: string) => [
     effective_from: "2026-11-28T00:00:00.000Z"
   }
 ];
-const post = (app: Awaited<ReturnType<typeof buildApp>>, url: string, body: unknown) =>
-  app.inject({ method: "POST", url, payload: body as never });
-
 describe("real model agents run a Stars mission through WorkDAG", () => {
-  it("delegates dependent work, verifies and accepts the same supplier fixture visible through developer API", async () => {
-    const db = openDatabase(":memory:");
-    cleanups.push(() => db.close());
-    await runMigrations(db);
-    const config = loadServerConfig({ NODE_ENV: "test", MOCK_PROVIDER_MODE: "success" });
-    const accounts = new OwnerAccounts(db.sqlite);
-    accounts.migrate();
-    const projects = new ProjectStore(db.sqlite);
-    const projA = projects.createProject("Проект А", "proj-a", owner).project.id;
-    const policy = new PolicyStore(db.sqlite);
-    policy.ensureProfile(projA);
-    policy.updateProfile({
-      projectId: projA,
-      baseLevel: "A2",
-      overrides: [],
-      expectedVersion: 1
-    });
-    const runtime = await buildModelRuntime(config);
-    const calls: ModelRequest[] = [];
+  it(
+    "delegates dependent work, verifies and accepts the same supplier fixture visible through developer API",
+    () => supplierMission(false),
+    120_000
+  );
+  it(
+    "reads a nested order through the reviewed parameter without a second write",
+    () => supplierMission(true),
+    120_000
+  );
+  async function supplierMission(mapped: boolean) {
+    const parameter = mapped ? "orderId" : "id";
+    const mapping = { parameter, created_id: "data.id", read_id: "result.orderId" };
+    const requestBody = {
+      required: true,
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["quantity"],
+            properties: { quantity: { type: "integer" } }
+          }
+        }
+      }
+    };
+    const source = {
+      connectorId: "orders",
+      baseUrl: "https://api.example.com",
+      document: JSON.stringify({
+        openapi: "3.0.3",
+        paths: {
+          "/orders/A1": { patch: { requestBody } },
+          "/orders": {
+            post: { requestBody, ...(mapped ? { "x-kosmora-readback": mapping } : {}) }
+          },
+          ["/orders/{" + parameter + "}"]: {
+            get: {
+              parameters: [
+                { name: parameter, in: "path", required: true, schema: { type: "string" } }
+              ]
+            }
+          }
+        }
+      })
+    };
     const csvName = "supplier-comparison.csv";
     let supplierCsv = "";
     let rejectWorkerReview = false;
     const revisionReason = "Добавьте контроль исходной суммы поставщика.";
-    const adapter = {
-      id: "mock",
-      modelId: "manager-b0.1",
-      async *stream(request: ModelRequest) {
-        calls.push(request);
-        const rejectReview = request.task_type === "manager_work_review" && rejectWorkerReview;
-        if (rejectReview) rejectWorkerReview = false;
-        const goal = (request as unknown as { instructions?: string }).instructions ?? "";
-        const payload =
-          request.task_type === "manager_work_plan"
-            ? {
-                summary: "Создать смету по поручению",
-                instructions: "Create summary.md and supplier-comparison.csv",
-                complexity: "simple",
-                needs_critic: false,
-                requires_external_actions: false
-              }
-            : request.task_type === "manager_work_review"
-              ? rejectReview
-                ? { verdict: "FAIL", reason: revisionReason }
-                : { verdict: "PASS", reason: "Материал соответствует критерию" }
-              : {
-                  files: [
-                    {
-                      name: "summary.md",
-                      content: goal.includes("Зона: delivery")
-                        ? "Доставка: 3 дня\nИтог: 400"
-                        : "Поставщик А: 200\nДоставка: 3 дня"
-                    },
-                    { name: csvName, content: supplierCsv }
-                  ]
-                };
-        yield { type: "text.delta" as const, delta: JSON.stringify(payload) };
-        yield {
-          type: "response.completed" as const,
-          provider: "mock",
-          model: "manager-b0.1",
-          finishReason: "stop",
-          usage: { inputTokens: 120, outputTokens: 90 }
-        };
-      }
-    };
-    const gateway = new ModelGateway(
-      [adapter],
-      new ModelRouter(
-        new ModelRegistry(loadModelRegistryDocument("config/model-registry.v1.json"))
-      ),
-      [],
-      {
-        maxAttemptsPerRoute: 2,
-        now: () => Date.now(),
-        retryBaseDelayMs: 1,
-        retryMaxDelayMs: 1,
-        circuitFailureThreshold: 10,
-        circuitOpenMs: 1000
-      }
-    );
-    const works = new ManagerWorkStore(db.sqlite, { maxConcurrentWork: 1 });
-    const coordinator = new ManagerWorkCoordinator({
-      store: works,
+    const {
+      db,
       projects,
+      projA,
       policy,
-      emergency: new EmergencyStopStore(db.sqlite),
-      gateway,
-      manager: runtime.manager,
-      ownerBudget: accounts,
-      maxConcurrentWork: 1
-    });
-    const keys = new DeveloperApiStore(db.sqlite);
-    const blueprints = new AgentBlueprintStore(db.sqlite);
-    const patterns = new PatternLibraryStore(db.sqlite);
-    const instances = new AgentInstanceStore(db.sqlite, {
-      delegationValidator: validateAgentDelegation
-    });
-    const teams = new AgentTeamStore(db.sqlite, { blueprints, instances });
-    const teamRuns = new AgentTeamRunStore(db.sqlite, {
+      calls,
+      scope,
+      connectors,
+      customModes,
+      draft,
+      allowProposal,
+      proposalDigest,
+      works,
+      coordinator,
+      keys,
       instances,
-      graph: new TeamGraphAdapter(coordinator.dag, works)
-    });
-    const app = buildApp({
-      config,
-      database: db,
-      modelGateway: runtime.gateway,
-      chat: runtime.chat,
-      projectStore: projects,
-      managerWorkStore: works,
-      managerWorkCoordinator: coordinator,
-      developerApiStore: keys,
-      starsMissionStore: new StarsMissionStore(db.sqlite),
-      agentTeamRunStore: teamRuns,
-      starsOrgStore: new StarsOrgStore(db.sqlite),
-      identityResolver: createDeveloperIdentityResolver(keys, new StaticIdentityResolver(identity))
-    });
-    cleanups.push(() => void app.close());
+      memory,
+      app,
+      guardProposal,
+      action,
+      createTeam
+    } = await starsWorkRuntime(source, (request) => {
+      const rejectReview = request.task_type === "manager_work_review" && rejectWorkerReview;
+      if (rejectReview) rejectWorkerReview = false;
+      const goal = (request as unknown as { instructions?: string }).instructions ?? "";
+      const proposalTool = request.messages[0]?.content.match(/custom_plan_[a-f0-9]{24}/u)?.[0];
+      const payload =
+        request.task_type === "manager_work_plan"
+          ? {
+              summary: "Создать смету по поручению",
+              instructions: "Create summary.md and supplier-comparison.csv",
+              complexity: "simple",
+              needs_critic: false,
+              requires_external_actions: false
+            }
+          : request.task_type === "manager_work_review"
+            ? rejectReview
+              ? { verdict: "FAIL", reason: revisionReason }
+              : { verdict: "PASS", reason: "Материал соответствует критерию" }
+            : {
+                ...(proposalTool
+                  ? {
+                      integration_proposals: [
+                        {
+                          name: proposalTool,
+                          arguments: { body: { quantity: 5 }, alternative_body: { quantity: 8 } }
+                        }
+                      ]
+                    }
+                  : {}),
+                files: [
+                  {
+                    name: "summary.md",
+                    content: goal.includes("Зона: delivery")
+                      ? "Доставка: 3 дня\nИтог: 400"
+                      : "Поставщик А: 200\nДоставка: 3 дня"
+                  },
+                  { name: csvName, content: supplierCsv }
+                ]
+              };
 
+      return payload;
+    });
     const projectUrl = `/api/v1/projects/${projA}`;
     const requirement = { itemId: "00123", label: "Крепёж", quantity: 10, unit: "шт" };
     const offer = (supplier: string, quantity: number, unitPrice: number) => ({
@@ -256,7 +213,9 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     );
 
     // Owner and chief authorize both delegated zones through the full manager chain.
-    const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", { nodes: orgNodes(projA) });
+    const orgResponse = await post(app, "/api/v1/stars/org/stars-wave", {
+      nodes: orgNodes(projA)
+    });
     expect(orgResponse.statusCode, orgResponse.body).toBe(201);
     // Mission brief on project A with a responsible chief and acceptance rules.
     const missionResponse = await post(app, "/api/v1/stars/missions", {
@@ -308,6 +267,17 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     });
     expect(delegated.statusCode, delegated.body).toBe(200);
     const graphId = delegated.json().delegation.graph_id;
+    const contextPath =
+      "/api/v1/stars/missions/" + missionId + "/agent-context?step=check&agent_id=";
+    const visible = await app.inject(contextPath + "ex-a");
+    expect(visible.statusCode, visible.body).toBe(200);
+    expect(visible.json()).toMatchObject({
+      target: { project_id: projA, agent_id: "ex-a" },
+      items: [{ id: memory.id }]
+    });
+    expect(visible.body).not.toContain("private-user-detail");
+    expect(visible.body).not.toContain("other-project-detail");
+    expect((await app.inject(contextPath + "outsider")).statusCode).toBe(404);
     const events = `/api/v1/stars/missions/${missionId}/events`;
     const forged = await post(app, events, {
       type: "result",
@@ -349,6 +319,10 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
 
     const admitted = coordinator.dag.get(graphId, owner, projA)!;
     const initialAttempt = admitted.nodes[0]!.attempts[0]!.work_id;
+    const patchAction = action("PATCH");
+    expect(() => guardProposal(scope, initialAttempt, "unverified", patchAction)).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
     expect(admitted.nodes[0]!.attempts).toHaveLength(1);
     const sibling = coordinator.dag.create(projA, owner, owner, {
       client_request_id: "unrelated-plan",
@@ -390,6 +364,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       );
       for (const node of pending) {
         const workId = node.attempts.at(-1)!.work_id;
+        if (node.id === admitted.nodes[0]!.id) allowProposal(workId);
         await coordinator.execute(workId, owner);
       }
       const after = coordinator.dag.get(graphId, owner, projA)!;
@@ -400,6 +375,21 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const finished = coordinator.dag.get(graphId, owner, projA)!;
     expect(finished.nodes.map((node) => node.status)).toEqual(["completed", "completed"]);
     expect(finished.nodes.map((node) => node.attempts.length)).toEqual([2, 1]);
+    expect(() =>
+      guardProposal(scope, initialAttempt, proposalDigest(initialAttempt), patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+    const corrected = finished.nodes[0]!.attempts.at(-1)!.work_id;
+    const approved = proposalDigest(corrected);
+    expect(() => guardProposal(scope, corrected, approved, patchAction)).not.toThrow();
+    expect(() =>
+      guardProposal(scope, corrected, proposalDigest(initialAttempt), patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+    expect(() =>
+      guardProposal({ ...scope, ownerId: "other" }, corrected, approved, patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+    expect(() =>
+      guardProposal({ ...scope, projectId: "unrelated" }, corrected, approved, patchAction)
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
     expect(finished.nodes[0]!.attempts[1]?.repair).toEqual({
       rejected_attempt: 1,
       reason: revisionReason
@@ -456,7 +446,11 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         expected_version: current.version
       });
       expect(response.statusCode, response.body).toBe(200);
-      return response.json();
+      return response.json<{
+        stage: string;
+        version: number;
+        accepted_by_human: string | null;
+      }>();
     };
     const crossWorker = await post(app, events, {
       type: "result",
@@ -514,7 +508,9 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect((accepted as unknown as { accepted_by_human: string | null }).accepted_by_human).toBe(
       "owner"
     );
-    const proofDir = process.env.STARS_RUNTIME_PROOF_DIR;
+    const proofDir = mapped
+      ? process.env.KOSMORA_REST_PROOF_DIR
+      : process.env.STARS_RUNTIME_PROOF_DIR;
     if (proofDir) {
       await mkdir(proofDir, { recursive: true });
       await writeFile(join(proofDir, csvName), recoveredDownload.rawPayload);
@@ -541,90 +537,32 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
       );
     }
 
-    const agentFunction = patterns.createFunction(identity, {
-      project_id: projA,
-      name: "Оценка поставки",
-      description: "Проверка разрешённых записей",
-      result_contract: "Таблица и объяснение"
+    // A changed manager invalidates a previously PASS-reviewed proposal and its context.
+    const changed = await post(app, "/api/v1/stars/org/stars-wave/change", {
+      expected_version: 1,
+      changes: [
+        {
+          op: "update",
+          node: {
+            ...orgNodes(projA).find((member) => member.id === "research-manager")!,
+            status: "paused"
+          }
+        }
+      ]
     });
-    const pattern = patterns.createPattern(identity, {
-      project_id: projA,
-      name: "Прозрачная оценка",
-      description: "Объяснение на основании данных",
-      instructions: "Сверять условия и явно указывать неизвестное",
-      allowed_function_ids: [agentFunction.function_id],
-      known_limitations: [],
-      test_status: "untested"
+    expect(changed.statusCode, changed.body).toBe(200);
+    expect(() => guardProposal(scope, corrected, approved, patchAction)).toThrow(
+      "CUSTOM_STARS_PROPOSAL_UNAVAILABLE"
+    );
+    expect((await app.inject(contextPath + "ex-a")).statusCode).toBe(404);
+
+    const boundMission = createTeam({
+      title: "Проверить смету",
+      input: "estimate-v1",
+      criteria: "Проверить стоимость отдельно от доставки",
+      tasks: ["Свести отчёт", "Проверить цену", "Проверить условия"],
+      methods: ["POST", "GET"]
     });
-    for (const task of ["Свести отчёт", "Проверить цену", "Проверить условия"]) {
-      blueprints.createBlueprint(identity, {
-        project_id: projA,
-        function_ref: { id: agentFunction.function_id, version: 1 },
-        behavior_pattern_ref: { id: pattern.pattern_id, version: 1 },
-        model_profile_ref: { id: "cosmora-mars", version: 1 },
-        grant: {
-          project_id: projA,
-          capability_ids: [],
-          tool_ids: [],
-          data_scope_ids: [],
-          object_ids: [],
-          budget: { currency: "USD", money_minor: 0, tokens: 10000, operations: 0 },
-          delegation_depth: 0,
-          valid_until: new Date(Date.now() + 10 * 60_000).toISOString()
-        },
-        memory_scope: { read_mode: "task", source_ids: [], write_back: "result_only" },
-        task_contract: task,
-        start_condition: "После подтверждения плана",
-        close_conditions: ["Сохранён отчёт"]
-      });
-    }
-    const roster = teams.plan(identity, projA);
-    const instanceIds = roster.items.map(({ instance_id }) => instance_id);
-    const confirmed = teams.confirm(identity, projA, instanceIds);
-    const boundMission = async (label: string) => {
-      const start = await post(app, "/api/v1/stars/missions", {
-        client_request_id: label,
-        team_scope: projA,
-        goal: "Проверить смету " + label
-      });
-      const base = `/api/v1/stars/missions/${start.json().id}`;
-      const brief = await post(app, base + "/events", {
-        type: "brief",
-        goal: "Проверить смету " + label,
-        author: owner,
-        responsible: "manager",
-        input_versions: ["estimate-v1"],
-        criteria: ["Проверить стоимость отдельно от доставки"],
-        acceptance_rules: ["Подтвердить итог документом"],
-        expected_version: start.json().version
-      });
-      const prepared = await post(app, base + "/events", {
-        type: "plan",
-        agents: [
-          { id: "manager", role: "manager", task: "Свести итог", context_scopes: [projA] },
-          { id: "worker-a", role: "executor", task: "Проверить цену", context_scopes: [projA] },
-          { id: "worker-b", role: "executor", task: "Проверить условия", context_scopes: [projA] }
-        ],
-        dependencies: { manager: ["worker-a", "worker-b"] },
-        expected_version: brief.json().version
-      });
-      const input = {
-        composition_id: confirmed.composition_id,
-        manager_instance_id: instanceIds[0],
-        expected_version: prepared.json().version
-      };
-      const bound = await post(app, base + "/execution", input);
-      expect(bound.statusCode, bound.body).toBe(200);
-      const replay = await post(app, base + "/execution", input);
-      expect(replay.json().execution).toEqual(bound.json().execution);
-      return {
-        base,
-        state: bound.json<{
-          execution: { graph_id: string };
-          runtime: { version: number; nodes: { instance_id: string }[] };
-        }>()
-      };
-    };
     const privateMarker = "INDEPENDENT-PROJECT-MEMORY-57712";
     projects.setMaterials(projA, owner, {
       version: 0,
@@ -666,6 +604,7 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
         .find((node) => node.status === "running")
         ?.attempts.at(-1)?.work_id;
       expect(child).toBeTruthy();
+      if (step === 0) allowProposal(child!, "POST");
       await coordinator.execute(child!, owner);
       coordinator.dag.reconcileAll();
     }
@@ -679,6 +618,248 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     expect(missionCalls).toContain(csvName);
     const final = coordinator.dag.get(actualGraphId, owner)!;
     expect(final.nodes.every((node) => node.status === "completed")).toBe(true);
+    const limited = await app.inject(
+      first.base + "/agent-context?step=review&agent_id=" + final.nodes[0]!.id
+    );
+    expect(limited.statusCode, limited.body).toBe(200);
+    expect(limited.json()).toMatchObject({ items: [] });
+    expect(
+      (await app.inject(first.base + "/agent-context?step=review&agent_id=worker-a")).statusCode
+    ).toBe(404);
+    const authorized = customModes
+      .proposals(scope)
+      .find((row) => final.nodes.some((step) => step.attempts.at(-1)?.work_id === row.subject_id))!;
+    expect(() =>
+      guardProposal(
+        scope,
+        authorized.subject_id,
+        proposalDigest(authorized.subject_id),
+        action("POST")
+      )
+    ).not.toThrow();
+    expect(() =>
+      guardProposal(
+        scope,
+        authorized.subject_id,
+        proposalDigest(authorized.subject_id),
+        patchAction
+      )
+    ).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+    const critics = calls
+      .slice(newCalls)
+      .filter(
+        (call) =>
+          call.task_type === "manager_work_review" &&
+          call.messages.at(-1)?.content.includes("integration_plans")
+      );
+    expect(critics).toHaveLength(1);
+    expect(JSON.parse(critics[0]!.messages.at(-1)!.content).integration_plans).toMatchObject([
+      { plan: { body: '{"quantity":5}' }, alternative_plan: { body: '{"quantity":8}' } }
+    ]);
+    expect(missionCalls).not.toContain("case-owner");
+    // The critic approved the unmodified proposal. Only the owner can select
+    // one branch and independently approve its read-back on the same grant.
+    const grants = new CustomConnectorGrantStore(
+      db.sqlite,
+      connectors,
+      new CustomCredentialCipher(Buffer.alloc(32, 3))
+    );
+    const grant = grants.connect(scope, "orders", {
+      revision: 1,
+      draft_sha256: draft.draft_sha256,
+      operations: draft.operations.filter((op) => op.method !== "PATCH").map((op) => op.id),
+      credential: null,
+      lifetime_seconds: 600,
+      max_calls: 3
+    }).grant!;
+    const external: string[] = [];
+    const exec = new CustomConnectorExecution(
+      grants,
+      policy,
+      () => false,
+      (input) => {
+        input.assertActive();
+        external.push(input.plan.method + " " + input.plan.url);
+        if (input.plan.method === "POST") {
+          expect(input.plan.body).toBe('{"quantity":8}');
+          return Promise.resolve({
+            status: 201,
+            body: {
+              ...(mapped
+                ? { data: { id: "ORD-37", quantity: 8 }, account: "unrelated-metadata" }
+                : { id: "ORD-37" }),
+              url: "https://wrong.example/untrusted"
+            }
+          });
+        }
+        const id = external.length === 2 ? "ORD-38" : "ORD-37";
+        return Promise.resolve({
+          status: 200,
+          body: mapped
+            ? { quantity: 3, result: { orderId: id, quantity: 8 }, account: "unrelated-metadata" }
+            : { id, quantity: 8 }
+        });
+      }
+    );
+    const bridge = new CustomConnectorHandoff(customModes, exec, guardProposal);
+    const orderKey = [
+      scope,
+      authorized.generation,
+      authorized.proposal_id,
+      grant.generation
+    ] as const;
+    const approveExternal = (value: unknown) => {
+      expect(value).toMatchObject({ status: "WAITING_CONFIRMATION" });
+      const { confirmation_id } = value as { confirmation_id: string };
+      const challenge = policy.getConfirmation(confirmation_id)!;
+      expect(
+        policy.decideConfirmation({
+          confirmationId: confirmation_id,
+          challengeNonce: challenge.challenge_nonce,
+          decision: "approve",
+          decidedBy: owner,
+          approvalMethod: "session",
+          decidedAt: new Date().toISOString()
+        }).status
+      ).toBe("APPROVED");
+    };
+    const selected = bridge.preview(...orderKey, "alternative");
+    const sendOrder = () =>
+      bridge.invoke(...orderKey, selected.reviewed_plan_sha256, () => {}, "alternative");
+    approveExternal(await sendOrder());
+    expect(external).toEqual([]);
+    // Simulate a pre-upgrade graph whose child captured no inherited grants.
+    // The parent lost its editor. Recheck both the selected worker and its
+    // manager at read time, and the approved proposal at the final send.
+    const readGraph = works.dag.get.bind(works.dag);
+    const worker = final.nodes.find((n) => n.attempts.at(-1)?.work_id === authorized.subject_id)!;
+    const manager = final.nodes.find((n) => n.depends_on.length === 2)!;
+    const otherWorker = final.nodes.find((n) => n.id !== worker.id && n.id !== manager.id)!;
+    const context = (id: string) =>
+      app.inject(first.base + "/agent-context?step=review&agent_id=" + id);
+    expect((await context(manager.id)).statusCode).toBe(200);
+    const dependency = vi.spyOn(works.dag, "get").mockImplementation((...params) => {
+      const current = readGraph(...params);
+      if (current?.id === actualGraphId) {
+        const derived = current.nodes.find((n) => n.id === worker.id)!;
+        const id = "unavailable-original";
+        current.nodes.push({
+          ...derived,
+          id,
+          depends_on: [],
+          attempts: [],
+          artifacts: [],
+          stars_input_grants: [
+            {
+              mission_id: "prior-mission",
+              author_id: "former-editor",
+              message_id: "prior-message",
+              accepted_at: "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        });
+        derived.depends_on = [id];
+      }
+      return current;
+    });
+    try {
+      expect((await context(worker.id)).statusCode).toBe(404);
+      expect((await context(manager.id)).statusCode).toBe(404);
+      expect((await context(otherWorker.id)).statusCode).toBe(200);
+      expect(sendOrder).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+      expect(external).toEqual([]);
+    } finally {
+      dependency.mockRestore();
+    }
+    // Approval is not a permanent capability. Simulate expiry on the manager only.
+    const lookup = vi.spyOn(instances, "getInstance");
+    const originalLookup = AgentInstanceStore.prototype.getInstance.bind(instances);
+    try {
+      const managerNode = final.nodes.find((node) => node.depends_on.length === 2)!;
+      const managerId = first.state.runtime.nodes.find(
+        (part) => part.id === managerNode.id
+      )!.instance_id;
+      lookup.mockImplementation((...params) => {
+        const instance = originalLookup(...params);
+        if (instance?.instance_id === managerId)
+          return {
+            ...instance,
+            blueprint: {
+              ...instance.blueprint,
+              grant: { ...instance.blueprint.grant, valid_until: "2000-01-01T00:00:00.000Z" }
+            }
+          };
+        return instance;
+      });
+      expect(sendOrder).toThrow("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+      expect(external).toEqual([]);
+    } finally {
+      lookup.mockRestore();
+    }
+    const sent = await sendOrder();
+    expect(sent).toMatchObject({ created_record_id: "ORD-37" });
+    expect(JSON.stringify(sent)).not.toContain("sealed_record");
+    if (mapped) {
+      expect(sent).toMatchObject({
+        response_available: false,
+        response_comparison: { state: "matching" }
+      });
+      expect(JSON.stringify(sent)).not.toMatch(/unrelated-metadata|wrong\.example/u);
+    }
+    const stored = JSON.stringify(
+      policy.getOperation(projA, "custom:orders:" + authorized.proposal_id)
+    );
+    expect(stored).toContain("sealed_record");
+    expect(stored).not.toContain("ORD-37");
+    expect(bridge.review(scope, authorized.generation, authorized.proposal_id)).toMatchObject({
+      decision: { variant: "alternative", created_record_id: "ORD-37" }
+    });
+    const getOrder = "GET https://api.example.com/orders/ORD-37";
+    const writeOnly = new CustomConnectorHandoff(customModes, exec, (...args) => {
+      guardProposal(...args);
+      if (args[3].method === "GET") throw Error("READ_NOT_GRANTED");
+    });
+    expect(() => writeOnly.previewReadback(...orderKey)).toThrow("READ_NOT_GRANTED");
+    expect(external).toEqual(["POST https://api.example.com/orders"]);
+    const comparisons: unknown[] = [];
+    for (const state of ["unavailable", "matching"]) {
+      const preview = bridge.previewReadback(...orderKey);
+      const check = () => bridge.verify(...orderKey, preview.reviewed_plan_sha256, () => {});
+      approveExternal(await check());
+      const verified = await check();
+      expect(verified).toMatchObject({ response_comparison: { state } });
+      expect(JSON.stringify(verified)).not.toContain("unrelated-metadata");
+      if (!("response_comparison" in verified)) throw new Error("Missing readback comparison");
+      comparisons.push(verified.response_comparison);
+    }
+    const restrictedReview = writeOnly.review(scope, authorized.generation, authorized.proposal_id);
+    expect(restrictedReview).not.toHaveProperty("readback");
+    expect(restrictedReview).not.toHaveProperty("readback_operation_id");
+    expect(await sendOrder()).toMatchObject({ replayed: true, created_record_id: "ORD-37" });
+    expect(external).toEqual(["POST https://api.example.com/orders", getOrder, getOrder]);
+    grants.revoke(scope, "orders", grant.generation);
+    const revoked = bridge.review(scope, authorized.generation, authorized.proposal_id);
+    expect(revoked).toMatchObject({ decision: { variant: "alternative" } });
+    expect(revoked).not.toHaveProperty("decision.created_record_id");
+    expect(() => bridge.previewReadback(...orderKey)).toThrow();
+    const decision = "decision" in revoked ? revoked.decision : null;
+    if (!decision || typeof decision !== "object") throw new Error("Missing decision");
+    if (mapped && proofDir)
+      await writeFile(
+        join(proofDir, "mapped-readback.json"),
+        JSON.stringify(
+          {
+            fixture:
+              "Synthetic supplier, simulated provider and REST transport, real Stars and policy stores",
+            mapping,
+            requests: external,
+            comparisons,
+            receipt_after_revocation_contains_id: "created_record_id" in decision
+          },
+          null,
+          2
+        )
+      );
     const receiptUrl = first.base + "/execution/accept";
     const receipt = await post(app, receiptUrl, { expected_version: final.version });
     expect(receipt.statusCode, receipt.body).toBe(200);
@@ -726,5 +907,5 @@ describe("real model agents run a Stars mission through WorkDAG", () => {
     const downloaded = await app.inject({ url: file.download_url, headers });
     expect(downloaded.statusCode, downloaded.body).toBe(200);
     expect(downloaded.rawPayload).toEqual(businessDownload.rawPayload);
-  }, 120_000);
+  }
 });

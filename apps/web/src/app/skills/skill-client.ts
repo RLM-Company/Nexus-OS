@@ -1,5 +1,6 @@
 import { matchesSuccessor, type Detail, type Draft, type Skill } from "./skill-model";
 const labels: Record<string, string> = {
+  SKILL_CONTAINS_CREDENTIAL: "Удалите из инструкции ключи, пароли и токены перед переносом.",
   REQUEST_CONFLICT: "Этот ключ уже использован для другого текста. Исходная попытка сохранена.",
   CREATION_DELETED: "Созданная инструкция уже удалена. Повтор не восстановит её.",
   VERSION_CONFLICT:

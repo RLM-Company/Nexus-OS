@@ -114,7 +114,8 @@ export const PLANNED_CAPABILITIES: readonly PlannedCapability[] = [
     title: "Подключения и аккаунт",
     area: "Платформа",
     icon: "apps",
-    description: "Вход, синхронизация и реальные подключения GitHub, Drive и Telegram.",
+    description:
+      "Доступ к GitHub, Drive и другим сервисам, включая собственные подключения через API.",
     requirements: [
       "Вход и раздельные разрешения для каждого приложения.",
       "Показывать активное подключение, область доступа и отзыв согласия.",

@@ -3,7 +3,9 @@
 import { OrbitSelect } from "./ui/orbit-select";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { ServiceWriteJournal } from "./service-write-journal";
+import { MailMeeting } from "./mail-meeting";
 import { McpToolRunner } from "./mcp-tool-runner";
+import { readTemplate, lastRead } from "./integration-directory";
 import styles from "./integration-tools.module.css";
 import type { ChatAttachment } from "@cosmora/contracts/chat-attachments";
 import { IntegrationAccounts, type AccountView } from "./integration-accounts";
@@ -13,28 +15,37 @@ type Service = {
   id: string;
   app: string;
   configured: boolean;
+  last_success_at?: string | null;
   operations: { id: string; kind: "read" | "write" }[];
 };
 type Status = { stopped: boolean; services: Service[] };
 export type ProjectServiceStatus = { project: string; value: Status | null };
 const labels: Record<string, string> = {
+  issues: "Задачи Linear",
+  projects: "Проекты организации",
+  files: "Содержимое корневой папки",
+  lists: "Списки задач",
+  teams: "Мои команды",
+  bot: "Проверить бота",
   search: "Поиск",
   read: "Прочитать письмо",
   list: "Список событий"
 };
 
 export function ServiceIntegrations({
+  preferred = "",
   project,
   onCompose,
   onStatus
 }: {
   project: string;
+  preferred?: string;
   onCompose?: (prompt: string, files?: ChatAttachment[]) => void;
   onStatus: (status: ProjectServiceStatus) => void;
 }) {
   const [status, setStatus] = useState<Status | null>(null),
     [error, setError] = useState(false),
-    [selected, setSelected] = useState("");
+    [selected, setSelected] = useState(preferred);
   const path = `/api/v1/projects/${encodeURIComponent(project)}/integrations/services`;
   const loadSequence = useRef(0);
   const load = useCallback(
@@ -53,6 +64,7 @@ export function ServiceIntegrations({
       } catch {
         if (!signal?.aborted && sequence === loadSequence.current) {
           setError(true);
+          setStatus(null);
           onStatus({ project, value: null });
         }
         return false;
@@ -70,7 +82,8 @@ export function ServiceIntegrations({
     };
   }, [load]);
   const configured = status?.services.filter((item) => item.configured) ?? [];
-  const service = configured.find((item) => item.id === selected) ?? configured[0];
+  const service = selected ? configured.find((item) => item.id === selected) : configured[0];
+  const preferredTemplate = readTemplate(selected);
   return (
     <section
       className={styles.root}
@@ -78,33 +91,77 @@ export function ServiceIntegrations({
       aria-label="Подключения сервисов проекта"
     >
       <h3>Сервисы проекта</h3>
+      {status &&
+        !status.stopped &&
+        status.services.some((s) => s.id === "gmail" && s.account?.state === "connected") &&
+        status.services.some(
+          (s) => s.id === "google-calendar" && s.account?.state === "connected"
+        ) && <MailMeeting key={project} project={project} />}
+      {preferredTemplate && (
+        <p>
+          <strong>{preferredTemplate.name}</strong> · {preferredTemplate.access}.{" "}
+          {preferredTemplate.server
+            ? "Администратор задаёт доступ на сервере для этого проекта. Не вставляйте токены в чат."
+            : service
+              ? "Разрешение на использование в чате выдаётся отдельно."
+              : "Подключите аккаунт и подтвердите доступ на сайте сервиса."}
+        </p>
+      )}
       {status && (
         <IntegrationAccounts
           project={project}
-          services={status.services}
+          services={[...status.services].sort(
+            (a, b) => Number(b.id === preferred) - Number(a.id === preferred)
+          )}
           stopped={status.stopped}
           onChange={onChange}
         />
       )}
       {!status && !error && <p role="status">Проверяем подключения…</p>}
       {error && (
-        <p role="alert">Не удалось получить подключения. Обновите раздел перед запуском.</p>
+        <div role="alert">
+          Не удалось получить подключения.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setError(false);
+              void load();
+            }}
+          >
+            Повторить проверку доступа
+          </button>
+        </div>
       )}
-      {status && !service && (
-        <p>Подключите аккаунт выше. После входа здесь появятся его доступные операции.</p>
+      {status && !service && !status.stopped && (
+        <p>
+          У выбранного сервиса нет активного подключения. Доступные операции появятся после
+          подключения.
+        </p>
+      )}
+      {status?.stopped && <p role="status">Действия остановлены для проекта.</p>}
+      {configured.length > 0 && (
+        <label>
+          Сервис
+          <OrbitSelect
+            value={service?.id ?? ""}
+            onChange={(event) => setSelected(event.target.value)}
+          >
+            {!service && (
+              <option value="" disabled>
+                Выберите подключённый сервис
+              </option>
+            )}
+            {configured.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.app}
+              </option>
+            ))}
+          </OrbitSelect>
+        </label>
       )}
       {service && (
         <>
-          <label>
-            Сервис
-            <OrbitSelect value={service.id} onChange={(event) => setSelected(event.target.value)}>
-              {configured.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.app}
-                </option>
-              ))}
-            </OrbitSelect>
-          </label>
+          {readTemplate(service.id) && <p role="status">{lastRead(service.last_success_at)}</p>}
           <p>
             Доступ настроен. Успешность соединения подтверждается результатом операции. Показ одной
             страницы не означает чтение всех материалов аккаунта.
@@ -124,6 +181,10 @@ export function ServiceIntegrations({
                   }
                 ]}
                 stopped={status?.stopped ?? true}
+                noArguments={Boolean(readTemplate(service.id)) && operation.id !== "projects"}
+                onExecuted={() => {
+                  void onChange();
+                }}
                 initialArguments={
                   operation.id === "read"
                     ? '{"id":"идентификатор письма"}'
@@ -133,23 +194,31 @@ export function ServiceIntegrations({
                 }
                 title={`${service.app} · ${labels[operation.id] ?? operation.id}`}
                 {...(onCompose ? { onCompose } : {})}
-                {...(operation.id === "search"
+                {...(operation.id === "projects"
                   ? {
                       argumentField: {
-                        name: "query",
-                        label: "Поисковый запрос",
-                        placeholder: "Что найти в сервисе?"
+                        name: "organization",
+                        label: "Организация GitHub",
+                        placeholder: "octocat"
                       }
                     }
-                  : operation.id === "read"
+                  : operation.id === "search"
                     ? {
                         argumentField: {
-                          name: "id",
-                          label: "Идентификатор письма",
-                          placeholder: "ID из результатов поиска"
+                          name: "query",
+                          label: "Поисковый запрос",
+                          placeholder: "Что найти в сервисе?"
                         }
                       }
-                    : {})}
+                    : operation.id === "read"
+                      ? {
+                          argumentField: {
+                            name: "id",
+                            label: "Идентификатор письма",
+                            placeholder: "ID из результатов поиска"
+                          }
+                        }
+                      : {})}
               />
             </details>
           ))}

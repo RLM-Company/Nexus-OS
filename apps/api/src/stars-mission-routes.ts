@@ -8,10 +8,12 @@ import {
   type CreateStarsMission,
   type IdentityContext,
   type StarsMissionEvent,
+  type StarsWorkFiles,
   type StarsConflictDecision
 } from "@cosmora/contracts";
 import {
   applyStarsMissionEvent,
+  starsReportingChain,
   changeStarsOrg,
   createStarsMission,
   createStarsOrg,
@@ -38,9 +40,10 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { bindStarsTeam, starsTeamStatus } from "./stars-team-adapter.js";
 import { registerStarsOrganizationRoutes } from "./stars-organization-routes.js";
+import { starsManagerMayEdit } from "./stars-authority.js";
 import { starsRuntimeStatus } from "./stars-runtime-status.js";
 import { checkDelegatedStarsEvidence } from "./stars-runtime-evidence.js";
-import type { WorkDagCoordinator } from "./work-dag-coordinator.js";
+import { starsEvidence, type WorkDagCoordinator } from "./work-dag-coordinator.js";
 import { projectAccess } from "./project-access.js";
 import {
   starsNodeMessages,
@@ -51,6 +54,14 @@ import {
 import type { StarsCollaborationStore } from "@cosmora/db";
 import { CollaborationError } from "@cosmora/db";
 import { StarsConflictDecisionSchema } from "@cosmora/contracts";
+
+type OrderWorkers = { pricing: string; stock: string };
+type AcceptedResult = {
+  accepted_by: string;
+  graph_id: string;
+  graph_version: number;
+  sha256: string;
+};
 
 type MissionRun = {
   project_id: string;
@@ -81,68 +92,30 @@ export function registerStarsMissionRoutes({
   identityFor: (request: FastifyRequest) => IdentityContext;
 }): void {
   const base = "/api/v1/stars/missions";
+  const ownerAccount = (identity: IdentityContext) =>
+    identity.actor_kind === "owner" && identity.actor_id === identity.owner_id;
   const params = Type.Object({ id: EntityIdSchema });
   const orgParams = Type.Object({ teamScope: Type.String({ minLength: 1, maxLength: 120 }) });
 
-  /** A manager may only change its own direct reports inside its declared
-   *  responsibility zones and projects. Owner authority is unconditional. */
-  const canChangeOrg = (
+  // A manager can see its direct reports, never another branch or a superior's private profile.
+  const rosterView = (
     identity: IdentityContext,
-    snapshot: {
-      nodes: Array<{
-        id: string;
-        role: string;
-        manager_id: string | null;
-        responsibility_zones: string[];
-        project_ids: string[];
-        status: string;
-      }>;
-    },
-    changes: Array<{
-      op: "add" | "update" | "remove";
-      node: {
-        id: string;
-        manager_id: string | null;
-        responsibility_zones: string[];
-        project_ids: string[];
-      };
-    }>
-  ): boolean => {
-    const owner = identity.owner_id;
-    if (identity.actor_kind === "owner" && identity.actor_id === owner) return true;
-    const manager = snapshot.nodes.find(
-      (node) =>
-        node.id === identity.actor_id &&
-        node.status === "active" &&
-        ["chief", "submanager"].includes(node.role)
-    );
-    if (!manager) return false;
-    const managerZones = manager.responsibility_zones;
-    const managerProjects = manager.project_ids;
-    const inScope = (node: {
-      manager_id: string | null;
-      responsibility_zones: string[];
-      project_ids: string[];
-    }) => {
-      const zonesOk = node.responsibility_zones.every(
-        (zone) => managerZones.includes("*") || managerZones.includes(zone)
-      );
-      const projectsOk =
-        managerProjects.length === 0 ||
-        node.project_ids.every((id) => managerProjects.includes(id));
-      return zonesOk && projectsOk;
+    current: NonNullable<ReturnType<StarsOrgStore["current"]>>
+  ) => {
+    if (ownerAccount(identity)) return current;
+    if (identity.actor_kind !== "agent") return null;
+    const self = starsReportingChain(current, identity.actor_id)?.[0];
+    if (!self) return null;
+    const manager = ["chief", "submanager"].includes(self.role);
+    return {
+      team_scope: current.team_scope,
+      version: current.version,
+      nodes: current.nodes.filter(
+        (member) =>
+          member.id === self.id ||
+          (manager && member.manager_id === self.id && member.status !== "removed")
+      )
     };
-    const byId = new Map(snapshot.nodes.map((node) => [node.id, node]));
-    for (const change of changes) {
-      const existing = byId.get(change.node.id);
-      if (change.op !== "add") {
-        // A proposed reporting line is not authority over an existing agent.
-        if (!existing || existing.manager_id !== manager.id || !inScope(existing)) return false;
-        if (change.op === "remove") continue;
-      }
-      if (change.node.manager_id !== manager.id || !inScope(change.node)) return false;
-    }
-    return true;
   };
 
   const orgNode = Type.Object(
@@ -207,9 +180,13 @@ export function registerStarsMissionRoutes({
       "/api/v1/stars/org/:teamScope",
       { schema: { params: orgParams } },
       (request, reply) => {
-        const owner = identityFor(request).owner_id;
-        const current = orgStore.current(request.params.teamScope, owner);
-        return current ?? reply.code(404).send({ error: { code: "ORG_NOT_FOUND" } });
+        reply.header("cache-control", "private, no-store");
+        const identity = identityFor(request);
+        const current = orgStore.current(request.params.teamScope, identity.owner_id);
+        return (
+          (current && rosterView(identity, current)) ??
+          reply.code(404).send({ error: { code: "ORG_NOT_FOUND" } })
+        );
       }
     );
     app.post<{
@@ -313,7 +290,11 @@ export function registerStarsMissionRoutes({
         const owner = identity.owner_id;
         const current = orgStore.current(request.params.teamScope, owner);
         if (!current) return reply.code(404).send({ error: { code: "ORG_NOT_FOUND" } });
-        if (!canChangeOrg(identity, current, request.body.changes))
+        if (
+          !ownerAccount(identity) &&
+          (identity.actor_kind !== "agent" ||
+            !starsManagerMayEdit(current, identity.actor_id, request.body.changes))
+        )
           return reply.code(403).send({ error: { code: "STARS_ORG_CHANGE_DENIED" } });
         if (
           projects &&
@@ -332,7 +313,7 @@ export function registerStarsMissionRoutes({
               node: { ...change.node, status: change.node.status ?? "active" }
             }))
           );
-          return orgStore.save(next, owner, current.version);
+          return rosterView(identity, orgStore.save(next, owner, current.version));
         } catch (cause) {
           if (cause instanceof StarsOrgConflict || cause instanceof StarsOrgStoreConflict)
             return reply.code(409).send({ error: { code: cause.code } });
@@ -361,7 +342,10 @@ export function registerStarsMissionRoutes({
       },
       (request, reply) => {
         reply.header("cache-control", "private, no-store");
-        const owner = identityFor(request).owner_id;
+        const identity = identityFor(request);
+        if (!ownerAccount(identity))
+          return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+        const owner = identity.owner_id;
         const mission = store.get(request.params.id, owner);
         if (!mission) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
         if (mission.execution) return reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
@@ -503,7 +487,10 @@ export function registerStarsMissionRoutes({
     },
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
-      const owner = identityFor(request).owner_id;
+      const identity = identityFor(request);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+      const owner = identity.owner_id;
       if (isStarsOrganizationScope(request.body.team_scope))
         return reply.code(409).send({ error: "ORGANIZATION_DRAFT_ONLY" });
       const id = "mission-" + request.body.client_request_id;
@@ -519,7 +506,7 @@ export function registerStarsMissionRoutes({
         ...(request.body.goal !== undefined ? { goal: request.body.goal } : {})
       });
       return store.save(
-        { ...mission, admission_goal: mission.goal, author_id: identityFor(request).actor_id },
+        { ...mission, admission_goal: mission.goal, author_id: identity.actor_id },
         owner,
         0
       );
@@ -606,7 +593,13 @@ export function registerStarsMissionRoutes({
 
   app.post<{
     Params: { id: string };
-    Body: { expected_version: number; composition_id: string; manager_instance_id: string };
+    Body: {
+      expected_version: number;
+      composition_id: string;
+      manager_instance_id: string;
+      work_files_sha256?: string;
+      order_workers?: OrderWorkers;
+    };
   }>(
     base + "/:id/execution",
     {
@@ -617,7 +610,14 @@ export function registerStarsMissionRoutes({
           {
             expected_version: Type.Integer({ minimum: 1 }),
             composition_id: Type.String({ pattern: "^[a-f0-9]{64}$" }),
-            manager_instance_id: EntityIdSchema
+            manager_instance_id: EntityIdSchema,
+            work_files_sha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
+            order_workers: Type.Optional(
+              Type.Object(
+                { pricing: EntityIdSchema, stock: EntityIdSchema },
+                { additionalProperties: false }
+              )
+            )
           },
           { additionalProperties: false }
         )
@@ -626,6 +626,8 @@ export function registerStarsMissionRoutes({
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
       const identity = identityFor(request);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
       const owner = identity.owner_id;
       const mission = store.get(request.params.id, owner);
       if (!mission || !projects?.getProject(mission.team_scope, owner))
@@ -633,11 +635,19 @@ export function registerStarsMissionRoutes({
       if (!dag || !teamRuns) return reply.code(503).send({ error: "STARS_EXECUTION_UNAVAILABLE" });
       if (mission.delegation) return reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
       const existing = mission.execution as
-        (MissionRun & { manager_instance_id: string }) | undefined;
-      const { expected_version, composition_id, manager_instance_id } = request.body;
+        | (MissionRun & {
+            manager_instance_id: string;
+            order_workers?: OrderWorkers;
+            work_files_sha256?: string;
+          })
+        | undefined;
+      const { expected_version, composition_id, manager_instance_id, order_workers } = request.body;
       if (existing) {
         return existing.composition_id === composition_id &&
-          existing.manager_instance_id === manager_instance_id
+          existing.manager_instance_id === manager_instance_id &&
+          existing.work_files_sha256 === request.body.work_files_sha256 &&
+          existing.order_workers?.pricing === order_workers?.pricing &&
+          existing.order_workers?.stock === order_workers?.stock
           ? withExecution(mission, owner)
           : reply.code(409).send({ error: "STARS_TEAM_ALREADY_BOUND" });
       }
@@ -648,7 +658,49 @@ export function registerStarsMissionRoutes({
       )
         return reply.code(409).send({ error: "STARS_MISSION_NOT_READY" });
       try {
-        const brief = (mission as Parameters<typeof applyStarsMissionEvent>[0]).brief;
+        const source = mission.automation_source as
+          { run_id: string; goal: string; files?: StarsWorkFiles } | undefined;
+        const inputs = request.body.work_files_sha256 ? source?.files : undefined;
+        if (request.body.work_files_sha256) {
+          if (
+            !inputs ||
+            inputs.sha256 !== request.body.work_files_sha256 ||
+            mission.goal !== source?.goal ||
+            mission.id !== "mission-work-" + source?.run_id
+          )
+            return reply.code(409).send({ error: "STARS_WORK_FILES_CHANGED" });
+          dag.starsWorkEvidence(owner, mission.team_scope, inputs);
+        }
+        const planned = mission as Parameters<typeof applyStarsMissionEvent>[0];
+        const brief = planned.brief;
+        if (!!mission.order_review_sha256 !== !!order_workers)
+          return reply.code(409).send({ error: "STARS_ORDER_ROLES_REQUIRED" });
+        let memberTasks: Map<string, string> | undefined;
+        if (order_workers) {
+          if (
+            mission.goal !== mission.admission_goal ||
+            createHash("sha256").update(mission.goal).digest("hex") !==
+              mission.order_review_sha256 ||
+            planned.agents.length !== 3
+          )
+            return reply.code(409).send({ error: "STARS_ORDER_PLAN_CHANGED" });
+          memberTasks = new Map();
+          for (const [role, id] of Object.entries({
+            manager: manager_instance_id,
+            ...order_workers
+          })) {
+            const agent = planned.agents.find(
+              (item) => item.id === role && item.status !== "replaced"
+            );
+            if (
+              !agent ||
+              memberTasks.has(id) ||
+              agent.role !== (role === "manager" ? "manager" : "executor")
+            )
+              return reply.code(409).send({ error: "STARS_ORDER_ROLES_INVALID" });
+            memberTasks.set(id, agent.task);
+          }
+        }
         // Carry the immutable brief into every real Work part; do not silently
         // discard acceptance criteria when binding a mission to a team.
         const goal = [
@@ -664,7 +716,8 @@ export function registerStarsMissionRoutes({
         const active = teamRuns.activate(identity, mission.team_scope, composition_id, {
           runKey: "stars:" + createHash("sha256").update(mission.id).digest("hex"),
           goal,
-          managerInstance: manager_instance_id
+          managerInstance: manager_instance_id,
+          ...(memberTasks ? { memberTasks } : {})
         });
         const graph = dag.get(active.graph_id, owner, mission.team_scope);
         const managerNode = graph?.nodes.find((node) => node.id === active.manager_node_id);
@@ -675,13 +728,18 @@ export function registerStarsMissionRoutes({
           composition_id,
           graph_id: active.graph_id,
           manager_node_id: managerNode.id,
-          manager_instance_id
+          manager_instance_id,
+          ...(inputs ? { work_files_sha256: inputs.sha256 } : {}),
+          ...(order_workers ? { order_workers } : {})
         };
         return withExecution(
-          store.save(
+          store.bindExecution(
             { ...mission, version: mission.version + 1, execution },
             owner,
-            mission.version
+            mission.version,
+            () => {
+              if (inputs) dag.bindStarsWorkFiles(graph, mission.id, inputs);
+            }
           ),
           owner
         );
@@ -716,6 +774,8 @@ export function registerStarsMissionRoutes({
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
       const identity = identityFor(request);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
       const mission = store.get(request.params.id, identity.owner_id);
       const run = mission?.execution as MissionRun | undefined;
       if (
@@ -728,16 +788,58 @@ export function registerStarsMissionRoutes({
       if (request.body.node_id === run.manager_node_id)
         return reply.code(409).send({ error: "STARS_ONLY_WORKERS_CAN_BE_REPLACED" });
       try {
+        let saved = mission;
         teamRuns.replaceFailedPart(
           identity,
           run.project_id,
           run.composition_id,
           run.graph_id,
           request.body.node_id,
-          request.body.expected_instance_id
+          request.body.expected_instance_id,
+          (workId, replacedAt) => {
+            const graph = dag.get(run.graph_id, identity.owner_id, run.project_id);
+            const node = graph?.nodes.find((item) => item.id === request.body.node_id);
+            const attempt = node?.attempts.at(-1);
+            if (
+              graph?.mode !== "active" ||
+              graph.archived_at ||
+              node?.status !== "failed" ||
+              !attempt ||
+              attempt.work_id !== workId
+            )
+              throw new AgentTeamRunValidationError("Failed attempt is no longer current");
+            const history = (mission.replacement_history ?? []) as Array<{
+              node_id: string;
+              attempt: number;
+            }>;
+            if (history.some((item) => item.node_id === node.id && item.attempt === attempt.number))
+              throw new AgentTeamRunValidationError("This attempt already has a replacement");
+            // Keep only an outcome summary. Never copy agent identities, inputs,
+            // filenames, tool output, failure details or the critic's free text.
+            const verdict = node.result?.review?.verdict;
+            const result = {
+              node_id: node.id,
+              attempt: attempt.number,
+              status: "failed",
+              review: verdict === "PASS" || verdict === "FAIL" ? verdict : null,
+              published_files: node.artifacts.filter((file) => file.published).length,
+              replaced_at: replacedAt
+            };
+            saved = store.save(
+              {
+                ...mission,
+                version: mission.version + 1,
+                replacement_history: [...history, result]
+              },
+              identity.owner_id,
+              mission.version
+            );
+          }
         );
-        return withExecution(mission, identity.owner_id);
+        return withExecution(saved, identity.owner_id);
       } catch (error) {
+        if (error instanceof StarsMissionStoreConflict || error instanceof WorkDagConflict)
+          return reply.code(409).send({ error: error.message });
         if (error instanceof AgentTeamRunNotFoundError)
           return reply.code(404).send({ error: "STARS_PART_NOT_FOUND" });
         if (
@@ -766,26 +868,28 @@ export function registerStarsMissionRoutes({
     },
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
-      const owner = identityFor(request).owner_id;
+      const identity = identityFor(request);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+      const owner = identity.owner_id;
       const mission = store.get(request.params.id, owner);
       const run = mission?.execution as MissionRun | undefined;
       if (!mission || !run || !dag?.owns(run.graph_id, owner, run.project_id))
         return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
-      let graph = dag.get(run.graph_id, owner, run.project_id);
+      const graph = dag.get(run.graph_id, owner, run.project_id);
       if (!graph) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
-      const cancellable = graph.nodes.filter((node) =>
-        ["pending", "running", "blocked"].includes(node.status)
-      );
-      if (cancellable.length && request.body.expected_version !== graph.version)
-        return reply.code(409).send({ error: "STALE_DAG" });
+      // Preserve the legacy acknowledgement on replay, including after a lost response.
+      if (!graph.nodes.some((node) => ["pending", "running", "blocked"].includes(node.status)))
+        return withExecution(mission, owner);
       try {
-        for (const node of cancellable) {
-          graph = dag.control(graph.id, owner, {
-            version: graph.version,
-            action: "cancel_step",
-            node_id: node.id
-          });
-        }
+        // Fence the entire mission before cancelling its children, as /execution/control does.
+        dag.controlMissionMode(
+          graph.id,
+          owner,
+          run.project_id,
+          request.body.expected_version,
+          "cancel"
+        );
         return withExecution(mission, owner);
       } catch (error) {
         if (error instanceof WorkDagConflict || error instanceof ManagerWorkConflict)
@@ -867,37 +971,44 @@ export function registerStarsMissionRoutes({
       if (!mission || !run || !dag) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
       if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
         return reply.code(403).send({ error: "STARS_OWNER_ACCEPTANCE_REQUIRED" });
-      const accepted = mission.execution_acceptance as { graph_version: number } | undefined;
-      if (accepted)
-        return accepted.graph_version === request.body.expected_version
-          ? withExecution(mission, owner)
-          : reply.code(409).send({ error: "STARS_RESULT_ALREADY_ACCEPTED" });
+      const accepted = mission.execution_acceptance as AcceptedResult | undefined;
+      if (accepted) {
+        if (accepted.accepted_by !== owner || accepted.graph_id !== run.graph_id)
+          return reply.code(409).send({ error: "STARS_ACCEPTANCE_REQUIRED" });
+        if (accepted.graph_version === request.body.expected_version)
+          return withExecution(mission, owner);
+        if (mission.work_continuation)
+          return reply.code(409).send({ error: "STARS_RESULT_ALREADY_ACCEPTED" });
+      }
       const graph = dag.get(run.graph_id, owner, run.project_id);
       if (!graph) return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
       if (graph.version !== request.body.expected_version)
         return reply.code(409).send({ error: "STALE_DAG" });
       const manager = graph.nodes.find((node) => node.id === run.manager_node_id);
       if (
+        graph.archived_at ||
+        graph.mode !== "active" ||
         !graph.nodes.every((node) => node.status === "completed" && node.artifacts.length > 0) ||
         manager?.result?.review?.verdict !== "PASS"
       )
         return reply.code(409).send({ error: "STARS_RESULT_NOT_VERIFIED" });
       try {
+        if (graph.nodes.some((step) => !dag.starsInputsAllowed(graph, step)))
+          return reply.code(409).send({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
         const { files } = dag.results(graph.id, owner);
-        const evidence = files.map(({ id, node_id, name, version, sha256 }) => ({
-          id,
-          node_id,
-          name,
-          version,
-          sha256
-        }));
+        const evidence = starsEvidence(files);
+        // Metadata changes bump the plan version. A renewed receipt can only
+        // bind the same verified files, never silently replace the accepted set.
+        const sha256 = createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
+        if (accepted && accepted.sha256 !== sha256)
+          return reply.code(409).send({ error: "STARS_WORK_FILES_CHANGED" });
         const acceptance = {
           graph_id: graph.id,
           graph_version: graph.version,
           accepted_at: new Date().toISOString(),
           accepted_by: identity.actor_id,
           evidence,
-          sha256: createHash("sha256").update(JSON.stringify(evidence)).digest("hex")
+          sha256
         };
         return withExecution(
           store.save(
@@ -919,8 +1030,110 @@ export function registerStarsMissionRoutes({
     }
   );
 
-  const ownerAccount = (identity: IdentityContext) =>
-    identity.actor_kind === "owner" && identity.actor_id === identity.owner_id;
+  app.post<{
+    Params: { id: string };
+    Body: {
+      accepted_sha256: string;
+      goal: string;
+      steps?: string[];
+      auto_repair?: boolean;
+      max_model_requests?: number;
+      acknowledge_cost: true;
+    };
+  }>(
+    base + "/:id/execution/continue-work",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            accepted_sha256: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+            goal: Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }),
+            steps: Type.Optional(
+              Type.Array(Type.String({ minLength: 1, maxLength: 4000, pattern: "\\S" }), {
+                maxItems: 4
+              })
+            ),
+            auto_repair: Type.Optional(Type.Boolean()),
+            max_model_requests: Type.Optional(Type.Integer({ minimum: 3, maximum: 18 })),
+            acknowledge_cost: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      const identity = identityFor(request);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
+      const owner = identity.owner_id;
+      const mission = store.get(request.params.id, owner);
+      const run = mission?.execution as MissionRun | undefined;
+      if (
+        !mission ||
+        !run ||
+        !dag ||
+        run.project_id !== mission.team_scope ||
+        !projects?.getProject(run.project_id, owner)
+      )
+        return reply.code(404).send({ error: "STARS_RUN_NOT_FOUND" });
+      const accepted = mission.execution_acceptance as AcceptedResult | undefined;
+      if (
+        !accepted ||
+        accepted.accepted_by !== owner ||
+        accepted.graph_id !== run.graph_id ||
+        accepted.sha256 !== request.body.accepted_sha256
+      )
+        return reply.code(409).send({ error: "STARS_ACCEPTANCE_REQUIRED" });
+      const previous = mission.work_continuation as
+        { goal: string; steps?: string[]; auto_repair?: boolean; sha256: string } | undefined;
+      const goal = request.body.goal.trim();
+      const steps = (request.body.steps ?? []).map((s) => s.trim());
+      const repair = request.body.auto_repair ?? false;
+      const limit = 3 * (1 + steps.length + Number(repair));
+      if ((request.body.max_model_requests ?? 3) !== limit)
+        return reply.code(400).send({ error: "STARS_PLAN_LIMIT_MISMATCH" });
+      if (previous)
+        return previous.goal === goal &&
+          previous.sha256 === accepted.sha256 &&
+          (previous.auto_repair ?? false) === repair &&
+          JSON.stringify(previous.steps ?? []) === JSON.stringify(steps)
+          ? withExecution(mission, owner)
+          : reply.code(409).send({ error: "STARS_ALREADY_CONTINUED" });
+      try {
+        const graph = dag.get(run.graph_id, owner, run.project_id);
+        if (
+          !graph ||
+          graph.archived_at ||
+          graph.mode !== "active" ||
+          graph.version !== accepted.graph_version
+        )
+          return reply.code(409).send({ error: "STALE_DAG" });
+        const saved = store.continueInWork(mission, owner, () =>
+          dag.startAcceptedStarsWork(
+            graph,
+            run.manager_node_id,
+            goal,
+            accepted.sha256,
+            steps,
+            repair
+          )
+        );
+        return withExecution(saved, owner);
+      } catch (error) {
+        if (
+          error instanceof WorkDagConflict ||
+          error instanceof StarsMissionStoreConflict ||
+          error instanceof ManagerWorkConflict
+        )
+          return reply.code(409).send({ error: error.message });
+        throw error;
+      }
+    }
+  );
+
   const published = (identity: IdentityContext, id: string) => {
     const matches = starsProjectAccess(store, membership, identity).filter(
       (access) => access.mission.id === id
@@ -949,6 +1162,9 @@ export function registerStarsMissionRoutes({
       manager_node_id: run.manager_node_id,
       parts
     });
+    const restricted = new Set(
+      graph.nodes.filter((step) => !dag?.starsInputsAllowed(graph, step)).map((step) => step.id)
+    );
     return {
       id: mission.id,
       version: mission.version,
@@ -963,25 +1179,39 @@ export function registerStarsMissionRoutes({
           id: node.id,
           title: node.title,
           status: node.status,
-          reason: node.reason,
           depends_on: node.depends_on,
           assignee: node.assignee,
-          attempt: node.attempt,
-          review: node.review,
-          goal: graph.nodes.find(
-            (step) => step.id === node.id && dag?.starsInputsAllowed(graph, step)
-          )?.goal,
-          files: node.files.map(({ id, name, version, sha256, bytes }) => ({
-            id,
-            name,
-            version,
-            sha256,
-            bytes
-          }))
+          // No free-text feedback, input IDs, files or diagnostics after revocation.
+          ...(restricted.has(node.id)
+            ? {
+                reason: "STARS_MESSAGE_ACCESS_REVOKED",
+                attempt: null,
+                review: null,
+                files: [],
+                inputs_revoked: true
+              }
+            : {
+                reason: node.reason,
+                attempt: node.attempt ? { number: node.attempt.number } : null,
+                review: node.review,
+                ...(node.correction ? { correction: node.correction } : {}),
+                goal: graph.nodes.find((step) => step.id === node.id)?.goal,
+                files: node.files.map(({ id, name, version, sha256, bytes }) => ({
+                  id,
+                  name,
+                  version,
+                  sha256,
+                  bytes
+                }))
+              })
         }))
       },
-      execution_acceptance: mission.execution_acceptance,
-      node_messages: starsNodeMessages(mission)
+      // A receipt covers the complete manifest, including file names. A
+      // filtered manifest would no longer match the original acceptance.
+      ...(restricted.size ? {} : { execution_acceptance: mission.execution_acceptance }),
+      node_messages: starsNodeMessages(mission).filter(
+        (message) => !restricted.has(message.node_id)
+      )
     };
   };
 
@@ -1045,7 +1275,7 @@ export function registerStarsMissionRoutes({
   app.get(base, (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const identity = identityFor(request);
-    const own = store.list(identity.owner_id);
+    const own = ownerAccount(identity) ? store.list(identity.owner_id) : [];
     const shared = starsProjectAccess(store, membership, identity);
     const counts = new Map<string, number>();
     for (const { id } of [...own, ...shared.map(({ mission }) => mission)])
@@ -1066,7 +1296,7 @@ export function registerStarsMissionRoutes({
   app.get<{ Params: { id: string } }>(base + "/:id", { schema: { params } }, (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const identity = identityFor(request);
-    const mission = store.get(request.params.id, identity.owner_id);
+    const mission = ownerAccount(identity) ? store.get(request.params.id, identity.owner_id) : null;
     if (mission) return withExecution(mission, identity.owner_id);
     const access = published(identity, request.params.id);
     const view = access && sharedView(access);
@@ -1094,6 +1324,12 @@ export function registerStarsMissionRoutes({
       const { node_id } = request.query;
       if (node_id && !view.execution_status.nodes.some((node) => node.id === node_id))
         return reply.code(404).send({ error: "STARS_STEP_NOT_FOUND" });
+      if (
+        view.execution_status.nodes.some(
+          (step) => (!node_id || step.id === node_id) && "inputs_revoked" in step
+        )
+      )
+        return reply.code(409).send({ error: "STARS_MESSAGE_ACCESS_REVOKED" });
       try {
         const archive = dag.resultsArchive(
           view.execution_status.graph_id,
@@ -1125,7 +1361,8 @@ export function registerStarsMissionRoutes({
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
       const identity = identityFor(request);
-      if (!collaboration) return reply.code(404).send({ error: "COLLABORATION_UNAVAILABLE" });
+      if (!ownerAccount(identity) || !collaboration)
+        return reply.code(404).send({ error: "COLLABORATION_UNAVAILABLE" });
       const missionOwnerId = collaboration.missionOwner(request.params.id);
       if (!missionOwnerId) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
       const mission = store.get(request.params.id, missionOwnerId);
@@ -1134,7 +1371,7 @@ export function registerStarsMissionRoutes({
       if (!projectId) return reply.code(409).send({ error: "MISSION_PROJECT_MISSING" });
       if (
         identity.owner_id !== missionOwnerId &&
-        !membership?.canAccess(projectId, identity.owner_id)
+        membership?.access(projectId, identity.owner_id, "editor")?.ownerId !== missionOwnerId
       )
         return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
       const brief = (mission as { brief?: { responsible?: string } }).brief;
@@ -1343,6 +1580,8 @@ export function registerStarsMissionRoutes({
     (request, reply) => {
       reply.header("cache-control", "private, no-store");
       const identity = identityFor(request);
+      if (!ownerAccount(identity))
+        return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
       const owner = identity.owner_id;
       const current = store.get(request.params.id, owner);
       if (!current) return reply.code(404).send({ error: "STARS_MISSION_NOT_FOUND" });
@@ -1355,8 +1594,6 @@ export function registerStarsMissionRoutes({
       try {
         const mission = current as Parameters<typeof applyStarsMissionEvent>[0];
         if (current.delegation) {
-          if (identity.actor_kind !== "owner" || identity.actor_id !== owner)
-            return reply.code(403).send({ error: "STARS_OWNER_CONTROL_REQUIRED" });
           checkDelegatedStarsEvidence(
             dag,
             current.delegation as { graph_id: string; project_id: string },

@@ -1,4 +1,9 @@
 import type { CustomConnectorCatalog } from "./integrations/custom-connector-catalog.js";
+import {
+  orderReceiver,
+  registerOrderRoutes
+} from "./integrations/custom-connector-orders-routes.js";
+import type { OrderInbox } from "./integrations/custom-connector-orders.js";
 import { adaptProjectReasoningRequest } from "./account-settings/adaptive-reasoning.js";
 import { registerBusinessScenarioRoutes } from "./business-scenario-routes.js"; // Harness 2 wiring (2 lines)
 import { registerDocumentWorkspaceRoutes } from "./document-workspace-routes.js";
@@ -37,6 +42,10 @@ import type {
 } from "./integrations/custom-connector-mode-store.js";
 import { registerCustomConnectorModeRoutes } from "./integrations/custom-connector-mode-routes.js";
 import { CustomConnectorHandoff } from "./integrations/custom-connector-handoff.js";
+import {
+  createStarsProposalGuard,
+  createStarsToolGuard
+} from "./integrations/custom-connector-stars-guard.js";
 import { registerCustomConnectorLibraryRoutes } from "./integrations/custom-connector-library-routes.js";
 import { streamWithServices, type ServiceToolAccess } from "./integrations/chat-tools.js";
 import type { McpDiscovery } from "./mcp-discovery.js";
@@ -229,6 +238,7 @@ import { registerArtifactContextRoutes } from "./artifact-context-routes.js";
 import type { ManagerWorkCoordinator } from "./manager-work-coordinator.js";
 import { registerManagerWorkRoutes } from "./manager-work-routes.js";
 import { registerStarsMissionRoutes } from "./stars-mission-routes.js";
+import { resolveStarsContext } from "./stars-context-access.js";
 import { registerStarsAgentContextRoutes } from "./stars-agent-context-routes.js";
 import { registerStarsTriggerRoutes } from "./stars-trigger-routes.js";
 import { registerMeetingRoutes } from "./meeting-routes.js";
@@ -304,6 +314,7 @@ import type {
 } from "@cosmora/db";
 import { QuotaExceededError } from "./account-settings/account-store.js";
 import { registerResearchRoutes } from "./research/research-routes.js";
+import { ResearchDocuments } from "./research/research-documents.js";
 import type { ResearchCoordinator } from "./research/research-coordinator.js";
 import type { ResearchStore } from "./research/research-store.js";
 import { registerMediaRoutes } from "./media/media-routes.js";
@@ -323,6 +334,7 @@ import type { ServiceAccounts } from "./integrations/oauth-runtime.js";
 export interface AppDependencies {
   serviceAccounts?: ServiceAccounts;
   customConnectorStore?: CustomConnectorStore;
+  orderInbox?: OrderInbox;
   customConnectorCatalog?: CustomConnectorCatalog;
   customConnectorBuilder?: CustomConnectorBuilder;
   customConnectorModeStore?: CustomConnectorModeStore;
@@ -874,6 +886,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       return;
     if (request.method === "POST" && dependencies.payStore && path === "/api/v1/pay/relay") return;
     // Signed inbound webhook deliveries authenticate with HMAC inside the route.
+    if (dependencies.orderInbox && request.method === "POST" && orderReceiver.test(request.url))
+      return;
     if (request.method === "POST" && path.startsWith("/api/v1/developer/v1/webhooks/receive/"))
       return;
     if (
@@ -1047,6 +1061,7 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       draft_library: Boolean(dependencies.customConnectorStore),
       ai_builder: Boolean(dependencies.customConnectorBuilder),
       proposal_modes: Boolean(dependencies.customConnectorModeStore),
+      ...(dependencies.orderInbox ? { order_inbox: true } : {}),
       http: Boolean(dependencies.customConnectorRuntime),
       oauth: Boolean(dependencies.customConnectorRuntime?.oauth),
       mcp: Boolean(dependencies.customMcpRuntime),
@@ -1080,6 +1095,21 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     if (dependencies.config.nodeEnv === "production")
       assertCustomOwnerSession(identityFor(request), dependencies.identityStore);
   };
+  if (dependencies.orderInbox)
+    registerOrderRoutes(
+      app,
+      {
+        ...(dependencies.projectStore ? { projects: dependencies.projectStore } : {}),
+        ownerActive: (ownerId) =>
+          (dependencies.ownerPrivacy?.overview(ownerId).lifecycle ?? "active") === "active",
+        origin: dependencies.config.webOrigin,
+        identityFor,
+        assertSessionCurrent: assertCustomSessionCurrent
+      },
+      dependencies.orderInbox,
+      dependencies.starsMissionStore
+    );
+  dependencies.customConnectorModeStore?.setStarsAuthority(createStarsToolGuard(dependencies));
   if (dependencies.customConnectorModeStore)
     registerCustomConnectorModeRoutes(
       app,
@@ -1096,7 +1126,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.customConnectorRuntime
         ? new CustomConnectorHandoff(
             dependencies.customConnectorModeStore,
-            dependencies.customConnectorRuntime.execution
+            dependencies.customConnectorRuntime.execution,
+            createStarsProposalGuard(dependencies)
           )
         : undefined,
       ({ ownerId, projectId }) => {
@@ -1501,6 +1532,13 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     const coordinator = registerResearchRoutes({
       app,
       store: dependencies.researchStore,
+      ...(dependencies.documentLibrary && projectSourceStore
+        ? {
+            documents: new ResearchDocuments(dependencies.documentLibrary, (project, owner) =>
+              projectSourceStore.excludedDocumentFileIds(project, owner)
+            )
+          }
+        : {}),
       ...(dependencies.modelGateway ? { gateway: dependencies.modelGateway } : {}),
       ...(dependencies.manager ? { manager: dependencies.manager } : {}),
       ...(dependencies.researchBudget ? { ownerBudget: dependencies.researchBudget } : {}),
@@ -2178,35 +2216,21 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
     registerStarsAgentContextRoutes({
       app,
       identityFor,
-      resolveMission: (ownerId, missionId) => {
-        const stored = dependencies.starsMissionStore!.get(missionId, ownerId);
-        if (!stored) return null;
-        const state = stored as unknown as {
-          id: string;
-          team_scope: string;
-          agents?: Array<{ id: string }>;
-        };
-        return {
-          agent_id: state.agents?.[0]?.id ?? "mission-manager",
-          business_id: state.team_scope,
-          project_id: state.team_scope
-        };
+      resolveMission: (ownerId, missionId, requested) => {
+        if (!projectSourceStore) return null;
+        const target = resolveStarsContext(dependencies, ownerId, missionId, requested);
+        if (!target || dependencies.emergencyStopStore?.getBlockingStop(target.project_id, ownerId))
+          return null;
+        return target;
       },
+      revokedSources: (ownerId, projectId) =>
+        projectSourceStore!.excludedSourceIds(projectId, ownerId),
       knowledge: (ownerId, businessId, projectId) =>
         dependencies
-          .generalChatStore!.contextMemory.list(ownerId)
-          .items.filter(
-            (item) =>
-              item.scope !== "project" || item.scope_id === null || item.scope_id === projectId
-          )
+          .generalChatStore!.contextMemory.projectContextEntries(projectId, ownerId)
           .map((item) => ({
             id: item.id,
-            scope:
-              item.scope === "personal"
-                ? "personal"
-                : item.scope === "project"
-                  ? "project"
-                  : "team",
+            scope: "project",
             kind:
               item.kind === "decision" || item.kind === "constraint"
                 ? item.kind

@@ -14,7 +14,11 @@ import { WorkspaceIcon } from "./workspace-icons";
 import { COMPOSER_SKILLS, type ComposerSkill } from "./composer-skills";
 import { droppedComposerFiles } from "./chat-drop-policy";
 
-export function useChatAttachments(scope: string) {
+const isPhotoFile = (file: File) => /\.(png|jpe?g)$/i.test(file.name);
+const photoCount = (files: ChatAttachment[]) =>
+  files.filter((file) => "kind" in file && file.kind === "image").length;
+
+export function useChatAttachments(scope: string, { textOnly = false } = {}) {
   const scopeRef = useRef(scope);
   const operationRef = useRef(0);
   if (scopeRef.current !== scope) {
@@ -54,14 +58,27 @@ export function useChatAttachments(scope: string) {
       if (files.length + selected.length > CHAT_ATTACHMENT_LIMITS.files) {
         throw new Error("Можно прикрепить до 4 файлов.");
       }
+      // File choosers only hint at accepted formats. Validate the whole batch before decoding it.
+      if (
+        textOnly &&
+        selected.some((file) => isPhotoFile(file) || file.type.startsWith("image/"))
+      ) {
+        throw new Error(
+          "В материалы проекта можно добавить текст, код, PDF и DOCX. Изображения можно прикрепить к сообщению в чате."
+        );
+      }
+      if (
+        photoCount(files) + selected.filter(isPhotoFile).length >
+        CHAT_ATTACHMENT_LIMITS.imageCount
+      ) {
+        throw new Error(
+          "К сообщению можно прикрепить до " + CHAT_ATTACHMENT_LIMITS.imageCount + " изображений."
+        );
+      }
       const added: ChatAttachment[] = [];
       for (const file of selected) {
         if (scopeRef.current !== scope || operationRef.current !== operation) return;
-        added.push(
-          await (/\.(png|jpe?g)$/i.test(file.name)
-            ? prepareChatImage(file)
-            : decodeChatAttachment(file))
-        );
+        added.push(await (isPhotoFile(file) ? prepareChatImage(file) : decodeChatAttachment(file)));
       }
       const next = [...files, ...added];
       if (!isValidChatAttachments(next)) {
@@ -83,7 +100,7 @@ export function useChatAttachments(scope: string) {
       }
     }
   };
-  return { files, reading, error, add, replace, snapshotFiles, snapshotReading };
+  return { files, reading, error, textOnly, add, replace, snapshotFiles, snapshotReading };
 }
 
 export function ChatAttachmentPicker({
@@ -143,6 +160,7 @@ export function ChatAttachmentPicker({
   }, [open]);
   const documents = [...CHAT_TEXT_EXTENSIONS, "pdf", "docx"].map((ext) => "." + ext).join(",");
   const canAttach = !disabled && !reading && files.length < CHAT_ATTACHMENT_LIMITS.files;
+  const fullPhotoBatch = photoCount(files) >= CHAT_ATTACHMENT_LIMITS.imageCount;
 
   function pick(accept: string) {
     if (!canAttach || !inputRef.current) return;
@@ -170,7 +188,7 @@ export function ChatAttachmentPicker({
         if (!Array.from(event.dataTransfer.types).includes("Files")) return;
         event.preventDefault();
         event.stopPropagation();
-        const files = droppedComposerFiles(event.dataTransfer, { disabled, reading, textOnly });
+        const files = droppedComposerFiles(event.dataTransfer, { disabled, reading });
         if (files.length) onAdd(files);
       }}
     >
@@ -185,7 +203,7 @@ export function ChatAttachmentPicker({
         onChange={(event) => {
           const selected = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
-          if (selected.length) onAdd(selected);
+          if (!disabled && !reading && selected.length) onAdd(selected);
         }}
       />
       <button
@@ -228,7 +246,8 @@ export function ChatAttachmentPicker({
               <button
                 aria-label="Прикрепить фото"
                 type="button"
-                disabled={!canAttach}
+                title={fullPhotoBatch ? "Достигнут лимит изображений для сообщения" : undefined}
+                disabled={!canAttach || fullPhotoBatch}
                 onClick={() => pick(".png,.jpg,.jpeg")}
               >
                 <WorkspaceIcon name="images" />

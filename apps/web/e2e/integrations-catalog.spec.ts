@@ -77,8 +77,24 @@ test("catalog shows implemented integrations and honest connector state", async 
   await expect(
     panel.locator("article").filter({ hasText: "Office" }).getByTitle("Настроить", { exact: true })
   ).toBeVisible();
-  // Telegram is still honestly marked as unsupported.
-  await expect(panel.locator("article").filter({ hasText: "Telegram" })).toContainText("В планах");
+  // Personal Telegram messages are distinct from the read-only bot identity template.
+  await expect(
+    panel
+      .locator("article")
+      .filter({ has: page.getByRole("heading", { name: "Telegram", exact: true }) })
+  ).toContainText("В планах");
+  for (const name of [
+    "Telegram Bot API",
+    "GitHub Projects",
+    "Dropbox",
+    "Google Tasks",
+    "Microsoft Teams",
+    "Linear"
+  ]) {
+    await expect(
+      panel.locator("article").filter({ has: page.getByRole("heading", { name, exact: true }) })
+    ).toContainText("Шаблон · Только чтение");
+  }
 });
 
 test("catalog reflects account access for the selected project", async ({ page }) => {
@@ -120,12 +136,108 @@ test("catalog reflects account access for the selected project", async ({ page }
   });
   await expect(gmail.getByText("Подключён", { exact: true }).first()).toBeVisible();
   await expect(calendar).toContainText("OAuth требует настройки");
+  const gitlab = page.getByRole("link", { name: /Настроить GitLab/ });
+  await expect(gitlab).toHaveAttribute("href", "/custom-integrations/catalog-a?preset=gitlab");
   const project = page.getByRole("combobox", { name: "Проект для интеграций" });
   await project.click();
   await page.getByRole("option", { name: "catalog-b", exact: true }).click();
   await expect(gmail).toContainText("Доступ истёк или отозван");
+  await expect(gitlab).toHaveAttribute("href", "/custom-integrations/catalog-b?preset=gitlab");
   fail = true;
   await project.click();
   await page.getByRole("option", { name: "catalog-a", exact: true }).click();
   await expect(gmail).toContainText("Не удалось проверить доступ");
+  await gmail.getByRole("button", { name: /Доступ/ }).click();
+  const retry = page.getByRole("button", { name: "Повторить проверку доступа" });
+  await expect(retry).toBeVisible();
+  fail = false;
+  await retry.click();
+  await expect(page.getByRole("region", { name: "Подключения сервисов проекта" })).toContainText(
+    "Вход подтверждён"
+  );
+  await expect(retry).toHaveCount(0);
+});
+
+test("read templates open the requested project tool and only report confirmed checks", async ({
+  page
+}) => {
+  await page.addInitScript(() => localStorage.setItem("kosmora:profile-onboarding.v1", "done"));
+  await page.route("**/api/v1/projects", (route) =>
+    route.fulfill({ json: { items: [{ id: "pilot", title: "Pilot", status: "ACTIVE" }] } })
+  );
+  let queries = 0;
+  await page.route("**/api/v1/projects/pilot/integrations/services", (route) =>
+    route.fulfill({
+      json: {
+        stopped: false,
+        services: [
+          {
+            id: "linear",
+            app: "Linear",
+            operations: [{ id: "issues", kind: "read" }],
+            configured: true
+          },
+          {
+            id: "telegram-bot",
+            app: "Telegram Bot API",
+            operations: [{ id: "bot", kind: "read" }],
+            configured: false
+          },
+          {
+            id: "github-projects",
+            app: "GitHub Projects",
+            operations: [{ id: "projects", kind: "read" }],
+            configured: true,
+            last_success_at: queries ? "2026-12-27T15:00:00Z" : null
+          }
+        ]
+      }
+    })
+  );
+  await page.route(
+    "**/api/v1/projects/pilot/integrations/services/*/tools/*/call",
+    async (route) => {
+      expect(route.request().url()).toContain("/github-projects/tools/projects/call");
+      expect(route.request().postDataJSON()).toMatchObject({
+        arguments: { organization: "octocat" }
+      });
+      queries++;
+      await route.fulfill({
+        json: { status: "EXECUTED", result: { data: { items: [{ title: "Sprint" }] } } }
+      });
+    }
+  );
+  await page.goto("/?surface=apps");
+  const card = (name: string) =>
+    page.locator("article").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  const gh = card("GitHub Projects");
+  await expect(gh).toContainText("Успешных проверок пока нет");
+  await expect(card("Telegram Bot API")).toContainText("Нужен серверный доступ");
+  await card("Telegram Bot API")
+    .getByRole("button", { name: /Доступ/ })
+    .click();
+  const panel = page.getByRole("region", { name: "Подключения сервисов проекта" });
+  await expect(panel).toContainText("нет активного подключения");
+  await expect(panel.getByText("Задачи Linear", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Каталог", exact: true }).click();
+  await gh.getByRole("button", { name: /Доступ/ }).click();
+  await panel.getByText("Проекты организации", { exact: true }).click();
+  await panel.getByLabel("Организация GitHub").fill("octocat");
+  await panel.getByRole("button", { name: "Выполнить операцию" }).click();
+  await expect(panel).toContainText("Sprint");
+  await expect(panel).toContainText("Последняя успешная проверка");
+  await page.getByRole("button", { name: "Каталог", exact: true }).click();
+  await expect(gh).toContainText("Последняя успешная проверка");
+  await expect(card("Linear")).toContainText("Успешных проверок пока нет");
+  await page.getByLabel("Поиск приложений").fill("GitHub Projects");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(gh).toBeVisible();
+    expect(await gh.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    if (process.env.KOSMORA_CAPTURE_CATALOG)
+      await gh.screenshot({
+        path: process.env.KOSMORA_CAPTURE_CATALOG + "/catalog-" + width + ".png"
+      });
+  }
+  expect(queries).toBe(1);
 });

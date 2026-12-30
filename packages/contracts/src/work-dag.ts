@@ -105,6 +105,10 @@ export interface WorkDagAttempt {
   started_at: string;
   source_artifact_ids: string[];
   repair?: { rejected_attempt: number; reason: string };
+  /** Selected at dispatch. Never infer a method for historical attempts. */
+  repair_outcome?: "critic_pass" | "critic_rejected" | "unconfirmed";
+  repair_method?:
+    "recalculate" | "verify_sources" | "validate_structure" | "check_coverage" | "rebuild";
   organization_reassignment?: OrganizationReassignment;
   organization_quality?: OrganizationQualityGrant;
   organization_quality_revision?: OrganizationQualityRevision;
@@ -163,7 +167,22 @@ export type OrganizationParallelExecution = {
   status: "running" | "paused" | "stopped" | "completed";
   reason?: string;
 };
+/** Owner-approved references only. The original bytes stay in the source Work project. */
+export type StarsWorkFiles = {
+  graph_id: string;
+  files: {
+    id: string;
+    node_id: string;
+    name: string;
+    version: number;
+    bytes: number;
+    sha256: string;
+  }[];
+  sha256: string;
+};
+
 export interface WorkDag {
+  stars_work_files?: StarsWorkFiles;
   id: string;
   project_id: string;
   owner_id: string;
@@ -172,6 +191,8 @@ export interface WorkDag {
   client_request_id: string;
   title: string;
   mode: "active" | "paused" | "cancelled";
+  /** A project-wide resume cannot release an independent Stars pause. */
+  mission_paused?: true;
   archived_at?: string;
   /** Immutable organization handoff; not an agent grant or execution authorization. */
   organization_stage?: {

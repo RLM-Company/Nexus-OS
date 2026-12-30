@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { compileCustomConnectorDraft } from "./custom-connector-draft.js";
+import {
+  compileCustomConnectorDraft,
+  connectorObjectSchema,
+  scalarSchema
+} from "./custom-connector-draft.js";
 import type { CustomConnectorDraft } from "./custom-connector-store.js";
 import { canonicalIntegrationArguments } from "../integration-request-key.js";
 
@@ -55,11 +59,12 @@ export function exportCustomConnectorPackage(draft: CustomConnectorDraft) {
       paths[op.path] ?? (paths[op.path] = Object.create(null) as Record<string, unknown>);
     item[op.method.toLowerCase()] = {
       security,
+      ...(op.record_readback ? { "x-kosmora-readback": op.record_readback } : {}),
       parameters: op.parameters.map((param) => ({
         name: param.name,
         in: param.location,
         required: param.required,
-        schema: { type: param.type }
+        schema: scalarSchema(param)
       })),
       ...(op.body
         ? {
@@ -67,16 +72,7 @@ export function exportCustomConnectorPackage(draft: CustomConnectorDraft) {
               required: op.body.required,
               content: {
                 "application/json": {
-                  schema: {
-                    type: "object",
-                    additionalProperties: false,
-                    required: op.body.fields
-                      .filter((field) => field.required)
-                      .map((field) => field.name),
-                    properties: Object.fromEntries(
-                      op.body.fields.map((field) => [field.name, { type: field.type }])
-                    )
-                  }
+                  schema: connectorObjectSchema(op.body.fields)
                 }
               }
             }

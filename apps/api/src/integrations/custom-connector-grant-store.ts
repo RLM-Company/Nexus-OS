@@ -6,8 +6,10 @@ import type {
   CustomConnectorStore
 } from "./custom-connector-store.js";
 import type { CustomCredentialCipher } from "./custom-connector-credentials.js";
+import { accountOperation, providerAccount } from "./custom-connector-account.js";
 
 type GrantRow = {
+  account_check: number;
   revision: number;
   generation: string;
   operation_ids_json: string;
@@ -22,6 +24,7 @@ type GrantRow = {
   oauth_refresh_remaining: number;
 };
 type CreateGrant = {
+  check_account?: boolean;
   revision: number;
   draft_sha256: string;
   operations: string[];
@@ -69,13 +72,14 @@ export class CustomConnectorGrantStore {
   private row(scope: CustomScope, id: string) {
     return this.db
       .prepare(
-        "SELECT revision,generation,operation_ids_json,credential_ciphertext,expires_at,max_calls,calls_admitted,oauth_profile_sha256,oauth_access_expires_at,oauth_refresh_ciphertext,oauth_refresh_state,oauth_refresh_remaining FROM kosmora_custom_connector_grants WHERE owner_id=? AND project_id=? AND connector_id=?"
+        "SELECT revision,generation,operation_ids_json,credential_ciphertext,expires_at,max_calls,calls_admitted,oauth_profile_sha256,oauth_access_expires_at,oauth_refresh_ciphertext,oauth_refresh_state,oauth_refresh_remaining,account_check FROM kosmora_custom_connector_grants WHERE owner_id=? AND project_id=? AND connector_id=?"
       )
       .get(scope.ownerId, scope.projectId, id) as GrantRow | undefined;
   }
 
   private metadata(row: GrantRow) {
     return {
+      ...(row.account_check === 1 ? { check_account: true } : {}),
       revision: row.revision,
       generation: row.generation,
       operations: JSON.parse(row.operation_ids_json) as string[],
@@ -157,6 +161,11 @@ export class CustomConnectorGrantStore {
         .map((operation) => saved.draft.operations.find((candidate) => candidate.id === operation));
       const first = operations[0]?.exact_auth;
       if (
+        input.check_account &&
+        (first?.kind !== "bearer" || !providerAccount(saved.draft.base_url) || input.max_calls < 2)
+      )
+        throw Error("CUSTOM_ACCOUNT_UNSUPPORTED");
+      if (
         !first ||
         operations.some(
           (op) => !op?.exact_auth || JSON.stringify(op.exact_auth) !== JSON.stringify(first)
@@ -226,9 +235,10 @@ export class CustomConnectorGrantStore {
         );
       this.db
         .prepare(
-          "UPDATE kosmora_custom_connector_grants SET oauth_profile_sha256=?,oauth_access_expires_at=?,oauth_refresh_ciphertext=?,oauth_refresh_state=?,oauth_refresh_remaining=? WHERE generation=?"
+          "UPDATE kosmora_custom_connector_grants SET account_check=?,oauth_profile_sha256=?,oauth_access_expires_at=?,oauth_refresh_ciphertext=?,oauth_refresh_state=?,oauth_refresh_remaining=? WHERE generation=?"
         )
         .run(
+          input.check_account === true ? 1 : 0,
           oauth?.profileSha256 ?? null,
           oauth?.expiresAt ?? null,
           refreshCiphertext,
@@ -269,7 +279,11 @@ export class CustomConnectorGrantStore {
       saved.state !== "draft" ||
       saved.revision !== revision ||
       row.expires_at <= this.now() ||
-      !(JSON.parse(row.operation_ids_json) as string[]).includes(operation)
+      (operation === accountOperation
+        ? row.account_check !== 1 ||
+          !row.credential_ciphertext ||
+          !providerAccount(saved.draft.base_url)
+        : !(JSON.parse(row.operation_ids_json) as string[]).includes(operation))
     )
       throw Error("CUSTOM_GRANT_CHANGED");
     const requirement = saved.draft.operations.find(
@@ -332,7 +346,11 @@ export class CustomConnectorGrantStore {
         )
         .run(generation).changes;
       if (changed !== 1) throw Error("CUSTOM_OAUTH_REAUTH_REQUIRED");
-      return { refreshToken: token.value, profileSha256: row.oauth_profile_sha256, saved };
+      return {
+        refreshToken: token.value,
+        profileSha256: row.oauth_profile_sha256,
+        saved
+      };
     });
   }
 
@@ -368,7 +386,10 @@ export class CustomConnectorGrantStore {
       const refresh =
         row.oauth_refresh_remaining > 0
           ? this.cipher.seal(
-              { ...credentialScope, purpose: "oauth-refresh:" + generation + ":" + profileSha256 },
+              {
+                ...credentialScope,
+                purpose: "oauth-refresh:" + generation + ":" + profileSha256
+              },
               { kind: "bearer", value: grant.refreshToken }
             )
           : null;
@@ -394,6 +415,37 @@ export class CustomConnectorGrantStore {
     } catch {
       /* Already fenced; the deleted or fenced grant is unusable. */
     }
+  }
+
+  // Keep the opaque HTTP validator out of approvals, UI and audit details.
+  // The envelope can only be opened for this grant, proposal and original URL.
+  recordVersion(
+    scope: CustomScope,
+    id: string,
+    revision: number,
+    generation: string,
+    operation: string,
+    fingerprint: string,
+    purpose:
+      | "record-version"
+      | "github-issue-number"
+      | "gitlab-issue-iid"
+      | "created-record-id"
+      | "verified-account" = "record-version"
+  ) {
+    const { saved } = this.assertActive(scope, id, revision, generation, operation);
+    const context = {
+      ...scope,
+      connectorId: id,
+      revision,
+      draftSha256: saved.draft.draft_sha256,
+      baseUrl: saved.draft.base_url,
+      purpose: purpose + ":" + generation + ":" + fingerprint
+    };
+    return {
+      seal: (value: string) => this.cipher.seal(context, { kind: "bearer", value }),
+      open: (envelope: string) => this.cipher.open(context, envelope).value
+    };
   }
 
   /** Count before network, never refund an unknown external outcome. */

@@ -1,17 +1,23 @@
 /** Stars acceptance: one mission, two results, senior verification, combined
  * file, restart and continuation. Pure local run through the real core state
  * machine; no model, network or VPS. */
+import console from "node:console";
+import process from "node:process";
 import assert from "node:assert/strict";
 import { writeFileSync, mkdirSync } from "node:fs";
+import { pathToFileURL, URL } from "node:url";
 import {
   applyStarsMissionEvent,
   createStarsMission,
   canReadContext,
   StarsMissionConflict
-} from "../packages/core/src/stars-mission.ts";
+} from "../packages/core/dist/stars-mission.js";
 
-const out = new URL("../docs/team/operation-2026-11-25/stars/", import.meta.url);
-mkdirSync(out, { recursive: true });
+const out = process.argv.find((arg) => arg.startsWith("--output-dir="))?.slice(13);
+const directory = out
+  ? pathToFileURL(out + "/")
+  : new URL("../docs/team/operation-2026-11-25/stars/", import.meta.url);
+mkdirSync(directory, { recursive: true });
 
 let m = createStarsMission({ id: "mission-stars-1", team_scope: "team-stars" });
 const apply = (event, expected) => {
@@ -78,7 +84,7 @@ m = applyStarsMissionEvent(m, { type: "pause" });
 assert.equal(m.stage, "completed", "completed mission cannot be paused");
 
 writeFileSync(
-  new URL("stars-acceptance.json", out),
+  new URL("stars-acceptance.json", directory),
   JSON.stringify({ mission: m, combined: m.combined_result }, null, 2)
 );
 console.log("STARS ACCEPTANCE PASSED");

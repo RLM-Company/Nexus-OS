@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SkillOrigin } from "./skill-origin";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadMockSkillCatalog } from "./skills-manifest";
 import styles from "./skills.module.css";
@@ -483,6 +484,7 @@ function SkillsLibrary({ ownerScope }: { ownerScope: string }) {
                 {dirty ? "Не сохранено" : "Без изменений"}
               </span>
             </div>
+            <SkillOrigin origin={detail?.origin} />
             <div className={styles.actions} data-skill-history>
               <button
                 type="button"

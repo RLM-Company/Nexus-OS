@@ -6,6 +6,7 @@ import type { OrganizationTaskPlanView, StarsOrganization, WorkDag } from "@cosm
 import { MemberRequestError, membershipRequest } from "./organization-members";
 import styles from "./organization.module.css";
 import { OrganizationAdvancedExecution } from "./organization-advanced-execution";
+import { useProposalInbox } from "../../custom-integrations/[projectId]/proposal-inbox";
 
 type ProjectChoice = { id: string; title: string };
 const enc = encodeURIComponent;
@@ -43,6 +44,11 @@ export function OrganizationExecution({
   const life = useRef<AbortController | null>(null);
   const lock = useRef(false);
   const current = graphs.find((g) => g.id === graphId);
+  const proposalCards = useProposalInbox(
+    current?.project_id,
+    "stars",
+    current ? current.id + "/" + current.version : null
+  );
   const endpoint =
     "/api/v1/stars/organizations/" + enc(organization.team_scope) + "/task-plans/" + enc(plan.id);
   const graphUrl = (p: string) => "/api/v1/projects/" + enc(p) + "/work-dags";
@@ -303,6 +309,9 @@ export function OrganizationExecution({
                     </small>
                   )}
                 </label>
+                {n.status === "completed" &&
+                  n.result?.review?.verdict === "PASS" &&
+                  proposalCards(n.attempts.at(-1)?.work_id)}
                 {n.status === "completed" &&
                   n.result?.review?.verdict === "PASS" &&
                   n.artifacts.some(

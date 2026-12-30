@@ -69,9 +69,10 @@ test("uses saved project instructions after moving an ordinary chat and reopenin
   await menu.getByRole("button", { name: "В проект / переместить" }).click();
   await menu.getByRole("combobox", { name: "Проект", exact: true }).selectOption(project.id);
   await expect
-    .poll(
-      async () => (await (await request.get(`/api/v1/chats/${chat.id}`)).json()).chat.project_id
-    )
+    .poll(async () => {
+      const response = await request.get("/api/v1/chats/" + chat.id);
+      return ((await response.json()) as { chat: { project_id: string | null } }).chat.project_id;
+    })
     .toBe(project.id);
   await page.reload();
   await page.getByLabel("Сообщение Kosmora").fill("Уточни условия поставки");
@@ -79,4 +80,59 @@ test("uses saved project instructions after moving an ordinary chat and reopenin
   await expect(page.locator(".message.assistant").last()).toContainText(instructions);
   await page.reload();
   await expect(page.locator(".message.assistant").last()).toContainText(instructions);
+});
+
+test("rejects a mixed photo selection before changing project materials and accepts a corrected batch", async ({
+  page,
+  request
+}) => {
+  const created = await request.post("/api/v1/projects/empty", {
+    data: { title: "Текстовые материалы", client_project_id: crypto.randomUUID() }
+  });
+  expect(created.status()).toBe(201);
+  const { project } = (await created.json()) as { project: { id: string } };
+  await page.goto("/?project=" + project.id + "&view=context");
+  const panel = page.getByRole("tabpanel", { name: "Контекст проекта" });
+  const choose = panel.getByRole("button", { name: "Добавить файл в проект" });
+  const draft = panel.getByLabel("Требования к проекту");
+  await draft.fill("Проверить требования");
+  const file = (name: string) => ({
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from("регламент")
+  });
+  const input = panel.getByLabel("Текстовые файлы и код");
+  await input.setInputFiles(file("first.md"));
+  const list = panel.getByRole("list", { name: "Прикреплённые файлы" });
+  await expect(list).toContainText("first.md");
+  const [dialog] = await Promise.all([page.waitForEvent("filechooser"), choose.click()]);
+  await dialog.setFiles([
+    file("second.txt"),
+    { name: "image.JPEG", mimeType: "image/jpeg", buffer: Buffer.from("invalid") }
+  ]);
+  const alert = panel.getByRole("alert");
+  await expect(alert).toContainText("Изображения можно прикрепить к сообщению");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(draft).toHaveValue("Проверить требования");
+  await input.setInputFiles(file("second.txt"));
+  await expect(alert).toHaveCount(0);
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["new"], "third.md", { type: "text/markdown" }));
+    data.items.add(new File(["image"], "bad.png", { type: "image/png" }));
+    return data;
+  });
+  await choose.dispatchEvent("drop", { dataTransfer: transfer });
+  await transfer.dispose();
+  await expect(alert).toContainText("Изображения можно прикрепить к сообщению");
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await input.setInputFiles(file("third.md"));
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await panel.getByRole("button", { name: "Сохранить материалы", exact: true }).click();
+  await expect(panel.getByText(/Материалы сохранены/)).toBeVisible();
+  await page.reload();
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list).not.toContainText("image.JPEG");
+  await expect(draft).toHaveValue("Проверить требования");
 });

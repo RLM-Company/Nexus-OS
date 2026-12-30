@@ -1,6 +1,7 @@
 "use client";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import styles from "./forma.module.css";
+import { ComposerSourcePicker, type ComposerSources } from "../composer-handoff";
 import type { FormaAgentState, ModelRecord, FormaBridge as Bridge } from "./forma-types";
 import { exportFormaBundle, importFormaSource } from "./forma-bundle";
 const FormaView = lazy(() => import("./forma-view"));
@@ -35,6 +36,8 @@ const messages: Record<string, string> = {
 };
 export function FormaWorkbench({
   initialSource = FORMA_SAMPLE,
+  composerSources,
+  onDirtyChange,
   scope: providedScope,
   onUseObj,
   onSourceChange,
@@ -43,6 +46,8 @@ export function FormaWorkbench({
   disabled = false
 }: {
   initialSource?: string;
+  composerSources?: ComposerSources;
+  onDirtyChange?: (dirty: boolean) => void;
   scope?: string;
   onUseObj?: (bytes: Uint8Array) => boolean | void;
   onSourceChange?: (source: string) => void;
@@ -68,8 +73,23 @@ export function FormaWorkbench({
   const [size, setSize] = useState("");
   const [autoApply, setAutoApply] = useState(!!onUseObj);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const latest = useRef({ initialSource, targetRevision, readOnly, onSourceChange, onUseObj });
-  latest.current = { initialSource, targetRevision, readOnly, onSourceChange, onUseObj };
+  const snapshot = {
+    initialSource,
+    source,
+    targetRevision,
+    readOnly,
+    busy,
+    disabled,
+    composerSources,
+    onSourceChange,
+    onUseObj
+  };
+  const latest = useRef(snapshot);
+  latest.current = snapshot;
+  const importId = useRef(0);
+  useEffect(() => {
+    onDirtyChange?.(source !== initialSource);
+  }, [source, initialSource, onDirtyChange]);
   useEffect(() => {
     setSource(initialSource);
   }, [initialSource]);
@@ -277,6 +297,49 @@ export function FormaWorkbench({
       }
     }
   }
+  async function importSource(file: File, fromChat = false) {
+    if (busy || disabled || readOnly) return;
+    const epoch = generation.current;
+    const baseline = latest.current;
+    const request = ++importId.current;
+    if (file.size > 10000000) {
+      setNotice("Пакет больше 10 МБ.");
+      return;
+    }
+    try {
+      const text = await importFormaSource(file.name, new Uint8Array(await file.arrayBuffer()));
+      if (epoch !== generation.current || request !== importId.current) return;
+      const current = latest.current;
+      if (
+        current.initialSource !== baseline.initialSource ||
+        current.source !== baseline.source ||
+        current.targetRevision !== baseline.targetRevision ||
+        current.readOnly ||
+        current.disabled ||
+        current.busy ||
+        (fromChat && !current.composerSources)
+      ) {
+        setNotice(
+          "Файл или сцена изменились во время импорта. Повторите импорт для текущей версии."
+        );
+        return;
+      }
+      if (
+        current.source.trim() &&
+        current.source !== FORMA_SAMPLE &&
+        text !== current.source &&
+        !window.confirm("Заменить текущий исходник? Несохранённые правки будут потеряны.")
+      )
+        return;
+      setSource(text);
+      current.onSourceChange?.(text);
+      setNotice("Исходник импортирован. Постройте модель, чтобы проверить её заново.");
+    } catch {
+      if (epoch === generation.current && request === importId.current)
+        setNotice("Не удалось прочитать исходник или проверить пакет.");
+    }
+  }
+
   return (
     <section className={styles.panel} aria-label="3D-моделирование Forma">
       <header className={styles.toolbar}>
@@ -389,6 +452,16 @@ export function FormaWorkbench({
       {bridge && installed && !agentSupported && (
         <p>Для автономного моделирования обновите приложение Kosmora.</p>
       )}
+      {composerSources && (
+        <ComposerSourcePicker
+          sources={composerSources}
+          target="forma"
+          disabled={busy || disabled || readOnly}
+          onPick={(item) => {
+            if ("content" in item) void importSource(new File([item.content], "model.forma"), true);
+          }}
+        />
+      )}
       <label className={styles.field}>
         Исходник Forma-Pipe
         <textarea
@@ -412,36 +485,7 @@ export function FormaWorkbench({
             onChange={(e) => {
               const file = e.currentTarget.files?.[0];
               e.currentTarget.value = "";
-              if (!file) return;
-              const epoch = generation.current;
-              const baseline = latest.current;
-              if (file.size > 10000000) {
-                setNotice("Пакет больше 10 МБ.");
-                return;
-              }
-              void file
-                .arrayBuffer()
-                .then((bytes) => importFormaSource(file.name, new Uint8Array(bytes)))
-                .then((text) => {
-                  if (epoch !== generation.current) return;
-                  if (
-                    latest.current.initialSource !== baseline.initialSource ||
-                    latest.current.targetRevision !== baseline.targetRevision ||
-                    latest.current.readOnly
-                  ) {
-                    setNotice(
-                      "Файл или сцена изменились во время импорта. Повторите импорт для текущей версии."
-                    );
-                    return;
-                  }
-                  setSource(text);
-                  latest.current.onSourceChange?.(text);
-                  setNotice("Исходник импортирован. Постройте модель, чтобы проверить её заново.");
-                })
-                .catch(() => {
-                  if (epoch === generation.current)
-                    setNotice("Не удалось прочитать исходник или проверить пакет.");
-                });
+              if (file) void importSource(file);
             }}
           />
         </label>

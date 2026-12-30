@@ -4,6 +4,21 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./order-review": {
+      "development": "./src/order-review.ts",
+      "types": "./src/order-review.ts",
+      "default": "./dist/order-review.js"
+    },
+    "./connector-records": {
+      "development": "./src/connector-records.ts",
+      "types": "./src/connector-records.ts",
+      "default": "./dist/connector-records.js"
+    },
+    "./connector-ranking": {
+      "development": "./src/connector-ranking.ts",
+      "types": "./src/connector-ranking.ts",
+      "default": "./dist/connector-ranking.js"
+    },
     "./apex": {
       "development": "./src/apex/index.ts",
       "types": "./src/apex/index.ts",
@@ -13,6 +28,10 @@
       "development": "./src/index.ts",
       "types": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./integrations-browser": {
+      "types": "./src/integrations-browser.ts",
+      "default": "./src/integrations-browser.ts"
     },
     "./documents-browser": {
       "types": "./src/documents-v2-browser.ts",

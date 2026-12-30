@@ -109,15 +109,23 @@ describe("Stars full acceptance scenario", () => {
       agent_id: "a1",
       reason: "EXECUTOR_DOWN"
     });
-    const handoff = buildStarsHandoff(state, composition, "a1", "a1b", at);
+    const nextComposition = changeStarsOrg(composition, composition.version, [
+      { op: "remove", node: composition.nodes.find((member) => member.id === "a1")! },
+      { op: "add", node: node("a1b", "executor", "sub1", ["research"], []) }
+    ]);
+    const handoff = buildStarsHandoff(state, nextComposition, "a1", "a1b", at);
     expect(handoff.unfinished[0]!.task).toBe("извлечь");
-    expect(handoff.context_scopes).toEqual(["stars-wave", "a1-private"]);
+    expect(handoff.context_scopes).toEqual(["stars-wave"]);
+    expect(handoff.unfinished).toHaveLength(1);
     state = applyStarsMissionEvent(state, {
       type: "replace",
       failed_agent_id: "a1",
       replacement_id: "a1b"
     });
     expect(state.dependencies.a2).toEqual(["a1b"]);
+    expect(delegateMission(state, composition, "p1", { a1: "research" }).nodes).toEqual([]);
+    const current = delegateMission(state, nextComposition, "p1", { a1b: "research" });
+    expect(current.nodes.map((member) => member.id)).toEqual(["a1b"]);
 
     // Конфликт указаний виден и останавливает работу до решения владельца.
     state = applyStarsMissionEvent(state, {
@@ -150,7 +158,8 @@ describe("Stars full acceptance scenario", () => {
     ).toBe(false);
 
     // Разделение контекстов: личный контекст другого агента недоступен.
-    expect(canReadContext(state, "a1b", "a1-private")).toBe(true);
+    expect(canReadContext(state, "a1b", "a1-private")).toBe(false);
+    expect(canReadContext(state, "a1b", "stars-wave")).toBe(true);
     expect(canReadContext(state, "a2", "a1-private")).toBe(false);
 
     // Отмена отдельного поручения не меняет закрытый общий результат.

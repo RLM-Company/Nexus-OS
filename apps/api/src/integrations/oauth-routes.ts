@@ -4,10 +4,14 @@ import type { McpRouteDependencies } from "../mcp-routes.js";
 import { SERVICE_CONNECTORS, type ServiceId } from "../service-integrations.js";
 import type { ServiceAccounts } from "./oauth-runtime.js";
 import { registerServiceWriteRoutes } from "./service-write-routes.js";
+import { serviceProvider } from "./oauth-providers.js";
+import { MailMeetings, type ProjectRead } from "./mail-meetings.js";
+import { registerMailMeetings } from "./mail-meeting-routes.js";
 export function registerServiceOAuthRoutes(
   app: FastifyInstance,
   accounts: ServiceAccounts | undefined,
-  deps: McpRouteDependencies
+  deps: McpRouteDependencies,
+  read?: ProjectRead
 ) {
   const origin = new URL(deps.origin).origin;
   const owner = (request: FastifyRequest, project: string) => {
@@ -28,6 +32,7 @@ export function registerServiceOAuthRoutes(
   };
   const service = (id: string): ServiceId => {
     if (!SERVICE_CONNECTORS.some((item) => item.id === id)) throw Error("SERVICE_NOT_FOUND");
+    if (!serviceProvider(id as ServiceId)) throw Error("SERVICE_OAUTH_UNAVAILABLE");
     return id as ServiceId;
   };
   app.register((routes) => {
@@ -67,6 +72,7 @@ export function registerServiceOAuthRoutes(
         .send({ error: { code } });
     });
     if (accounts) registerServiceWriteRoutes(routes, accounts, owner);
+    if (accounts && read) registerMailMeetings(routes, new MailMeetings(accounts, read), owner);
     const path = "/api/v1/projects/:projectId/integrations/accounts";
     const params = Type.Object({
       projectId: Type.String({ minLength: 1, maxLength: 128 }),

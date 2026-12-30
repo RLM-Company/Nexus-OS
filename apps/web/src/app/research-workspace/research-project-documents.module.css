@@ -1,0 +1,122 @@
+.picker {
+  margin: 0 0 1rem;
+  padding: 0.8rem 0 0;
+  min-inline-size: 0;
+  border: 0;
+  font-size: 0.82rem;
+}
+.picker legend {
+  font-weight: 550;
+  padding: 0;
+}
+.info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.info,
+.picker p,
+.note {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+.picker p {
+  margin: 0.55rem 0 0;
+}
+.picker .info button,
+.report button {
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  font-size: inherit;
+  padding: 0.25rem;
+  cursor: pointer;
+}
+.choices {
+  max-block-size: 12rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0.4rem 0;
+  border-block: 1px solid var(--line);
+}
+.choices .choice {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.6rem 0.3rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.choice input {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--text);
+}
+.choice:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.choice:not(:has(:disabled)):hover,
+.choice:focus-within {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.picker :focus-visible,
+.report :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.report a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+  font-weight: 550;
+  white-space: nowrap;
+  text-decoration: underline;
+}
+.save {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+.save button:hover,
+.report a:hover {
+  text-decoration-thickness: 2px;
+}
+.report ul {
+  padding-inline-start: 1.25rem;
+}
+.report li {
+  line-height: 1.5;
+  margin-block: 0.6rem;
+}
+.report blockquote {
+  margin: 1rem 0;
+  border-inline-start: 2px solid var(--line);
+  padding: 0.5rem 1rem;
+  scroll-margin-block: 5rem;
+}
+.report blockquote p {
+  white-space: pre-wrap;
+  margin: 0.5rem 0 0;
+}
+.report blockquote:target,
+.differences {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.differences {
+  border-radius: var(--radius-control);
+  padding: 1rem;
+}
+.differences p {
+  margin: 0.45rem 0;
+}

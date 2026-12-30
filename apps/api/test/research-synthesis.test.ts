@@ -91,13 +91,14 @@ const account = () => {
   };
   return { calls, budget };
 };
-const gateway = (content: string, sleepMs = 0) =>
+const gateway = (content: string, sleepMs = 0, inspect?: (request: unknown) => void) =>
   ({
     assertRoute: () => {},
     stream: async function* (
       _request: unknown,
       signal: AbortSignal
     ): AsyncGenerator<ModelGatewayStreamEvent> {
+      inspect?.(_request);
       yield { type: "route.selected", route };
       if (sleepMs) await new Promise((resolve) => setTimeout(resolve, sleepMs));
       if (signal.aborted) return;
@@ -122,6 +123,43 @@ const eventually = async (f: () => boolean) => {
 };
 
 describe("research full synthesis with canonical budget hook", () => {
+  it("keeps local document identifiers and fragment hashes out of a model request", async () => {
+    const { db, store } = newStore();
+    try {
+      const run = store.create(owner, owner, project, "История технологий");
+      run.search_mode = "deep_research";
+      run.sources = [
+        {
+          status: "read",
+          title: "Архив",
+          url: "https://example.org/data",
+          snippet: "",
+          passages: ["Технологии менялись в ходе развития промышленности."],
+          checked_at: run.created_at
+        }
+      ];
+      run.project_documents = [
+        {
+          file_id: "PRIVATE-ID",
+          updated_at: run.created_at,
+          fragments: [{ chunk_id: 1, sha256: "f".repeat(64) }]
+        }
+      ];
+      const requests: string[] = [];
+      const synthesis = new ResearchSynthesis(
+        gateway(valid, 0, (req) => requests.push(JSON.stringify(req))),
+        manager,
+        account().budget
+      );
+      await synthesis.run(run, "model-request", new AbortController().signal, () => {});
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toContain("Технологии менялись");
+      expect(requests[0]).not.toContain("PRIVATE-ID");
+      expect(requests[0]).not.toContain("f".repeat(64));
+    } finally {
+      db.close();
+    }
+  });
   it("checks source + excerpt IDs, forbids injected URLs, and exports the actual model answer", async () => {
     const { db, store } = newStore();
     try {

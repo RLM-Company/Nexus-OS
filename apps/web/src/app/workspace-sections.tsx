@@ -22,7 +22,7 @@ import { SitesWorkbench } from "./sites/sites-workbench";
 import { GamesWorkbench } from "./games/games-workbench";
 import { McpIntegration } from "./mcp-integration";
 import { ServiceIntegrations, type ProjectServiceStatus } from "./service-integrations";
-import { ADDITIONAL_INTEGRATIONS } from "./integration-directory";
+import { ADDITIONAL_INTEGRATIONS, lastRead, readTemplate } from "./integration-directory";
 import integrationStyles from "./integration-tools.module.css";
 
 import type { GoogleDriveConnectionView } from "@cosmora/contracts";
@@ -641,6 +641,8 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [view, setView] = useState("catalog");
+  const [preferredService, setPreferredService] = useState("");
+  const [serviceVisit, setServiceVisit] = useState(0);
   const show = (next: string) => {
     setView(next);
     const url = new URL(window.location.href);
@@ -695,7 +697,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   }, []);
   // `implemented` reflects code already shipped, not a hardcoded preview flag.
   // Google Drive really works through personal-settings, GitHub through /github;
-  // Office is in the connector registry; Telegram is still planned.
+  // Telegram personal chats are separate from Bot API identity verification.
   const applications = [
     {
       id: "github",
@@ -706,6 +708,18 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
       implemented: true,
       href: "/github",
       action: "Открыть GitHub"
+    },
+    {
+      id: "gitlab",
+      name: "GitLab",
+      icon: "code",
+      category: "Разработка",
+      text: "Шаблон для одного проекта GitLab.com. Ветки, коммиты, задачи, запросы на слияние и сборки.",
+      implemented: true,
+      href: selectedMcpProject
+        ? "/custom-integrations/" + encodeURIComponent(selectedMcpProject.id) + "?preset=gitlab"
+        : "/?surface=work",
+      action: selectedMcpProject ? "Настроить GitLab" : "Выбрать проект"
     },
     {
       id: "graph",
@@ -752,6 +766,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
   // A catalog card only advertises a possible connection. Keep four explicit
   // states so a planned or limited adapter is never mistaken for a working one.
   const availabilityOf = (id: string): "connected" | "configurable" | "limited" | "unsupported" => {
+    if (id === "gitlab") return selectedMcpProject ? "configurable" : "limited";
     if (!applications.some((app) => app.id === id && app.implemented)) return "unsupported";
     if (id === "google-drive") {
       if (driveStatus === "connected") return "connected";
@@ -781,6 +796,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
     unsupported: "В планах"
   };
   const statusOf = (id: string): string => {
+    if (id === "gitlab") return selectedMcpProject ? "Шаблон API" : "Выберите проект";
     if (id === "google-drive") {
       if (driveStatus === "connected") return "Подключён";
       if (driveStatus === "disconnected") return "Ожидает подключения владельца";
@@ -799,6 +815,7 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
       if (service.account?.state === "reauth_required") return "Доступ истёк или отозван";
       if (service.account?.state === "refreshing") return "Обновляется доступ";
       if (service.configured) return "Подключён";
+      if (readTemplate(id)?.server) return "Нужен серверный доступ";
       return service.account?.oauth_available ? "Отключён" : "OAuth требует настройки";
     }
     const connector = connectors?.find((item) => item.id === id);
@@ -895,6 +912,14 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
                   </strong>
                 </div>
                 <p>{app.text}</p>
+                {readTemplate(app.id) && <small>Шаблон · Только чтение</small>}
+                {readTemplate(app.id) && availabilityOf(app.id) === "connected" && (
+                  <small>
+                    {lastRead(
+                      projectServices?.value?.services.find((s) => s.id === app.id)?.last_success_at
+                    )}
+                  </small>
+                )}
                 <footer>
                   <small title={availabilityLabel[availabilityOf(app.id)]}>
                     {app.implemented ? statusOf(app.id) : availabilityLabel[availabilityOf(app.id)]}
@@ -902,7 +927,15 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
                   {app.implemented &&
                     (app.href === "#service-connections" ? (
                       selectedMcpProject ? (
-                        <button onClick={() => show("services")}>Доступ ↗</button>
+                        <button
+                          onClick={() => {
+                            setPreferredService(app.id);
+                            setServiceVisit((previous) => previous + 1);
+                            show("services");
+                          }}
+                        >
+                          Доступ ↗
+                        </button>
                       ) : (
                         <Link href="/?surface=work">Выбрать проект</Link>
                       )
@@ -930,7 +963,8 @@ function Apps({ onNavigate, activeProjectId, projects, onCompose }: Props) {
           </div>
           <div hidden={view !== "services"}>
             <ServiceIntegrations
-              key={`services:${selectedMcpProject.id}`}
+              key={`services:${selectedMcpProject.id}:${serviceVisit}`}
+              preferred={preferredService}
               project={selectedMcpProject.id}
               onCompose={onCompose}
               onStatus={setProjectServices}

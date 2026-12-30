@@ -5,8 +5,7 @@
  * a second mission. The wake is an idempotent `message` event with a stable id
  * derived from `starsTriggerOccurrenceKey`; repeated events and a service
  * restart therefore cannot append the same wake twice. No model call is made
- * here. The saved message is the signal the existing Stars execution path (#3)
- * consumes; initiative/external actions stay behind their own gates.
+ * here. A saved message is a reminder, never evidence that work has started.
  */
 import { applyStarsMissionEvent, type StarsMission } from "@cosmora/core";
 import type { StarsMissionStore } from "@cosmora/db";
@@ -36,13 +35,12 @@ export function dispatchStarsTrigger(
   missions: StarsMissionStore,
   ownerId: string,
   spec: StarsTriggerSpec,
-  nowIso: string = spec.at
+  nowIso: string = spec.at,
+  // The scheduler already has the owner's snapshot. CAS below protects the
+  // same version we evaluated, even if a concurrent edit changes the mission.
+  snapshot: readonly StarsMission[] = missions.list(ownerId) as unknown as StarsMission[]
 ): StarsTriggerDispatchResult {
-  const evaluation: StarsTriggerEvaluation = evaluateStarsTrigger(
-    spec,
-    missions.list(ownerId) as unknown as StarsMission[],
-    nowIso
-  );
+  const evaluation: StarsTriggerEvaluation = evaluateStarsTrigger(spec, snapshot, nowIso);
   const result: StarsTriggerDispatchResult = {
     source_id: spec.source_id,
     wake: evaluation.wake,
@@ -53,14 +51,14 @@ export function dispatchStarsTrigger(
     message_id: null
   };
   if (!evaluation.wake || !evaluation.mission_id) return result;
-  const current = missions.get(evaluation.mission_id, ownerId) as unknown as StarsMission | null;
+  const current = snapshot.find((mission) => mission.id === evaluation.mission_id);
   if (!current) {
     result.reason = "mission_not_found";
     result.wake = false;
     return result;
   }
   const messageId = `trigger:${starsTriggerOccurrenceKey(spec)}`;
-  if (current.messages.some((message) => message.text.includes(messageId))) {
+  if (current.messages.some((message) => message.text.startsWith(`[${messageId}]`))) {
     result.message_id = messageId;
     result.reason = "already_dispatched";
     return result;
@@ -78,6 +76,11 @@ export function dispatchStarsTrigger(
     text: `[${messageId}] Автоматизация ${spec.source_id}: пробуждение по ${spec.kind} (${nowIso}). Проверьте задачу и приложите результат через обычный путь миссии.`,
     expected_version: current.version
   });
+  if (next === current) {
+    result.wake = false;
+    result.reason = "message_not_allowed";
+    return result;
+  }
   // CAS save: a concurrent owner edit changes the version and the wake is
   // retried on the next tick instead of overwriting their work.
   missions.save(next, ownerId, current.version);

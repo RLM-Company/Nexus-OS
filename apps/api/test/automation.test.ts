@@ -56,7 +56,7 @@ type Fixture = {
   call: (method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => Promise<TestResponse>;
 };
 
-async function fixture(): Promise<Fixture> {
+async function fixture(kind: IdentityContext["actor_kind"] = "owner"): Promise<Fixture> {
   const db = openDatabase(":memory:");
   dbs.push(db);
   await runMigrations(db);
@@ -79,7 +79,8 @@ async function fixture(): Promise<Fixture> {
   const identity: IdentityContext = {
     ...LOCAL_DEVELOPMENT_IDENTITY,
     owner_id: owner,
-    actor_id: owner
+    actor_id: owner,
+    actor_kind: kind
   };
   registerAutomationRoutes({
     app,
@@ -373,6 +374,86 @@ describe("Confirmation gate and Stars consumer", () => {
     expect(confirm.statusCode).toBe(200);
     expect(f.store.getRun(owner, run.id)?.status).toBe("queued");
     expect(f.store.listRuns(owner)).toHaveLength(1);
+  });
+
+  it.each(["system", "agent"] as const)(
+    "does not let %s grant consent for an owner",
+    async (kind) => {
+      const f = await fixture(kind);
+      const t = (await createTrigger(f, {})).json<{ id: string; version: number }>();
+      const response = await f.call(
+        "POST",
+        "/api/v1/automation/triggers/" + t.id + "/stars-handoff",
+        { enabled: true, expected_version: t.version }
+      );
+      expect(response.statusCode).toBe(403);
+      expect(f.store.getTrigger(owner, t.id)?.stars_on_success).toBeUndefined();
+    }
+  );
+
+  it("does not reuse Stars consent for changed events with the same external ID", async () => {
+    const f = await fixture();
+    const event = {
+      source: "files",
+      event_type: "file.updated",
+      event_id: "same",
+      bindings: { topic: "Test" }
+    };
+    const t = (await createTrigger(f, { kind: "event", event })).json<{
+      id: string;
+      version: number;
+    }>();
+    f.store.setStarsHandoff(owner, t.id, t.version, true);
+    for (const changed of [
+      { ...event, event_type: "file.deleted" },
+      { ...event, bindings: { topic: "Another" } }
+    ]) {
+      const response = await createTrigger(f, { kind: "event", event: changed });
+      expect(response.statusCode).toBe(409);
+    }
+    expect(f.store.listRuns(owner)).toEqual([]);
+  });
+
+  it("rejects stale consent and never retrofits a queued run after a new grant", async () => {
+    const f = await fixture();
+    const trigger = (await createTrigger(f, {})).json<{ id: string; version: number }>();
+    const change = (version: number, enabled: boolean) =>
+      f.call("POST", "/api/v1/automation/triggers/" + trigger.id + "/stars-handoff", {
+        expected_version: version,
+        enabled
+      });
+    const v = trigger.version;
+    expect((await change(v, true)).statusCode).toBe(200);
+    expect((await change(v, false)).statusCode).toBe(409);
+    const run = f.store.enqueue(owner, f.projectId, f.store.getTrigger(owner, trigger.id)!, owner);
+    expect((await change(v + 1, false)).statusCode).toBe(200);
+    expect((await change(v + 2, true)).statusCode).toBe(200);
+    let attempts = 0;
+    const finished = f.store.finishWithStars(owner, run, owner, () => {
+      attempts++;
+      return "unexpected";
+    });
+    expect(attempts).toBe(0);
+    expect(finished.stars_mission_id).toBeUndefined();
+    expect(finished.status).toBe("succeeded");
+    expect(() => f.store.setStarsHandoff("other", trigger.id, v + 3, false)).toThrow(
+      "TRIGGER_NOT_FOUND"
+    );
+  });
+
+  it("rolls back a broken draft without losing a successful procedure", async () => {
+    const f = await fixture();
+    const t = (await createTrigger(f, {})).json<{ id: string; version: number }>();
+    const trigger = f.store.setStarsHandoff(owner, t.id, t.version, true);
+    const run = f.store.enqueue(owner, f.projectId, trigger, owner);
+    const finished = f.store.finishWithStars(owner, run, owner, () => {
+      f.store.recordStarsConsumer(owner, run.id, "partial", owner, () => {});
+      throw Error("unavailable");
+    });
+    expect(finished).toMatchObject({ status: "succeeded", stars_unavailable: true });
+    expect(f.store.events(owner, run.id).some((e) => e.kind === "stars_mission_consumer")).toBe(
+      false
+    );
   });
 
   it("Stars consumer creates exactly one canonical mission from a successful run", async () => {

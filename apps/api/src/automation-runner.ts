@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   validateWorkflowInputs,
   renderWorkflowNodes,
+  type StarsWorkFiles,
   type WorkflowDefinitionInput,
   type AutomationTrigger,
   type AutomationRun,
@@ -145,7 +146,8 @@ export class AutomationRunner {
         trigger.project_id,
         triggerId,
         resolved.version,
-        "cancelled"
+        "cancelled",
+        true
       );
     }
     return run;
@@ -249,6 +251,19 @@ export class AutomationRunner {
   ): StartResult {
     const claimed = this.options.store.claim(owner, runId, leaseOwner, LEASE_MS, actor);
     if (!claimed) throw new AutomationRunError("RUN_NOT_CLAIMABLE");
+    // A project may be a draft even when it already has saved workflows.
+    // Work requires ACTIVE; a lease retry cannot grant that permission.
+    if (this.options.projects.getProject(claimed.project_id, owner)?.status === "DRAFT") {
+      const run = this.options.store.transition(owner, claimed.id, claimed.version, {
+        status: "failed",
+        errorCode: "PROJECT_INACTIVE",
+        errorReason: "Сначала активируйте проект, затем создайте новый запуск.",
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        actor
+      });
+      return { run, dagId: claimed.dag_id ?? null, dispatched: false };
+    }
     const trigger = this.options.store.getTrigger(owner, claimed.trigger_id);
     if (!trigger) throw new AutomationRunError("TRIGGER_NOT_FOUND");
     // A run with a persisted plan continues it: a restarted process must resume
@@ -505,7 +520,8 @@ export class AutomationRunner {
     owner: string,
     runId: string,
     actor: string,
-    input: { client_request_id: string; team_scope: string; goal: string }
+    input: { client_request_id: string; team_scope: string; goal: string },
+    files?: StarsWorkFiles | null
   ): string | null {
     if (!this.stars) return null;
     const run = this.options.store.getRun(owner, runId);
@@ -528,7 +544,10 @@ export class AutomationRunner {
       }
       const mission = createStarsMission({ id, team_scope: input.team_scope, goal: input.goal });
       stars.save(
-        { ...mission, automation_source: { run_id: runId, goal: mission.goal } },
+        {
+          ...mission,
+          automation_source: { run_id: runId, goal: mission.goal, ...(files ? { files } : {}) }
+        },
         owner,
         0
       );
@@ -571,11 +590,25 @@ export class AutomationRunner {
         actor
       });
     if (allCompleted && allPresent && literal.length > 0)
-      return this.options.store.transition(owner, run.id, run.version, {
-        status: "succeeded",
-        reason: "Published artifact bytes verified against immutable expectations",
-        actor
-      });
+      return this.options.store.finishWithStars(owner, run, actor, () =>
+        this.starsConsumer(
+          owner,
+          run.id,
+          actor,
+          {
+            client_request_id: "work-" + run.id,
+            team_scope: run.project_id,
+            goal: [
+              "Проверь результаты процедуры Koswork. Укажи расхождения и подготовь вывод для владельца.",
+              "Запуск: " + run.id,
+              "План Work: " + run.dag_id,
+              "Проверенные файлы: " + literal.join(", "),
+              "Не публикуй данные и не выполняй внешние действия."
+            ].join("\n")
+          },
+          this.options.coordinator.dag.starsManifest(graph.id, literal, bundle.files)
+        )
+      );
     if (graph.nodes.some((n) => n.status === "failed"))
       return this.options.store.transition(owner, run.id, run.version, {
         status: "failed",

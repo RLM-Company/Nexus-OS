@@ -13,6 +13,18 @@ import {
   type TabMessage
 } from "./chat-tab-materials";
 import styles from "./chat-tabs.module.css";
+import type { CanvasArtifact } from "@cosmora/contracts/canvas-artifacts";
+import {
+  listDocuments,
+  openDocument,
+  saveDocument,
+  documentAttempt,
+  reconcileDocument,
+  DocumentUnconfirmed,
+  DocumentConflict,
+  type DocumentAttempt,
+  type ProjectDocument
+} from "./chat-tab-documents";
 
 const FormaView = lazy(() => import("./forma/forma-view"));
 type AgentPage = { id: string; generation: number; origin: string };
@@ -40,7 +52,15 @@ type Props = {
     name: string
   ) => Extract<ChatAttachment, { content: string }> | null;
 };
-type Entry = { item: Material; edit?: string };
+type Entry = {
+  item: Material;
+  edit?: string | undefined;
+  saved?: CanvasArtifact | undefined;
+  attempt?: DocumentAttempt | undefined;
+  requestId?: string;
+  conflictId?: string;
+  comparison?: ProjectDocument;
+};
 const icons: Record<Material["kind"], IconName> = {
   text: "documents",
   image: "images",
@@ -165,9 +185,125 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
   const [pending, setPending] = useState(false);
   const [pages, setPages] = useState<AgentPage[]>([]);
   const [query, filter] = useState("");
+  const documentOperation = useRef<AbortController | null>(null);
+  const [documents, setDocuments] = useState<CanvasArtifact[] | null>(null);
+  useEffect(
+    () => () => {
+      documentOperation.current?.abort();
+      documentOperation.current = null;
+    },
+    []
+  );
+  const [documentStatus, setDocumentStatus] = useState("");
+  async function performDocument(label: string, work: (signal: AbortSignal) => Promise<void>) {
+    if (!project || pending || documentOperation.current) return;
+    const controller = new AbortController();
+    documentOperation.current = controller;
+    setNote("");
+    setDocumentStatus(label);
+    setPending(true);
+    try {
+      await work(controller.signal);
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setNote(
+          e instanceof DocumentUnconfirmed || e instanceof DocumentConflict
+            ? e.message
+            : "Не удалось открыть документ. Проверьте доступ к проекту и повторите."
+        );
+    } finally {
+      if (documentOperation.current === controller) {
+        documentOperation.current = null;
+        setPending(false);
+        setDocumentStatus("");
+      }
+    }
+  }
+  function showDocuments(projectId: string) {
+    if (documents) {
+      setDocuments(null);
+      return;
+    }
+    void performDocument("Открываю документы…", async (signal) => {
+      const list = await listDocuments(projectId, signal);
+      if (!signal.aborted) setDocuments(list);
+    });
+  }
+  function selectDocument(projectId: string, id: string) {
+    const existing = tabs.find((t) => t.saved?.id === id || t.attempt?.id === id);
+    if (existing) {
+      choose(existing.item.id);
+      return;
+    }
+    void performDocument("Открываю документ…", async (signal) => {
+      const { artifact, revision } = await openDocument(projectId, id, signal);
+      if (signal.aborted) return;
+      add(
+        {
+          id: "canvas:" + id,
+          kind: "text",
+          text: revision.content,
+          name: artifact.title,
+          note: "В проекте"
+        },
+        artifact
+      );
+    });
+  }
+
+  function storeDocument(projectId: string, entry: Entry, content: string) {
+    if (entry.item.kind !== "text") return;
+    const original = entry.item;
+    const update = (next: Entry) => setTabs((list) => list.map((t) => (t === entry ? next : t)));
+    void performDocument(entry.attempt ? "Сверяю с проектом…" : "Сохраняю…", async (signal) => {
+      let attempt = entry.attempt;
+      try {
+        attempt ??= documentAttempt(projectId, original.name, content, entry.saved);
+        if (!entry.saved && entry.requestId) attempt.id = entry.requestId;
+        const result = entry.attempt
+          ? await reconcileDocument(attempt, signal)
+          : await saveDocument(attempt, signal);
+        if (signal.aborted) return;
+        if (!result) {
+          update({ ...entry, attempt: undefined, requestId: attempt.id });
+          setNote("Новой версии пока нет. Можно повторить сохранение.");
+          return;
+        }
+        // Keep edits made after an interrupted request, even if its original text was saved.
+        const { artifact, revision } = result;
+        update({
+          item: { ...original, text: revision.content },
+          saved: artifact,
+          ...(revision.content !== content ? { edit: content } : {})
+        });
+        setDocuments(null);
+        setNote("В проекте сохранена версия " + artifact.version + ".");
+      } catch (e) {
+        if (signal.aborted) return;
+        if (e instanceof DocumentUnconfirmed) update({ ...entry, attempt });
+        if (e instanceof DocumentConflict && attempt)
+          update({ ...entry, attempt: undefined, conflictId: attempt.id });
+        setNote(
+          e instanceof DocumentConflict
+            ? ""
+            : e instanceof Error
+              ? e.message
+              : "Не удалось сохранить документ."
+        );
+      }
+    });
+  }
+
+  function compareDocument(projectId: string, entry: Entry, id: string) {
+    void performDocument("Открываю версию проекта…", async (signal) => {
+      const comparison = await openDocument(projectId, id, signal);
+      if (signal.aborted) return;
+      setTabs((list) => list.map((t) => (t === entry ? { ...entry, comparison } : t)));
+    });
+  }
   const current = tabs.find((t) => t.item.id === active);
   const item = current?.item;
-  const dirty = tabs.some(modified);
+  const dirty = tabs.some((t) => modified(t) || !!t.attempt) || !!documentStatus;
   const title = open ? "Скрыть вкладки" : "Показать вкладки";
   const returnFocus = useRef(false);
   useEffect(() => {
@@ -183,19 +319,26 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
   };
   const choose = (id: string | null) => {
     select(id);
+    setDocuments(null);
     setNote("");
     filter("");
   };
-  function add(m: Material) {
+  function add(m: Material, saved?: CanvasArtifact) {
     if (!tabs.some((t) => t.item.id === m.id) && tabs.length >= 16) {
       setNote("Открыто 16 вкладок. Закройте одну, чтобы добавить другую.");
       return;
     }
-    setTabs((list) => (list.some((t) => t.item.id === m.id) ? list : [...list, { item: m }]));
+    setTabs((list) =>
+      list.some((t) => t.item.id === m.id) ? list : [...list, { item: m, saved }]
+    );
     choose(m.id);
   }
   function close(entry: Entry) {
-    if (modified(entry) && !window.confirm("Закрыть вкладку и потерять несохранённые изменения?"))
+    if (documentOperation.current) return;
+    if (
+      (modified(entry) || entry.attempt) &&
+      !window.confirm("Закрыть вкладку и потерять несохранённые изменения?")
+    )
       return;
     const remaining = tabs.filter((t) => t !== entry);
     setTabs(remaining);
@@ -321,7 +464,7 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
           <Frame full={wide} hide={hide}>
             <div className={styles.head}>
               <h2>Вкладки</h2>
-              {item && icon("plus", "Открыть материал", () => choose(null))}
+              {item && !documentStatus && icon("plus", "Открыть материал", () => choose(null))}
               <span className={styles.desktop}>
                 {icon(
                   wide ? "shrink" : "expand",
@@ -344,6 +487,7 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
                       type="button"
                       aria-pressed={t === current}
                       title={t.item.name}
+                      disabled={!!documentStatus}
                       onClick={() => choose(t.item.id)}
                     >
                       <WorkspaceIcon name={icons[t.item.kind]} />
@@ -357,7 +501,7 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
             )}
             {(pending || note) && (
               <div className={styles.notice} role="status">
-                {pending ? "Открываю…" : note}
+                {pending ? documentStatus || "Открываю…" : note}
               </div>
             )}
             {!item ? (
@@ -393,6 +537,17 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
                     <WorkspaceIcon name="edit" />
                     Новая заметка
                   </button>
+                  {project && (
+                    <button
+                      type="button"
+                      disabled={pending}
+                      aria-expanded={!!documents}
+                      onClick={() => showDocuments(project)}
+                    >
+                      <WorkspaceIcon name="documents" />
+                      Документы проекта
+                    </button>
+                  )}
                   {(window as Desktop).kosmoraStarsBrowser?.agentPages && (
                     <button disabled={pending} onClick={() => void refreshPages()}>
                       <WorkspaceIcon name="tabs" />
@@ -412,6 +567,33 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
                     </button>
                   )}
                 </div>
+                {project && documents && (
+                  <section aria-label="Документы проекта">
+                    <h3>Документы проекта</h3>
+                    {!documents.length && (
+                      <p className={styles.hint}>
+                        Откройте текст или заметку и нажмите «Сохранить в проект».
+                      </p>
+                    )}
+                    {documents.map((doc) => (
+                      <button
+                        type="button"
+                        disabled={pending}
+                        className={styles.row}
+                        title={doc.title}
+                        key={doc.id}
+                        onClick={() => selectDocument(project, doc.id)}
+                      >
+                        <WorkspaceIcon name="documents" />
+                        <span>
+                          {doc.title}
+                          <small>Версия {doc.version}</small>
+                        </span>
+                        <WorkspaceIcon name="arrow" />
+                      </button>
+                    ))}
+                  </section>
+                )}
                 {pages.length > 0 && (
                   <>
                     <h3>Открыто агентом в браузере</h3>
@@ -468,7 +650,30 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
             ) : (
               <div className={styles.content} key={item.id}>
                 <div className={styles.meta}>
-                  <span>{item.note}</span>
+                  <span>
+                    {current?.saved
+                      ? "Версия " +
+                        current.saved.version +
+                        (modified(current) ? " · Есть правки" : "")
+                      : item.note}
+                  </span>
+                  {project && item.kind === "text" && current && !current.conflictId && (
+                    <button
+                      type="button"
+                      disabled={
+                        pending ||
+                        busy ||
+                        (!current.attempt && (current.saved ? !modified(current) : !text.trim()))
+                      }
+                      onClick={() => storeDocument(project, current, text)}
+                    >
+                      {current.attempt
+                        ? "Сверить сохранение"
+                        : current.saved
+                          ? "Сохранить версию"
+                          : "Сохранить в проект"}
+                    </button>
+                  )}
                   {item.kind === "text" && (
                     <>
                       <button
@@ -492,12 +697,16 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
                               list.map((t) =>
                                 t === current
                                   ? {
+                                      ...t,
+                                      edit:
+                                        t.saved || t.attempt || t.conflictId ? t.edit : undefined,
                                       item: {
                                         ...item,
                                         name: ok.name,
                                         note: "Вложение черновика",
                                         id,
-                                        text,
+                                        text:
+                                          t.saved || t.attempt || t.conflictId ? item.text : text,
                                         draft: ok
                                       }
                                     }
@@ -529,19 +738,80 @@ export function ChatTabs({ messages, files, project, chat, busy, apply }: Props)
                 </div>
                 {item.kind === "text" ? (
                   <>
+                    {project && current?.conflictId && (
+                      <div className={styles.conflict}>
+                        <p>Версия изменилась. Ваши правки можно скопировать или скачать.</p>
+                        {current.comparison ? (
+                          <>
+                            <strong>
+                              В проекте · версия {current.comparison.artifact.version}
+                            </strong>
+                            <pre tabIndex={0}>{current.comparison.revision.content}</pre>
+                            <button
+                              type="button"
+                              disabled={pending}
+                              onClick={() => {
+                                const saved = current.comparison!;
+                                if (
+                                  !window.confirm(
+                                    "Заменить текст во вкладке версией проекта? Несохранённые правки будут потеряны."
+                                  )
+                                )
+                                  return;
+                                setTabs((list) =>
+                                  list.map((t) =>
+                                    t === current
+                                      ? {
+                                          item: {
+                                            ...item,
+                                            name: saved.artifact.title,
+                                            text: saved.revision.content
+                                          },
+                                          saved: saved.artifact
+                                        }
+                                      : t
+                                  )
+                                );
+                                setDocuments(null);
+                                setNote("Открыта версия проекта.");
+                              }}
+                            >
+                              Загрузить версию проекта
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={pending}
+                            onClick={() => compareDocument(project, current, current.conflictId!)}
+                          >
+                            Сравнить с проектом
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <textarea
+                      readOnly={!!documentStatus}
                       aria-label={"Редактор " + item.name}
                       value={text}
                       spellCheck={false}
                       onChange={(e) => {
                         setNote("");
                         setTabs(
-                          tabs.map((t) => (t === current ? { item, edit: e.target.value } : t))
+                          tabs.map((t) => (t === current ? { ...t, edit: e.target.value } : t))
                         );
                       }}
                     />
                     <p className={styles.hint}>
-                      Правки хранятся во вкладке до смены чата. Скачайте копию перед выходом.
+                      {current?.conflictId
+                        ? "Загрузка версии проекта заменит текст только в этой вкладке."
+                        : current?.attempt
+                          ? "Статус записи неизвестен. Сверка только прочитает версию проекта."
+                          : project
+                            ? current?.saved && !modified(current)
+                              ? "Сохранённый документ доступен в других чатах этого проекта."
+                              : "Сохраните правки в проект перед сменой чата. Вложение обновляется отдельно."
+                            : "Правки хранятся во вкладке до смены чата. Скачайте копию перед выходом."}
                     </p>
                   </>
                 ) : item.kind === "image" ? (

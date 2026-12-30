@@ -177,7 +177,10 @@ const terminal = (state: StarsMission) =>
 export function canReadContext(state: StarsMission, agentId: string, scope: string): boolean {
   const member = agent(state, agentId);
   if (!member || ["failed", "replaced", "cancelled"].includes(member.status)) return false;
-  return scope === state.team_scope || member.context_scopes.includes(scope);
+  if (scope === state.team_scope) return true;
+  // Older saved missions copied the predecessor's private grants on replacement.
+  if (state.agents.some((previous) => previous.replaced_by === agentId)) return false;
+  return member.context_scopes.includes(scope);
 }
 
 export function pendingWork(state: StarsMission, agentId: string): string | null {
@@ -217,7 +220,13 @@ export function applyStarsMissionEvent(
       return bump({ ...state, question }, "clarification requested");
     }
     case "plan": {
-      if (state.stage === "briefing") return state;
+      // Replanning must not resurrect a replaced identity or reset an existing result.
+      if (
+        state.stage === "briefing" ||
+        state.results.length ||
+        state.agents.some((member) => member.status === "replaced")
+      )
+        return state;
       if (event.agents.some((a) => !a.id || !a.task.trim())) return state;
       const roles = event.agents.filter((a) => a.role === "manager");
       const executors = event.agents.filter((a) => a.role === "executor");
@@ -275,15 +284,18 @@ export function applyStarsMissionEvent(
         {
           ...state,
           agents: state.agents.map((a) =>
-            a.id === member.id ? { ...a, task, status: "assigned" as const } : a
+            a.id === member.id ? { ...a, task, handoff: null, status: "assigned" as const } : a
           )
         },
         `task reassigned to ${member.id}`
       );
     }
     case "message": {
-      if (!agent(state, event.from) || !agent(state, event.to)) return state;
-      if (!canReadContext(state, event.from, state.team_scope)) return state;
+      if (
+        !canReadContext(state, event.from, state.team_scope) ||
+        !canReadContext(state, event.to, state.team_scope)
+      )
+        return state;
       return bump(
         {
           ...state,
@@ -343,7 +355,15 @@ export function applyStarsMissionEvent(
     }
     case "verify": {
       if (terminal(state)) return state;
-      if (!state.results.some((r) => r.agent_id === event.agent_id)) return state;
+      const reviewer = agent(state, event.verified_by);
+      if (
+        (reviewer &&
+          (reviewer.role === "executor" ||
+            !canReadContext(state, reviewer.id, state.team_scope))) ||
+        agent(state, event.agent_id)?.status !== "completed" ||
+        !state.results.some((r) => r.agent_id === event.agent_id && r.verification !== "verified")
+      )
+        return state;
       return bump(
         {
           ...state,
@@ -363,12 +383,21 @@ export function applyStarsMissionEvent(
       // A completed executor keeps its accepted result. A manager failure
       // never re-arms work that already succeeded: only the failed role itself
       // is transferable through `replace`.
-      if (["completed", "replaced", "cancelled"].includes(member.status)) return state;
+      const rejected = state.results.some(
+        (result) => result.agent_id === member.id && result.verification === "rejected"
+      );
+      if (
+        !["assigned", "working"].includes(member.status) &&
+        !(member.status === "completed" && rejected)
+      )
+        return state;
       return bump(
         {
           ...state,
           agents: state.agents.map((a) =>
-            a.id === member.id ? { ...a, status: "failed" as const, handoff: a.task } : a
+            a.id === member.id
+              ? { ...a, status: "failed" as const, handoff: a.handoff ?? a.task }
+              : a
           )
         },
         `${member.id} failed: ${event.reason}`
@@ -377,7 +406,7 @@ export function applyStarsMissionEvent(
     case "replace": {
       const failed = agent(state, event.failed_agent_id);
       if (!failed || failed.status !== "failed") return state;
-      if (agent(state, event.replacement_id)) return state;
+      if (!event.replacement_id.trim() || agent(state, event.replacement_id)) return state;
       return bump(
         {
           ...state,
@@ -391,7 +420,7 @@ export function applyStarsMissionEvent(
               id: event.replacement_id,
               role: failed.role,
               task: failed.handoff ?? failed.task,
-              context_scopes: [...failed.context_scopes],
+              context_scopes: [state.team_scope],
               status: "assigned",
               replaced_by: null,
               handoff: failed.handoff
@@ -404,13 +433,19 @@ export function applyStarsMissionEvent(
             ])
           )
         },
-        `replacement ${event.replacement_id} received unfinished work`
+        `replacement ${failed.id} -> ${event.replacement_id} received unfinished work`
       );
     }
     case "handoff": {
-      const from = agent(state, event.from);
       const to = agent(state, event.to);
-      if (!from || !to || !["assigned", "working"].includes(to.status)) return state;
+      if (
+        !canReadContext(state, event.from, state.team_scope) ||
+        !to ||
+        event.from === to.id ||
+        !event.task.trim() ||
+        !["assigned", "working"].includes(to.status)
+      )
+        return state;
       return bump(
         {
           ...state,

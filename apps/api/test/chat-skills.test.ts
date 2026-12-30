@@ -170,6 +170,76 @@ describe("versioned personal Skills in ordinary chat", () => {
     expect((await learn(randomUUID(), true)).json()).toEqual({ status: "ineligible" });
     expect(requests).toHaveLength(2);
   });
+  it("shows two actual completions locally, disables the skill and imports text alone", async () => {
+    const answer =
+      "1. Вариант Север 9876 представлен первым по критериям.\n2. Вариант Юг 3456 указан вторым по срокам.";
+    const a = await fixture("Сравни закрытые предложения", answer);
+    const b = await fixture("Сравни остальные предложения", answer, a.chat.id);
+    const learned = (await learn(b.run.id, false)).json<{
+      status: string;
+      skill: { id: string };
+    }>();
+    expect(learned.status).toBe("created");
+    const id = learned.skill.id;
+    const url = "/api/v1/owner-skills/" + id;
+    const read = () => app.inject({ method: "GET", url });
+    const dates = [a.run.id, b.run.id].map((runId) =>
+      db.sqlite
+        .prepare("SELECT updated_at AS completed_at FROM general_chat_runs WHERE id=?")
+        .get(runId)
+    );
+    const recorded = (await read()).json<{ origin: unknown }>().origin;
+    expect(recorded).toEqual({ kind: "experience", version: 1, examples: dates });
+    expect((await learn(b.run.id, false)).json()).toMatchObject({
+      status: "existing",
+      skill: { id }
+    });
+    expect((await write(a.chat.id, [{ skill_id: id, version: 1 }])).statusCode).toBe(200);
+    const used = await fixture("Сравни ещё две строки", answer, a.chat.id);
+    expect(store.skills.forRun(used.run.id, LOCAL_OWNER_ID)?.items).toHaveLength(1);
+    expect((await write(a.chat.id, [], 1)).statusCode).toBe(200);
+    const stopped = await fixture("Сравни новые строки", answer, a.chat.id);
+    expect(store.skills.forRun(stopped.run.id, LOCAL_OWNER_ID)?.items).toHaveLength(0);
+    expect((await learn(stopped.run.id, false)).json()).toMatchObject({ status: "existing" });
+    expect((await read()).json<{ origin: unknown }>().origin).toEqual(recorded);
+    const portable = await app.inject({ method: "GET", url: url + "/package" });
+    expect(portable.statusCode).toBe(200);
+    expect(portable.json()).toMatchObject({ execution: "disabled", permissions: [] });
+    for (const hidden of ["origin", "9876", "3456", "закрытые", a.run.id, b.run.id, a.chat.id])
+      expect(portable.body).not.toContain(hidden);
+    const copy = await app.inject({
+      method: "POST",
+      url: "/api/v1/owner-skills/import",
+      payload: portable.json()
+    });
+    expect(copy.statusCode, copy.body).toBe(201);
+    const copyId = copy.json<{ id: string }>().id;
+    expect(copyId).not.toBe(id);
+    const copied = await app.inject({ method: "GET", url: "/api/v1/owner-skills/" + copyId });
+    expect(copied.json()).not.toHaveProperty("origin");
+    expect(store.skills.get(a.chat.id, LOCAL_OWNER_ID).items).toEqual([]);
+    const privacy = new OwnerSkillPrivacyAdapter(db.sqlite);
+    expect((await privacy.export(LOCAL_OWNER_ID)).records.origins).toHaveLength(1);
+    db.sqlite.prepare("UPDATE general_chats SET confidential=1 WHERE id=?").run(a.chat.id);
+    expect((await read()).json()).not.toHaveProperty("origin");
+    expect((await privacy.export(LOCAL_OWNER_ID)).records.origins).toEqual([]);
+    expect(requests).toHaveLength(4);
+  });
+  it("never copies credentials in parent metadata into an authored tool", async () => {
+    const parent = skills.create(LOCAL_OWNER_ID, {
+      ...draft("Проверь формат."),
+      name: "Подпись client_secret=fixture-private-value"
+    });
+    const chat = seed();
+    expect((await write(chat, [{ skill_id: parent.id, version: 1 }])).statusCode).toBe(200);
+    const request = await fixture(
+      "Создай скилл",
+      "# Резюме\n1. Назови план.\n2. Проверь итог.",
+      chat
+    );
+    expect((await learn(request.run.id, true)).json()).toEqual({ status: "needs_revision" });
+    expect(skills.list(LOCAL_OWNER_ID)).toHaveLength(1);
+  });
   it("combines a repeated pair of skills from actual chat turns without a third model call", async () => {
     const chat = seed();
     const a = skills.create(LOCAL_OWNER_ID, {

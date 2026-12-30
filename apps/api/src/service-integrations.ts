@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
 import { parseConnectorDescriptor } from "@cosmora/contracts";
+import {
+  catalogReads,
+  catalogRequest,
+  catalogResult,
+  validBotToken
+} from "./integrations/catalog-reads.js";
 
 /** Native APIs, deliberately separate from ChatGPT's private app connections. */
 const definitions = [
@@ -8,7 +14,8 @@ const definitions = [
   { id: "outlook-mail", app: "Outlook Mail", operations: ["search", "read"] },
   { id: "outlook-calendar", app: "Outlook Calendar", operations: ["list"] },
   { id: "slack", app: "Slack", operations: ["search"] },
-  { id: "notion", app: "Notion", operations: ["search"] }
+  { id: "notion", app: "Notion", operations: ["search"] },
+  ...catalogReads
 ] as const;
 export type ServiceId = (typeof definitions)[number]["id"];
 export const SERVICE_CONNECTORS = definitions.map((service) =>
@@ -78,6 +85,8 @@ export function operationRequest(
   operation: string,
   value: unknown
 ): { url: URL; body?: string; headers?: Record<string, string> } {
+  const catalog = catalogRequest(service, operation, object(value));
+  if (catalog) return catalog;
   if (service === "gmail") {
     if (operation === "read")
       return {
@@ -217,23 +226,37 @@ export function createServiceConnection(
         token = await credential();
       assertActive();
       if (!/^[\x21-\x7e]{8,8192}$/u.test(token)) throw Error("SERVICE_CREDENTIAL_UNAVAILABLE");
-      const response = await request(planned.url, {
-        method: planned.body ? "POST" : "GET",
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: "application/json",
-          ...(planned.body ? { "content-type": "application/json" } : {}),
-          ...planned.headers
-        },
-        ...(planned.body ? { body: planned.body } : {}),
-        redirect: "error",
-        signal: AbortSignal.timeout(10_000)
-      });
+      const bot = scope.service === "telegram-bot";
+      if (bot && !validBotToken(token)) throw Error("SERVICE_CREDENTIAL_UNAVAILABLE");
+      const target = bot ? new URL("https://api.telegram.org/bot" + token + "/getMe") : planned.url;
+      let response: Response;
+      try {
+        response = await request(target, {
+          method: planned.body ? "POST" : "GET",
+          headers: {
+            ...(bot ? {} : { authorization: `Bearer ${token}` }),
+            accept: "application/json",
+            ...(planned.body ? { "content-type": "application/json" } : {}),
+            ...planned.headers
+          },
+          ...(planned.body ? { body: planned.body } : {}),
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000)
+        });
+      } catch {
+        throw Error("SERVICE_REMOTE_FAILED");
+      }
       if (response.status === 401) {
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => undefined);
         throw Error("SERVICE_RECONNECT_REQUIRED");
       }
-      const data = await responseJson(response);
+      const data = await responseJson(response).catch((error: unknown) => {
+        throw Error(
+          error instanceof Error && error.message === "SERVICE_RESPONSE_LIMIT"
+            ? "SERVICE_RESPONSE_LIMIT"
+            : "SERVICE_REMOTE_FAILED"
+        );
+      });
       assertActive();
       if (
         scope.service === "slack" &&
@@ -247,7 +270,12 @@ export function createServiceConnection(
         JSON.stringify(data).includes(JSON.stringify(token).slice(1, -1))
       )
         throw Error("SERVICE_REMOTE_FAILED");
-      return { service: scope.service, operation, observed_at: new Date().toISOString(), data };
+      return {
+        service: scope.service,
+        operation,
+        observed_at: new Date().toISOString(),
+        data: catalogResult(scope.service, data)
+      };
     }
   };
 }
@@ -281,6 +309,8 @@ export function configuredServiceConnections(
         ownerId = entry.owner_id,
         projectId = entry.project_id;
       const token = env[entry.token_env];
+      if (service === "telegram-bot" && (!token || !validBotToken(token)))
+        throw Error("SERVICE_CREDENTIAL_UNAVAILABLE");
       if (!token || !/^[\x21-\x7e]{8,8192}$/u.test(token))
         throw Error("SERVICE_CREDENTIAL_UNAVAILABLE");
       const key = [service, ownerId, projectId].join(":");

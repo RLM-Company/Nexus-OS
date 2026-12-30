@@ -8,33 +8,17 @@ import styles from "./builder.module.css";
 import { PublicationPreview } from "./publication";
 import { ModeProposals } from "./mode-proposals";
 import { ConnectorGrant } from "./execution";
+import { RecordReadbackEditor } from "./record-readback";
+import { recordMapping, type RecordMapping } from "@cosmora/core/integrations-browser";
+import { Compatibility, saveBlocker, type Draft, type Preview } from "./compatibility";
+import { RevisionChanges } from "./revision-changes";
+import { OrderInboxPanel } from "./order-inbox";
 
-type Draft = {
-  connector_id: string;
-  base_url: string;
-  draft_sha256: string;
-  operations: {
-    id: string;
-    method: string;
-    path: string;
-    exact_auth: unknown;
-    parameters: unknown[];
-    body: unknown;
-  }[];
-  skipped: { operation_index: number; reason: string }[];
-  execution_enabled: false;
-};
 type Item = {
   connector_id: string;
   revision: number;
   state: "draft" | "revoked";
   draft_sha256: string;
-};
-type Preview = {
-  draft: Draft;
-  document: string;
-  expectedRevision: number;
-  evidence: { method: string; path: string; excerpt: string }[];
 };
 type Saved = { revision: number; state: string; draft: Draft };
 type CatalogEntry = {
@@ -67,10 +51,17 @@ async function json<T>(
   return (await response.json()) as T;
 }
 
-export function ConnectorBuilder({ projectId }: { projectId: string }) {
+export function ConnectorBuilder({
+  projectId,
+  initialGitLab = false
+}: {
+  projectId: string;
+  initialGitLab?: boolean;
+}) {
   const path = "/api/v1/projects/" + encodeURIComponent(projectId) + "/integrations/custom";
   const [items, setItems] = useState<Item[] | null>(null);
   const [http, setHttp] = useState<boolean | null>(null);
+  const [ordersEnabled, setOrdersEnabled] = useState(false);
   const [available, setAvailable] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
@@ -82,6 +73,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
   const [auth, setAuth] = useState("unknown");
   const [header, setHeader] = useState("");
   const [consent, setConsent] = useState(false);
+  const [editingRecord, setEditingRecord] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -101,11 +93,12 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         if (!controller.signal.aborted)
           setMessage("Библиотека недоступна. Проверьте проект и права доступа.");
       });
-    void json<{ wiring?: { http?: boolean } }>(
+    void json<{ wiring?: { http?: boolean; order_inbox?: boolean } }>(
       "/api/v1/integrations/custom-readiness",
       controller.signal
     )
       .then((result) => {
+        if (!controller.signal.aborted) setOrdersEnabled(result.wiring?.order_inbox === true);
         if (!controller.signal.aborted && typeof result.wiring?.http === "boolean")
           setHttp(result.wiring.http);
       })
@@ -150,6 +143,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
   }, [path, catalogPath]);
 
   function invalidate() {
+    setEditingRecord(null);
     setPreview(null);
     setReviewed(false);
     setConsent(false);
@@ -184,8 +178,30 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
     setItems(list.items);
   }
 
+  async function showPreview(result: Preview, signal: AbortSignal) {
+    let previous: Draft | null = null;
+    if (result.expectedRevision > 0) {
+      const current = await json<Saved>(
+        path + "/" + encodeURIComponent(result.draft.connector_id),
+        signal
+      ).catch(() => null);
+      if (
+        current?.revision === result.expectedRevision &&
+        current.draft?.connector_id === result.draft.connector_id
+      )
+        previous = current.draft;
+    }
+    signal.throwIfAborted();
+    setReviewed(false);
+    setEditingRecord(null);
+    const compared = { ...result, previous };
+    setPreview(compared);
+    return compared;
+  }
+
   function prepare() {
     if (!items) return;
+    setEditingRecord(null);
     setPreview(null);
     setReviewed(false);
     if (mode === "ai") setConsent(false);
@@ -229,12 +245,13 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         result = { draft, document: source, expectedRevision, evidence: [] };
       }
       signal.throwIfAborted();
-      setPreview(result);
+      await showPreview(result, signal);
     });
   }
 
   function quickPreview(template: Template) {
     if (!items) return;
+    invalidate();
     void run(async (signal) => {
       const draft = await json<Draft>(path + "/preview", signal, "POST", {
         connector_id: template.connectorId,
@@ -242,25 +259,25 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         document: template.document
       });
       signal.throwIfAborted();
-      if (
-        draft.skipped.length ||
-        !draft.operations.length ||
-        draft.operations.some((item) => !item.exact_auth)
-      ) {
-        setMessage("Часть действий не поддерживается. Проверьте поля и способ доступа.");
-        return;
-      }
       setMode("import");
       setId(template.connectorId);
       setBaseUrl(template.baseUrl);
       setSource(template.document);
       const rev = items.find((item) => item.connector_id === template.connectorId)?.revision ?? 0;
-      setPreview({ draft, document: template.document, expectedRevision: rev, evidence: [] });
-      setMessage(
-        rev
-          ? "Такое имя уже используется. Сохранение заменит версию и отзовёт прежний доступ."
-          : "Действия готовы к проверке."
-      );
+      const result = {
+        draft,
+        document: template.document,
+        expectedRevision: rev,
+        evidence: [],
+        quick: true
+      };
+      const compared = await showPreview(result, signal);
+      if (!saveBlocker(compared, true))
+        setMessage(
+          rev
+            ? "Такое имя уже используется. Сохранение заменит версию и отзовёт прежний доступ."
+            : "Действия готовы к проверке."
+        );
       requestAnimationFrame(() =>
         document.getElementById("action-preview")?.scrollIntoView({ block: "start" })
       );
@@ -285,20 +302,57 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
       signal.throwIfAborted();
       setMode("portable");
       setSource("");
-      setPreview({
-        ...result,
-        evidence: [],
-        expectedRevision:
-          items.find((item) => item.connector_id === result.draft.connector_id)?.revision ?? 0
-      });
+      await showPreview(
+        {
+          ...result,
+          evidence: [],
+          expectedRevision:
+            items.find((item) => item.connector_id === result.draft.connector_id)?.revision ?? 0
+        },
+        signal
+      );
       setMessage(
         "Пакет из каталога подготовлен к проверке. Подключение и выдача доступа не выполнены."
       );
     });
   }
 
+  const blocker = preview ? saveBlocker(preview, mode === "import") : "";
+  const reviewOnly = preview?.draft.operations.some((operation) => !operation.exact_auth);
+
+  function updateReadback(op: Draft["operations"][number], mapping?: RecordMapping) {
+    if (!preview || mode !== "import" || editingRecord !== op.id || blocker) return;
+    void run(async (signal) => {
+      const spec = JSON.parse(preview.document) as {
+        paths: Record<string, { post?: Record<string, unknown> }>;
+      };
+      const post = spec.paths[op.path]?.post;
+      if (!post || op.method !== "POST") throw Error("missing post");
+      if (mapping) post["x-kosmora-readback"] = mapping;
+      else delete post["x-kosmora-readback"];
+      const document = JSON.stringify(spec);
+      const draft = await json<Draft>(path + "/preview", signal, "POST", {
+        connector_id: preview.draft.connector_id,
+        base_url: preview.draft.base_url,
+        document
+      });
+      signal.throwIfAborted();
+      const verified = draft.operations.find((item) => item.id === op.id);
+      if (
+        !verified ||
+        !draft.record_readers?.some((pair) => pair.operation_id === op.id) ||
+        JSON.stringify(recordMapping(verified.record_readback)) !==
+          JSON.stringify(recordMapping(mapping))
+      )
+        throw Error("unverified mapping");
+      await showPreview({ ...preview, draft, document }, signal);
+      setSource(document);
+      setMessage("Схема проверена. Проверьте изменения и подтвердите сохранение черновика.");
+    });
+  }
+
   function save() {
-    if (!preview || !reviewed || preview.draft.execution_enabled !== false) return;
+    if (!preview || !reviewed || blocker || editingRecord) return;
     void run(async (signal) => {
       const result = await json<Saved>(
         path + "/" + encodeURIComponent(preview.draft.connector_id),
@@ -347,7 +401,12 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           сервере.
         </p>
       )}
-      <QuickStart busy={busy || !items} preview={quickPreview} reset={invalidate} />
+      <QuickStart
+        initialGitLab={initialGitLab}
+        busy={busy || !items}
+        preview={quickPreview}
+        reset={invalidate}
+      />
       <section className={styles.panel} aria-label="Каталог интеграций">
         <h2>Каталог интеграций</h2>
         <p>
@@ -566,7 +625,11 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         )}
       </section>
       {preview && (
-        <section id="action-preview" className={styles.panel} aria-label="Предпросмотр">
+        <section
+          id="action-preview"
+          className={styles.panel + " " + styles.preview}
+          aria-label="Предпросмотр"
+        >
           <h2>Предпросмотр — {preview.draft.connector_id}</h2>
           {mode === "portable" && (
             <p>
@@ -575,53 +638,55 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
             </p>
           )}
           <p>
-            {preview.draft.base_url} · операций: {preview.draft.operations.length} · пропущено:{" "}
-            {preview.draft.skipped.length}
+            {preview.draft.base_url} ·{" "}
+            <span className={styles.operationCount}>
+              Всего операций — {preview.draft.operations.length + preview.draft.skipped.length}
+            </span>
           </p>
-          <p>
-            Версия для сохранения: {preview.expectedRevision + 1}. Доступ не предоставлен. Проверьте
-            поля и авторизацию по оригиналу.
-          </p>
-          {preview.draft.operations.map((operation) => (
-            <details key={operation.id}>
-              <summary>
-                {operation.method} {operation.path}
-              </summary>
-              <pre>
-                {JSON.stringify(
-                  {
-                    parameters: operation.parameters,
-                    body: operation.body,
-                    auth: operation.exact_auth
-                  },
-                  null,
-                  2
-                )}
-              </pre>
-              {preview.evidence
-                .filter(
-                  (entry) => entry.path === operation.path && entry.method === operation.method
-                )
-                .map((entry) => (
-                  <p key={entry.method + entry.path}>Источник: {entry.excerpt}</p>
-                ))}
-            </details>
-          ))}
-          {preview.draft.skipped.length > 0 && (
-            <pre>{JSON.stringify(preview.draft.skipped, null, 2)}</pre>
+          {blocker ? (
+            <p role="alert">{blocker}</p>
+          ) : (
+            <p role="status">
+              Версия для сохранения: {preview.expectedRevision + 1}. Доступ не предоставлен.
+              Проверьте поля и авторизацию по оригиналу.
+            </p>
+          )}
+          <RevisionChanges preview={preview} />
+          {ordersEnabled &&
+            preview.previous &&
+            preview.previous.draft_sha256 !== preview.draft.draft_sha256 && (
+              <p>
+                Если для этой версии открыт приём заказов, перед заменой скачайте файлы. Смена
+                версии удалит канал и его содержимое.
+              </p>
+            )}
+          <Compatibility draft={preview.draft} evidence={preview.evidence} />
+          {mode === "import" && !blocker && (
+            <RecordReadbackEditor
+              draft={preview.draft}
+              busy={busy}
+              editing={editingRecord}
+              select={(id) => {
+                setReviewed(false);
+                setEditingRecord(id);
+              }}
+              apply={updateReadback}
+            />
           )}
           <label>
             <input
               type="checkbox"
               checked={reviewed}
-              disabled={busy}
+              disabled={busy || !!blocker || !!editingRecord}
               onChange={(event) => setReviewed(event.target.checked)}
             />{" "}
-            Проверил операции и адрес. Сохраняю только черновик.
+            {reviewOnly
+              ? "Проверил операции и адрес. Понимаю, что операции с пометкой «Только просмотр» нельзя вызвать."
+              : "Проверил операции и адрес. Сохраняю только черновик."}
           </label>
           <button
             type="button"
-            disabled={busy || !reviewed || !preview.draft.operations.length}
+            disabled={busy || !reviewed || !!blocker || !!editingRecord}
             onClick={save}
           >
             Сохранить черновик
@@ -696,7 +761,12 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
               type="button"
               disabled={busy || item.state === "revoked"}
               onClick={() => {
-                if (!window.confirm("Отозвать черновик и связанный доступ?")) return;
+                if (
+                  !window.confirm(
+                    "Отозвать черновик и связанный доступ? Если подключён канал заказов, его файлы будут удалены."
+                  )
+                )
+                  return;
                 void run(async (signal) => {
                   await json(
                     path + "/" + encodeURIComponent(item.connector_id) + "/revoke",
@@ -723,6 +793,14 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
           </details>
         )}
       </section>
+      {ordersEnabled && saved?.state === "draft" && (
+        <OrderInboxPanel
+          key={projectId + ":" + saved.draft.connector_id + ":" + String(saved.revision)}
+          projectId={projectId}
+          draft={saved.draft}
+          revision={saved.revision}
+        />
+      )}
       {saved && http !== false && (
         <ConnectorGrant
           key={saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state}
@@ -739,11 +817,7 @@ export function ConnectorBuilder({ projectId }: { projectId: string }) {
         />
       )}
       <ModeProposals
-        key={
-          saved
-            ? saved.draft.connector_id + ":" + String(saved.revision) + ":" + saved.state
-            : "none"
-        }
+        key={JSON.stringify([projectId, saved?.draft.connector_id, saved?.revision, saved?.state])}
         projectId={projectId}
         saved={saved}
       />

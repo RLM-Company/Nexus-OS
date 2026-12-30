@@ -312,6 +312,15 @@ export class CodeAgentService {
         );
     return {
       ...visible,
+      // Only returned after the normal owner and project checks. This is a namespace
+      // for tab-local drafts, never a credential or an alternative to those checks.
+      editor_scope: hash([
+        "koscode-editor-v1",
+        run.owner_id,
+        run.project_id,
+        run.repository,
+        run.id
+      ]),
       capabilities: { repair_once: this.deps.ownerBudget ? 2 : 0 },
       context_files: run.snapshot.map((f) => ({
         path: f.path,
@@ -1057,7 +1066,8 @@ export class CodeAgentService {
           this.live(latest, signal);
           return latest.status === "running" && !signal.aborted;
         },
-        run.id
+        run.id,
+        run.task
       ) ?? []
     );
   }

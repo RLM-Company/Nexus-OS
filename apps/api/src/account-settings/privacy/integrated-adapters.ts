@@ -403,7 +403,7 @@ export class ResearchIntegratedPrivacyAdapter implements PrivacyAdapter {
   }
   async export(owner: string): Promise<PrivacySection> {
     if (!this.store.isFenced(owner)) throw Error("RESEARCH_UNQUIESCED");
-    return { records: { research: this.store.list(owner) }, originals: [], complete: true };
+    return { records: { research: this.store.privacyList(owner) }, originals: [], complete: true };
   }
   async delete(owner: string, epoch: number) {
     epochValid(this.sql, owner, epoch);

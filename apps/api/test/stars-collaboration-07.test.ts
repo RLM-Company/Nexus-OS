@@ -285,6 +285,20 @@ describe("Stars collaboration loop 07", () => {
       expect(replay.json()).toEqual(receipt.json());
       expect(f.collaboration.decisions(ownerA, f.missionId)).toHaveLength(1);
       expect(f.collaboration.decisions(ownerA, f.missionId)[0]!.chosen_from).toBe(ownerB);
+      // The named responsible editor can lose write authority between attempts.
+      f.memberships.revoke(f.project.id, ownerA, ownerB);
+      f.memberships.invite(f.project.id, ownerA, { account_id: ownerB, role: "viewer" });
+      f.memberships.accept(f.project.id, ownerB);
+      expect(f.memberships.canAccess(f.project.id, ownerB)).toBe(true);
+      const downgraded = await as(
+        f.app,
+        ownerB,
+        "POST",
+        "/api/v1/stars/missions/" + f.missionId + "/conflicts/resolve",
+        decision
+      );
+      expect(downgraded.statusCode).toBe(404);
+      expect(f.collaboration.decisions(ownerA, f.missionId)).toHaveLength(1);
     }
   );
 

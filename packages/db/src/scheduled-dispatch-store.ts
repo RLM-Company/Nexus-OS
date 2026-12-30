@@ -114,24 +114,32 @@ export class ScheduledDispatchStore {
       (input.kind !== "message" && !input.projectId)
     )
       throw new ScheduledDispatchError("INVALID_INPUT");
-    const payload = input.payload.automatic
-      ? { ...input.payload, initial_due_at: input.dueAt }
-      : input.payload;
+    const payload =
+      input.payload.automatic || (input.kind === "team_task" && input.mode !== "once")
+        ? { ...input.payload, initial_due_at: input.dueAt }
+        : input.payload;
     // Идемпотентность: повтор того же client_request_id возвращает прежнюю запись.
     const existing = this.sql
       .prepare("SELECT * FROM scheduled_dispatches WHERE owner_id=? AND client_request_id=?")
       .get(input.ownerId, input.clientRequestId) as Row | undefined;
     if (existing) {
+      const current = decode(existing);
+      const initialDueAt = current.payload.initial_due_at ?? current.due_at;
+      // Older recurring Stars schedules did not record the original date.
+      const savedPayload =
+        current.kind === "team_task" && current.mode !== "once"
+          ? { ...current.payload, initial_due_at: initialDueAt }
+          : current.payload;
       if (
         existing.kind !== input.kind ||
         existing.mode !== input.mode ||
-        existing.payload_json !== JSON.stringify(payload) ||
-        (decode(existing).payload.initial_due_at ?? existing.due_at) !== input.dueAt ||
+        JSON.stringify(savedPayload) !== JSON.stringify(payload) ||
+        initialDueAt !== input.dueAt ||
         existing.chat_id !== (input.chatId ?? null) ||
         existing.project_id !== (input.projectId ?? null)
       )
         throw new ScheduledDispatchError("CONFLICT");
-      return decode(existing);
+      return current;
     }
     if (!this.automaticWritable(input.ownerId)) throw new ScheduledDispatchError("FORBIDDEN");
     const at = this.now();
@@ -481,35 +489,60 @@ export class ScheduledDispatchStore {
     ).map(decode);
   }
 
-  /** Persist the mission and advance this exact occurrence in one SQLite commit. */
+  /** Commit the Stars draft, receipt and schedule together. Expiry closes the
+   * schedule with a failed receipt and never invokes the mission callback. */
   completeTeamOccurrence(
     item: ScheduledDispatch,
     nextDueAt: string | null,
     nowIso: string,
     createMission: () => void
   ): boolean {
+    const expired = Boolean(item.payload.until_at && nowIso > item.payload.until_at);
+    const next = expired ? null : nextDueAt;
     this.sql.exec("BEGIN IMMEDIATE");
     try {
       const updated = this.sql
         .prepare(
-          "UPDATE scheduled_dispatches SET status=?,due_at=?,updated_at=? " +
+          "UPDATE scheduled_dispatches SET status=?,due_at=?,updated_at=?, " +
+            "payload_json=CASE WHEN mode<>'once' AND json_extract(payload_json,'$.initial_due_at') IS NULL " +
+            "THEN json_set(payload_json,'$.initial_due_at',due_at) ELSE payload_json END " +
             "WHERE id=? AND owner_id=? AND kind='team_task' AND status IN ('scheduled','ready') AND due_at=? AND due_at<=? " +
             "AND EXISTS (SELECT 1 FROM projects p WHERE p.id=project_id AND p.owner_id=scheduled_dispatches.owner_id AND p.status IN ('ACTIVE','DRAFT')) " +
             "AND NOT EXISTS (SELECT 1 FROM kosmora_owner_data_lifecycle l WHERE l.owner_id=scheduled_dispatches.owner_id AND l.state<>'active') " +
             "AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id=scheduled_dispatches.owner_id AND f.fenced=1)"
         )
         .run(
-          nextDueAt ? "scheduled" : "dispatched",
-          nextDueAt ?? item.due_at,
+          expired ? "cancelled" : next ? "scheduled" : "dispatched",
+          next ?? item.due_at,
           nowIso,
           item.id,
           item.owner_id,
           item.due_at,
           nowIso
         );
-      if (updated.changes) createMission();
+      if (updated.changes) {
+        if (!expired) createMission();
+        const id = createHash("sha256")
+          .update(JSON.stringify([item.owner_id, item.id, item.due_at]))
+          .digest("hex");
+        this.sql
+          .prepare(
+            "INSERT INTO scheduled_task_occurrences " +
+              "(id,schedule_id,owner_id,due_at,state,error_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)"
+          )
+          .run(
+            id,
+            item.id,
+            item.owner_id,
+            item.due_at,
+            expired ? "failed" : "dispatched",
+            expired ? "SCHEDULE_EXPIRED" : null,
+            nowIso,
+            nowIso
+          );
+      }
       this.sql.exec("COMMIT");
-      return Boolean(updated.changes);
+      return Boolean(updated.changes) && !expired;
     } catch (error) {
       this.sql.exec("ROLLBACK");
       throw error;

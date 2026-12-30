@@ -21,6 +21,151 @@
   margin: 0.8rem 0;
   font-size: 0.8rem;
 }
+.orderPlan {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.8rem;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 0.55rem;
+  line-height: 1.45;
+}
+.orderPlan p {
+  margin: 0;
+}
+.orderPlan summary {
+  cursor: pointer;
+}
+.workFiles {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+  margin-block: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.8rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.workFiles ul {
+  padding-inline-start: 1.25rem;
+  margin-block: 0.5rem;
+}
+.workFiles p {
+  margin: 0;
+}
+.workFiles button {
+  min-height: 2.6rem;
+  padding: 0.55rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  color: Canvas;
+  background: CanvasText;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.workFiles button.stepAction {
+  background: transparent;
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  margin: 0 0.5rem 0.35rem 0;
+  font-weight: 500;
+}
+.workFiles p.planLimit {
+  margin: 0.7rem 0;
+  font-size: 0.88rem;
+}
+.workFiles button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.workFiles button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -5px;
+}
+.workFiles textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0.45rem 0 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  color: inherit;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  font: inherit;
+  resize: vertical;
+}
+.workFiles label {
+  display: block;
+  margin-top: 0.75rem;
+  cursor: pointer;
+}
+.orderRoles {
+  margin-block: 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.8rem;
+}
+.orderRoles p,
+.orderRoles button {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.orderRoles label {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.orderRoles select,
+.orderRoles button {
+  min-height: 2.75rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.orderRoles select {
+  min-width: 0;
+  width: 100%;
+  font-size: 0.95rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.orderRoles option {
+  background: Canvas;
+  color: CanvasText;
+}
+.orderRoles button {
+  max-width: 100%;
+  justify-self: start;
+  font-weight: 500;
+}
+.orderRoles button:last-of-type {
+  color: Canvas;
+  background: CanvasText;
+}
+.orderRoles :disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.orderRoles :focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 3px;
+}
+.orderText {
+  white-space: pre-wrap;
+}
 .map {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
@@ -44,7 +189,9 @@
   padding: 0.6rem;
   border: 1px solid rgba(157, 157, 157, 0.3);
   border-radius: 0.6rem;
-  background: rgba(26, 26, 26, 0.9);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -91,6 +238,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 .agent[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 11%, transparent);
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }

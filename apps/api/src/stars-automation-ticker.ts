@@ -1,64 +1,85 @@
 /**
- * #06 Stars automation ticker leaf.
- *
- * Scans saved missions with cheap checks only (no model, no network, no clock
- * loop) and applies due triggers through the idempotent dispatch leaf. The
- * canonical AutomationScheduler remains the owner of the server timer; this
- * function is called from the existing tick seam and is safe to call on every
- * tick or after a restart.
- *
- * Rules:
- * - a working mission with an owner question produces one `awaiting_owner`
- *   wake per UTC day; a repeated call reuses the same occurrence key;
- * - a working mission whose dependencies are all terminal produces one
- *   `condition` wake per UTC day;
- * - completed/cancelled/paused missions never wake;
- * - dependencies that are missing or unfinished keep the mission waiting.
+ * Cheap Stars reminders on the canonical automation scheduler. Reading a
+ * mission or its Work graph never starts, resumes or reconciles a paid run.
  */
-import type { StarsMissionStore } from "@cosmora/db";
-import { dispatchStarsTrigger } from "./stars-trigger-dispatch.js";
-import type { StarsTriggerDispatchResult } from "./stars-trigger-dispatch.js";
+import type { StarsMission } from "@cosmora/core";
+import type { StarsMissionStore, WorkDagStore } from "@cosmora/db";
+import { dispatchStarsTrigger, type StarsTriggerDispatchResult } from "./stars-trigger-dispatch.js";
+
+type Mission = StarsMission & {
+  order_review_sha256?: string;
+  execution?: { project_id: string; graph_id: string; manager_node_id: string };
+};
+
+function dependenciesReady(
+  mission: Mission,
+  ownerId: string,
+  dag?: Pick<WorkDagStore, "get">
+): boolean {
+  if (mission.order_review_sha256) {
+    // Preparing an order already sets stage=working. Binding its team still
+    // doesn't start it. The Work graph owns actual worker completion statuses.
+    const run = mission.execution;
+    if (!run || run.project_id !== mission.team_scope) return false;
+    const graph = dag?.get(run.graph_id, ownerId);
+    if (
+      !graph ||
+      graph.project_id !== run.project_id ||
+      graph.mode !== "active" ||
+      graph.archived_at ||
+      !graph.execution ||
+      !["running", "waiting"].includes(graph.execution.status)
+    )
+      return false;
+    const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+    const manager = nodes.get(run.manager_node_id);
+    return (
+      !!manager &&
+      manager.depends_on.length === 2 &&
+      manager.depends_on.every((id) => nodes.get(id)?.status === "completed") &&
+      !["completed", "failed", "cancelled"].includes(manager.status)
+    );
+  }
+  // Dependencies in a mission plan are agent ids. Only a trigger's explicit
+  // wait_for refers to other missions (handled by evaluateStarsTrigger).
+  const completed = new Set(
+    mission.agents.filter((agent) => agent.status === "completed").map((agent) => agent.id)
+  );
+  return Object.values(mission.dependencies).every((ids) => ids.every((id) => completed.has(id)));
+}
 
 export function tickStarsAutomation(
   missions: StarsMissionStore,
   ownerIds: readonly string[],
-  nowIso: string
+  nowIso: string,
+  dag?: Pick<WorkDagStore, "get">
 ): StarsTriggerDispatchResult[] {
   const date = nowIso.slice(0, 10);
   const results: StarsTriggerDispatchResult[] = [];
   for (const ownerId of ownerIds) {
-    for (const stored of missions.list(ownerId)) {
-      const mission = stored as unknown as {
-        id: string;
-        stage: string;
-        question: string | null;
-        dependencies: Record<string, string[]>;
-      };
+    for (const mission of missions.list(ownerId) as unknown as Mission[]) {
       if (!["working", "verifying"].includes(mission.stage)) continue;
-      const all = missions.list(ownerId) as unknown as Array<{
-        id: string;
-        stage: string;
-      }>;
-      const byId = new Map(all.map((item) => [item.id, item.stage]));
-      const waiting = Object.values(mission.dependencies ?? {})
-        .flat()
-        .filter((id) => !["completed", "cancelled"].includes(byId.get(id) ?? ""));
-      if (waiting.length > 0) continue;
-      const kind = mission.question ? "awaiting_owner" : "condition";
-      const sourceId = `${kind}:${mission.id}:${date}`;
+      const sourceId = `${mission.question ? "awaiting_owner" : "condition"}:${mission.id}:${date}`;
+      const kind = mission.question ? "condition" : "event";
+      // Before the daily key was normalized, the actual tick time was in the
+      // marker. Honor that day's existing reminder across an upgrade/restart.
+      const prefix = `[trigger:stars-trigger:${sourceId}:${kind}:${date}T`;
+      if (mission.messages.some(({ text }) => text.startsWith(prefix))) continue;
+      if (!dependenciesReady(mission, ownerId, dag)) continue;
       results.push(
         dispatchStarsTrigger(
           missions,
           ownerId,
           {
             source_id: sourceId,
-            kind: mission.question ? ("condition" as const) : ("event" as const),
+            kind,
             project_id: null,
             mission_id: mission.id,
-            at: nowIso,
+            at: `${date}T00:00:00.000Z`,
             ...(mission.question ? { condition: "awaiting_owner" } : {})
           },
-          nowIso
+          nowIso,
+          [mission]
         )
       );
     }

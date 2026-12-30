@@ -36,7 +36,7 @@ export function ProjectContextPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const files = useChatAttachments(`project-materials:${projectId}`);
+  const files = useChatAttachments(`project-materials:${projectId}`, { textOnly: true });
   const active = useRef(projectId);
   const operation = useRef(0);
   active.current = projectId;
@@ -194,7 +194,7 @@ export function ProjectContextPanel({
       <div className="ps-drop">
         <ChatAttachmentPicker
           projectDrop
-          textOnly
+          textOnly={files.textOnly}
           files={files.files}
           reading={files.reading}
           error={files.error}

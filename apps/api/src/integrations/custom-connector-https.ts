@@ -44,8 +44,14 @@ type Credential =
   | { kind: "none" }
   | { kind: "bearer"; value: string }
   | { kind: "api_key"; name: string; value: string };
-type Result = { status: number; body: unknown };
+// Only strong, bounded validators obtained from the server can guard a write.
+// Wildcards, lists, unsafe bytes and weak cache validators are never forwarded.
+export function usableVersion(value: unknown): value is string {
+  return typeof value === "string" && /^"[!#-~]{1,256}"$/u.test(value);
+}
+type Result = { status: number; body: unknown; etag?: string };
 type TransportInput = {
+  ifMatch?: string;
   plan: CustomRequestPlan;
   approvedBaseUrl: string;
   credential: Credential;
@@ -112,6 +118,11 @@ async function request(input: TransportInput, isolated: boolean): Promise<Result
   )
     throw Error("CUSTOM_DESTINATION_NOT_APPROVED");
   const headers = connectorCredentialHeaders(input.credential);
+  if (input.ifMatch !== undefined) {
+    if (!usableVersion(input.ifMatch) || !["PUT", "PATCH"].includes(input.plan.method))
+      throw Error("CUSTOM_VERSION_INVALID");
+    headers["if-match"] = input.ifMatch;
+  }
   if (input.plan.body !== undefined) {
     headers["content-type"] = "application/json";
     headers["content-length"] = String(Buffer.byteLength(input.plan.body));
@@ -153,6 +164,11 @@ async function request(input: TransportInput, isolated: boolean): Promise<Result
       },
       (response) => {
         const status = response.statusCode ?? 0;
+        if (input.ifMatch && status === 412) {
+          response.destroy();
+          resolve({ status, body: null });
+          return;
+        }
         const type = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
         if (status < 200 || status >= 300 || (status !== 204 && type !== "application/json")) {
           response.destroy();
@@ -184,7 +200,16 @@ async function request(input: TransportInput, isolated: boolean): Promise<Result
               JSON.stringify(body).includes(input.credential.value)
             )
               throw Error("CUSTOM_REMOTE_CREDENTIAL_ECHO");
-            resolve({ status, body });
+            // Node can collapse duplicate ETag headers to the first value.
+            // A conditional update requires a single unambiguous validator.
+            const tags = response.headersDistinct.etag;
+            const tag = tags?.length === 1 ? tags[0] : undefined;
+            const usable =
+              status === 200 &&
+              input.plan.method === "GET" &&
+              usableVersion(tag) &&
+              (input.credential.kind === "none" || !tag.includes(input.credential.value));
+            resolve({ status, body, ...(usable ? { etag: tag } : {}) });
           } catch {
             reject(Error("CUSTOM_REMOTE_RESULT_UNVERIFIED"));
           }

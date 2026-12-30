@@ -58,6 +58,21 @@ describe("Issues preparation without AI dispatch", () => {
       expect.objectContaining({ method: "GET", redirect: "error", cache: "no-store" })
     ]);
   });
+  it("rejects a matching repository with malformed pages or a different issue", async () => {
+    const repository = "RLM-Company/Nexus-OS";
+    for (const [suffix, data] of [
+      ["?page=1", { id: "run-1" }],
+      ["?page=1", { page: 1, next_page: null, items: [null] }],
+      ["?page=1", { page: 2, next_page: null, items: [] }],
+      ["/2", { issue }],
+      ["/1", { issue: { ...issue, body: null } }]
+    ] as const) {
+      vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ repository, ...data })));
+      await expect(
+        readGithubIssues("p", suffix, repository, new AbortController().signal)
+      ).rejects.toThrow("Ответ GitHub не подтверждён");
+    }
+  });
   it("reports permission and transport failures without a retry, dispatch or permission escalation", async () => {
     const request = vi.fn(() =>
       Promise.resolve(Response.json({ error: { code: "GITHUB_ISSUES_DENIED" } }, { status: 403 }))

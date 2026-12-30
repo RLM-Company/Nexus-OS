@@ -1,3 +1,4 @@
+import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import { skillInsights } from "./skill-insights.js";
 import { learnTool } from "./learned-chat-tools.js";
 import { createHash } from "node:crypto";
@@ -215,6 +216,8 @@ export function registerOwnerSkillRoutes(
   app.post<{ Body: OwnerSkillPackage; Headers: { "idempotency-key"?: string } }>(
     `${base}/import`,
     {
+      // Reject unknown authority fields rather than letting AJV strip them.
+      validatorCompiler: TypeBoxValidatorCompiler,
       schema: {
         headers: creationHeaders,
         body: Type.Object(
@@ -267,7 +270,14 @@ export function registerOwnerSkillRoutes(
     { schema: { params: Type.Object({ id }) } },
     (request, reply) => {
       try {
-        return store.get(identityFor(request).owner_id, request.params.id);
+        reply.header("Cache-Control", "private, no-store");
+        const identity = identityFor(request);
+        const detail = store.get(identity.owner_id, request.params.id);
+        const origin =
+          identity.actor_kind === "owner" && identity.actor_id === identity.owner_id
+            ? store.experienceOrigin(identity.owner_id, request.params.id)
+            : undefined;
+        return origin ? { ...detail, origin } : detail;
       } catch (cause) {
         return handle(reply, cause);
       }

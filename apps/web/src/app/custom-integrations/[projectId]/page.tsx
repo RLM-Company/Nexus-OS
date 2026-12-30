@@ -1,6 +1,19 @@
 import { ConnectorBuilder } from "./builder";
 
-export default async function Page({ params }: { params: Promise<{ projectId: string }> }) {
+export default async function Page({
+  params,
+  searchParams
+}: {
+  params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ preset?: string | string[] }>;
+}) {
   const { projectId } = await params;
-  return <ConnectorBuilder key={projectId} projectId={projectId} />;
+  const initialGitLab = (await searchParams).preset === "gitlab";
+  return (
+    <ConnectorBuilder
+      key={JSON.stringify([projectId, initialGitLab])}
+      projectId={projectId}
+      initialGitLab={initialGitLab}
+    />
+  );
 }

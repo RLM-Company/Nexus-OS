@@ -10,6 +10,12 @@ export class OwnerSkillPrivacyAdapter implements PrivacyAdapter {
   export(ownerId: string): Promise<PrivacySection> {
     return Promise.resolve({
       records: {
+        origins: this.sql
+          .prepare(
+            `SELECT o.* FROM owner_skill_origins o JOIN owner_skills s ON s.id=o.skill_id
+              WHERE s.owner_id=?`
+          )
+          .all(ownerId),
         creations: this.sql
           .prepare("SELECT * FROM owner_skill_creations WHERE owner_id=?")
           .all(ownerId),
@@ -31,6 +37,13 @@ export class OwnerSkillPrivacyAdapter implements PrivacyAdapter {
         .get(ownerId, epoch)
     )
       throw Error("DELETION_FENCE_REQUIRED");
+    const origins = Number(
+      this.sql
+        .prepare(
+          "DELETE FROM owner_skill_origins WHERE skill_id IN (SELECT id FROM owner_skills WHERE owner_id=?)"
+        )
+        .run(ownerId).changes
+    );
     const creations = Number(
       this.sql.prepare("DELETE FROM owner_skill_creations WHERE owner_id=?").run(ownerId).changes
     );
@@ -40,6 +53,6 @@ export class OwnerSkillPrivacyAdapter implements PrivacyAdapter {
     const skills = Number(
       this.sql.prepare("DELETE FROM owner_skills WHERE owner_id=?").run(ownerId).changes
     );
-    return Promise.resolve({ deleted_records: skills + versions + creations });
+    return Promise.resolve({ deleted_records: skills + versions + creations + origins });
   }
 }

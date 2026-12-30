@@ -203,11 +203,20 @@ test("Work pins the selected Skill and shows literal accepted plan instructions 
       instructions: "<script>window.workSkillInjected=true</script> PINNED_WORK"
     }
   });
+  expect(sr.status()).toBe(201);
   const skill = (await sr.json()) as { id: string; name: string };
   await page.goto(`/?project=${id}&view=plan`);
-  await page.getByText("Skills Work", { exact: true }).click();
+  const summary = page.getByText("Skills Work", { exact: true });
+  // The plan scrolls inside a second, smooth-scrolling viewport. Finish both
+  // scrolls before the pointer goes down, then verify the native disclosure.
+  await summary.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(summary).toBeInViewport({ ratio: 0.99 });
+  await summary.click();
   const selector = page.getByRole("group", { name: "Skills Work проекта", exact: true });
-  await selector.getByRole("checkbox", { name: new RegExp(skill.name) }).check();
+  await expect(selector).toBeVisible();
+  const choice = selector.getByRole("checkbox", { name: new RegExp(skill.name) });
+  await choice.check();
+  await expect(choice).toBeChecked();
   await selector.getByRole("button", { name: "Сохранить Skills", exact: true }).click();
   await expect(selector.getByRole("status")).toHaveText("Skills сохранены.");
   const r = await request.post(`/api/v1/projects/${id}/work-dags`, {

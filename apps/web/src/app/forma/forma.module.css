@@ -101,13 +101,21 @@
   height: 100%;
   object-fit: contain;
 }
-.viewer p {
+.viewer .hint {
   position: absolute;
   bottom: 8px;
-  left: 12px;
-  right: 12px;
-  color: white;
-  font-size: 12px;
+  inset-inline: 8px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: #fff;
+  background: #18191b;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 @media (max-width: 600px) {
   .panel {

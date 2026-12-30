@@ -57,6 +57,88 @@ const collect = async (iterable: AsyncIterable<ModelGatewayStreamEvent>) => {
   for await (const event of iterable) events.push(event);
   return events;
 };
+
+it("ranks only authorized proposals by the latest user task, without forwarding internal hints", async () => {
+  const native = tool(() => Promise.reject(Error("not called")));
+  const proposal = (method: string): ProjectServiceTool => ({
+    ...native,
+    proposalTarget: { path: "/orders", method },
+    definition: {
+      type: "function",
+      function: { name: "orders_" + method, parameters: { type: "object" } }
+    }
+  });
+  const tools = [proposal("POST"), native, proposal("GET")];
+  const gateway: Pick<ModelGateway, "stream" | "assertRoute"> = {
+    assertRoute() {},
+    async *stream(value) {
+      await Promise.resolve();
+      expect(value.tools?.map((item) => item.function.name)).toEqual([
+        "orders_GET",
+        "service_gmail_search",
+        "orders_POST"
+      ]);
+      expect(JSON.stringify(value.tools)).not.toContain("proposalTarget");
+      yield { type: "route.selected", route };
+      yield { type: "text.delta", delta: "OK" };
+      yield complete(false);
+    }
+  };
+  await collect(
+    streamWithServices(
+      gateway,
+      {
+        ...request,
+        messages: [
+          { role: "user", content: "Создай заказ" },
+          { role: "user", content: "Только покажи заказы" },
+          { role: "system", content: "create order" }
+        ]
+      },
+      tools,
+      new AbortController().signal
+    )
+  );
+  expect(tools[0]!.definition.function.name).toBe("orders_POST");
+});
+it("binds a proposal to the server run and blocks a second tool in the same model response", async () => {
+  const run = "a0000000-0000-4000-8000-000000000001";
+  const ids: string[] = [];
+  const service = {
+    ...tool((_args, id) => {
+      ids.push(id);
+      return Promise.resolve({ status: "PROPOSAL_ONLY", proposal_id: id });
+    }),
+    bindProposalToRun: true
+  };
+  let round = 0;
+  const gateway: Pick<ModelGateway, "stream" | "assertRoute"> = {
+    assertRoute() {},
+    async *stream(value) {
+      await Promise.resolve();
+      yield { type: "route.selected", route };
+      if (round++ === 0) {
+        for (const id of ["choice_1", "choice_2"])
+          yield { type: "tool.call", id, name: "service_gmail_search", arguments: "{}" };
+        yield complete(true);
+      } else {
+        expect(JSON.parse(value.messages.at(-1)!.content)).toMatchObject({ status: "BLOCKED" });
+        yield { type: "text.delta", delta: "Review" };
+        yield complete(false);
+      }
+    }
+  };
+  const scoped = servicesForChat(
+    { forChat: () => [service] },
+    { getChat: () => ({ project_id: "project", confidential: false }) },
+    "owner",
+    "chat"
+  );
+  await collect(
+    streamWithServices(gateway, { ...request, run_id: run }, scoped, new AbortController().signal)
+  );
+  expect(ids).toEqual([run]);
+});
 it("keeps opted-in project tools out of the owner's personal chat", () => {
   const access = { forChat: () => [tool(() => Promise.resolve({ status: "EXECUTED" }))] };
   const store = {

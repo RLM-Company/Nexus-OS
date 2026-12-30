@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { integrationArgumentHash } from "../integration-request-key.js";
 import type { ManagerWork } from "@cosmora/contracts";
 import type { DatabaseSync } from "node:sqlite";
 import type { ProjectServiceTool } from "./chat-tools.js";
@@ -116,5 +117,19 @@ export function splitWorkProposals(value: unknown, tools: readonly ProjectServic
       throw Error("CUSTOM_MODE_ARGUMENTS_LIMIT");
     return { tool, args: item.arguments as Record<string, unknown> };
   });
+  // A second proposal for the same target would have its own approval ID.
+  // Do not allow the model to split a comparison into two executable actions.
+  const targets = new Map<string, boolean>();
+  for (const { tool, args } of calls) {
+    const key = integrationArgumentHash([
+      tool.definition.function.name,
+      args.path ?? {},
+      args.query ?? {}
+    ]);
+    const comparison = Object.hasOwn(args, "alternative_body");
+    if (targets.has(key) && (comparison || targets.get(key)))
+      throw Error("CUSTOM_VARIANT_CONFLICT");
+    targets.set(key, comparison);
+  }
   return { draft, calls };
 }

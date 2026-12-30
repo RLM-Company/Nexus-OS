@@ -27,7 +27,14 @@ export class ArtifactContext {
     source: ArtifactContextSource
   ): { content: string; title: string } {
     const run = this.research?.get(source.id, owner);
-    if (!run || run.project_id !== project || run.owner_id !== owner || run.status !== "completed")
+    if (
+      !run ||
+      run.project_id !== project ||
+      run.owner_id !== owner ||
+      run.status !== "completed" ||
+      run.project_documents?.length ||
+      !this.research?.canExport(run)
+    )
       throw new ArtifactContextError("ARTIFACT_CONTEXT_NOT_FOUND");
     const content = researchMarkdown(run);
     if (hash(content) !== source.sha256 || source.version !== 1)
@@ -115,8 +122,11 @@ export class ArtifactContext {
         bytes: file.bytes,
         title: file.name
       }));
-    const research = (this.research?.list(owner) ?? [])
-      .filter((run) => run.project_id === project && run.status === "completed")
+    const research = (this.research?.exportList(owner) ?? [])
+      .filter(
+        (run) =>
+          run.project_id === project && run.status === "completed" && !run.project_documents?.length
+      )
       .slice(0, 25)
       .map((run) => {
         const content = researchMarkdown(run);

@@ -47,6 +47,59 @@ const knowledge: AgentKnowledge[] = [
 ];
 
 describe("Stars agent context route", () => {
+  it("binds actor and requested agent, then intersects every source list and current revocations", async () => {
+    const app = Fastify();
+    let actor = identity;
+    const revoked: string[] = [];
+    let reads = 0;
+    registerStarsAgentContextRoutes({
+      app,
+      identityFor: () => actor,
+      resolveMission: () => ({
+        agent_id: "worker",
+        business_id: "biz-1",
+        project_id: "project-1",
+        sourceLists: [
+          ["one", "two"],
+          ["one", "three"]
+        ]
+      }),
+      revokedSources: (_, project) => (project === "project-1" ? revoked : []),
+      knowledge: () => {
+        reads++;
+        return [
+          ...knowledge,
+          ...["one", "two", "three"].map((id) => ({
+            ...knowledge[1]!,
+            id,
+            text: "source-" + id,
+            origin: { ...knowledge[1]!.origin, source_id: id }
+          }))
+        ];
+      }
+    });
+    try {
+      const url = "/api/v1/stars/missions/m1/agent-context?step=review&agent_id=";
+      for (const other of [
+        { ...identity, actor_kind: "agent" as const },
+        { ...identity, actor_id: "not-owner" }
+      ]) {
+        actor = other;
+        expect((await app.inject(url + "worker")).statusCode).toBe(403);
+      }
+      actor = identity;
+      expect((await app.inject(url + "stranger")).statusCode).toBe(404);
+      expect(reads).toBe(0);
+      const response = await app.inject(url + "worker");
+      expect(response.json<{ items: { id: string }[] }>().items.map((i) => i.id)).toEqual(["one"]);
+      revoked.push("one");
+      const after = await app.inject(url + "worker");
+      expect(after.json()).toMatchObject({ items: [], revoked_refused: 1 });
+      expect(after.body).not.toContain("source-one");
+    } finally {
+      await app.close();
+    }
+  });
   it("serves only the mission's own project and refuses unknown missions", async () => {
     const app = Fastify();
     registerStarsAgentContextRoutes({

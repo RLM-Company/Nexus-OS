@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import type { McpRouteDependencies } from "../mcp-routes.js";
 import type { CustomConnectorModeStore, CustomMode } from "./custom-connector-mode-store.js";
 import type { CustomScope } from "./custom-connector-store.js";
-import type { CustomConnectorHandoff } from "./custom-connector-handoff.js";
+import type { CustomConnectorHandoff, ProposalVariant } from "./custom-connector-handoff.js";
 
 const projectId = Type.String({ minLength: 1, maxLength: 128 });
 const uuid = Type.String({ pattern: "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$" });
@@ -169,7 +169,17 @@ export function registerCustomConnectorModeRoutes(
       const owned = scope(req, reply, req.params.projectId, false);
       if (!owned) return;
       try {
-        return store.review(owned, req.params.generation, req.params.proposalId);
+        const plan = (handoff ?? store).review(owned, req.params.generation, req.params.proposalId);
+        if (!handoff && plan.mode === "stars") throw Error("CUSTOM_STARS_PROPOSAL_UNAVAILABLE");
+        // Display metadata stays outside the immutable proposal and Stars review digest.
+        const project = deps.projects?.getProject(owned.projectId, owned.ownerId);
+        if (!project) throw Error("CUSTOM_MODE_PROPOSAL_NOT_FOUND");
+        return {
+          ...plan,
+          project_id: owned.projectId,
+          project_title: project.title,
+          generation: req.params.generation
+        };
       } catch (value) {
         return error(reply, value);
       }
@@ -178,13 +188,81 @@ export function registerCustomConnectorModeRoutes(
   type ProposalParams = Params & { generation: string; proposalId: string };
   const proposalParams = Type.Object({ projectId, generation: uuid, proposalId: uuid });
   const sha = Type.String({ pattern: "^[a-f0-9]{64}$" });
-  app.post<{ Params: ProposalParams; Body: { grant_generation: string } }>(
+  for (const stage of ["snapshot", "readback", "conflict"] as const) {
+    app.post<{ Params: ProposalParams; Body: { grant_generation: string } }>(
+      path + "/proposals/:generation/:proposalId/" + stage + "-preview",
+      {
+        bodyLimit: 1024,
+        schema: {
+          params: proposalParams,
+          body: Type.Object({ grant_generation: uuid }, { additionalProperties: false })
+        }
+      },
+      (req, reply) => {
+        const owned = scope(req, reply, req.params.projectId, true);
+        if (!owned) return;
+        if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+        try {
+          const args = [
+            owned,
+            req.params.generation,
+            req.params.proposalId,
+            req.body.grant_generation
+          ] as const;
+          return stage === "snapshot"
+            ? handoff.previewSnapshot(...args)
+            : handoff.previewReadback(...args, stage);
+        } catch (value) {
+          return error(reply, value);
+        }
+      }
+    );
+    app.post<{
+      Params: ProposalParams;
+      Body: { grant_generation: string; reviewed_plan_sha256: string };
+    }>(
+      path + "/proposals/:generation/:proposalId/" + stage,
+      {
+        bodyLimit: 1024,
+        schema: {
+          params: proposalParams,
+          body: Type.Object(
+            { grant_generation: uuid, reviewed_plan_sha256: sha },
+            { additionalProperties: false }
+          )
+        }
+      },
+      async (req, reply) => {
+        const owned = scope(req, reply, req.params.projectId, true);
+        if (!owned) return;
+        if (!handoff) return reply.code(503).send({ error: { code: "CUSTOM_EXECUTION_DISABLED" } });
+        try {
+          const args = [
+            owned,
+            req.params.generation,
+            req.params.proposalId,
+            req.body.grant_generation,
+            req.body.reviewed_plan_sha256,
+            () => deps.assertSessionCurrent?.(req)
+          ] as const;
+          return await (stage === "snapshot"
+            ? handoff.snapshot(...args)
+            : handoff.verify(...args, stage));
+        } catch (value) {
+          return error(reply, value);
+        }
+      }
+    );
+  }
+  const variant = Type.Optional(Type.Union([Type.Literal("primary"), Type.Literal("alternative")]));
+  type Selection = { grant_generation: string; variant?: ProposalVariant };
+  app.post<{ Params: ProposalParams; Body: Selection }>(
     path + "/proposals/:generation/:proposalId/execution-preview",
     {
       bodyLimit: 1024,
       schema: {
         params: proposalParams,
-        body: Type.Object({ grant_generation: uuid }, { additionalProperties: false })
+        body: Type.Object({ grant_generation: uuid, variant }, { additionalProperties: false })
       }
     },
     (req, reply) => {
@@ -196,7 +274,8 @@ export function registerCustomConnectorModeRoutes(
           owned,
           req.params.generation,
           req.params.proposalId,
-          req.body.grant_generation
+          req.body.grant_generation,
+          req.body.variant
         );
       } catch (value) {
         return error(reply, value);
@@ -205,7 +284,7 @@ export function registerCustomConnectorModeRoutes(
   );
   app.post<{
     Params: ProposalParams;
-    Body: { grant_generation: string; reviewed_plan_sha256: string };
+    Body: Selection & { reviewed_plan_sha256: string };
   }>(
     path + "/proposals/:generation/:proposalId/execute",
     {
@@ -213,7 +292,7 @@ export function registerCustomConnectorModeRoutes(
       schema: {
         params: proposalParams,
         body: Type.Object(
-          { grant_generation: uuid, reviewed_plan_sha256: sha },
+          { grant_generation: uuid, reviewed_plan_sha256: sha, variant },
           { additionalProperties: false }
         )
       }
@@ -229,7 +308,8 @@ export function registerCustomConnectorModeRoutes(
           req.params.proposalId,
           req.body.grant_generation,
           req.body.reviewed_plan_sha256,
-          () => deps.assertSessionCurrent?.(req)
+          () => deps.assertSessionCurrent?.(req),
+          req.body.variant
         );
       } catch (value) {
         return error(reply, value);

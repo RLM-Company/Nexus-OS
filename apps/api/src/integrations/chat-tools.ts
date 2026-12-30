@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ModelRequest, ModelToolDefinition, ModelToolCall } from "@cosmora/contracts";
 import { estimateInputTokensUpperBound } from "@cosmora/core";
+import { orderConnectorTools, type ConnectorAction } from "@cosmora/core/connector-ranking";
 import {
   GatewayRunError,
   type ModelGatewayStreamEvent,
@@ -8,6 +9,8 @@ import {
 } from "@cosmora/model-gateway";
 
 export type ProjectServiceTool = {
+  proposalTarget?: ConnectorAction;
+  bindProposalToRun?: boolean;
   definition: ModelToolDefinition;
   active?: () => boolean;
   invoke: (arguments_: Record<string, unknown>, requestId: string) => Promise<unknown>;
@@ -90,7 +93,10 @@ export async function* streamWithServices(
   assertActive();
   let request: ModelRequest = {
     ...original,
-    tools: tools.map((item) => item.definition),
+    tools: orderConnectorTools(
+      tools,
+      original.messages.findLast((message) => message.role === "user")?.content ?? ""
+    ).map((item) => item.definition),
     messages: [
       ...original.messages,
       {
@@ -169,9 +175,15 @@ export async function* streamWithServices(
           throw fail("Invalid service arguments");
         onProgress?.("source_read_started");
         try {
-          result = await known
-            .get(call.function.name)!
-            .invoke(input as Record<string, unknown>, requestId(original.run_id, round, call.id));
+          // A proposal pauses the tool loop. Bind it to the originating answer,
+          // independently of provider-generated tool call IDs or assistant text.
+          const tool = known.get(call.function.name)!;
+          const id =
+            tool.bindProposalToRun &&
+            /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(original.run_id)
+              ? original.run_id
+              : requestId(original.run_id, round, call.id);
+          result = await tool.invoke(input as Record<string, unknown>, id);
         } catch {
           result = {
             status: "UNAVAILABLE",

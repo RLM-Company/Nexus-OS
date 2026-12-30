@@ -22,8 +22,12 @@ const reads: Action[] = [
   { method: "GET", path: "/releases", query: page }
 ];
 const writes: Action[] = [
-  { method: "POST", path: "/issues", body: "title!,body" },
-  { method: "PATCH", path: "/issues/{issue_number}", body: "title,body,state,state_reason" },
+  { method: "POST", path: "/issues", body: "title!,body,labels:string[],assignees:string[]" },
+  {
+    method: "PATCH",
+    path: "/issues/{issue_number}",
+    body: "title,body,state,state_reason,labels:string[],assignees:string[]"
+  },
   { method: "POST", path: "/issues/{issue_number}/comments", body: "body!" },
   { method: "PATCH", path: "/issues/comments/{comment_id}", body: "body!" },
   { method: "POST", path: "/git/refs", body: "ref!,sha!" },
@@ -44,27 +48,89 @@ const writes: Action[] = [
     body: "tag_name!,target_commitish,name,body,draft:boolean!,prerelease:boolean"
   }
 ];
-function fields(value = "") {
+const unsafeField =
+  /^(?:__proto__|prototype|constructor|_method|authorization|cookie|host|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)$/iu;
+
+function fields(value = "", allowList = false) {
   const names = new Set<string>();
   return value.trim()
     ? value.split(",").map((token) => {
-        const parsed = /^([A-Za-z_][\w.-]{0,79})(?::(integer|number|string|boolean))?(!)?$/u.exec(
-          token.trim()
-        );
-        if (
-          !parsed ||
-          names.has(parsed[1]!) ||
-          /^(?:__proto__|prototype|constructor|_method|authorization|cookie|host|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)$/iu.test(
-            parsed[1]!
-          )
-        )
+        const parsed =
+          /^([A-Za-z_][\w.-]{0,79})(?::(integer|number|string|boolean)(\[\])?)?(!)?$/u.exec(
+            token.trim()
+          );
+        if (!parsed || names.has(parsed[1]!) || unsafeField.test(parsed[1]!))
           throw Error("Проверьте имена полей и типы. Секреты в параметры добавлять нельзя.");
+        if (parsed[3] && !allowList) throw Error("Списки доступны только в полях JSON.");
         const name = parsed[1]!;
         names.add(name);
-        return { name, required: !!parsed[3], schema: { type: parsed[2] ?? "string" } };
+        const item = { type: parsed[2] ?? "string" };
+        return {
+          name,
+          required: !!parsed[4],
+          schema: parsed[3] ? { type: "array", items: item } : item
+        };
       })
     : [];
 }
+/** Local inference only. Only names, types and structure enter the template.
+ * Require one specimen per list so missing fields never become optional by accident. */
+function exampleSchema(raw: string) {
+  if (raw.length > 16_384) throw Error("Сократите пример JSON до 16 384 символов.");
+  let sample: unknown;
+  try {
+    sample = JSON.parse(raw);
+  } catch {
+    throw Error("Проверьте скобки и кавычки в примере JSON.");
+  }
+  let remaining = 256;
+  const infer = (value: unknown, depth: number): Record<string, unknown> => {
+    if (--remaining < 0 || depth > 6)
+      throw Error("Слишком сложный пример JSON. Упростите структуру.");
+    if (typeof value === "boolean" || typeof value === "string") return { type: typeof value };
+    if (typeof value === "number" && Number.isFinite(value)) {
+      if (Number.isInteger(value) && !Number.isSafeInteger(value))
+        throw Error("Укажите большой идентификатор строкой.");
+      return { type: Number.isInteger(value) ? "integer" : "number" };
+    }
+    if (Array.isArray(value)) {
+      if (value.length !== 1 || Array.isArray(value[0]))
+        throw Error("Оставьте в каждом списке один пример значения или объекта.");
+      return { type: "array", items: infer(value[0], depth + 1) };
+    }
+    if (!value || typeof value !== "object")
+      throw Error("Замените null примером значения нужного типа.");
+    const names = Object.keys(value).sort();
+    if (!names.length || names.length > 64)
+      throw Error("В каждом объекте примера должно быть от 1 до 64 полей.");
+    const properties = Object.fromEntries(
+      names.map((name) => {
+        if (
+          !/^[A-Za-z_][\w.-]{0,79}$/u.test(name) ||
+          unsafeField.test(name) ||
+          /^(?:password|secret|token|private[_-]?key)$/iu.test(name)
+        )
+          throw Error("Проверьте имена полей и уберите из примера поля с секретами.");
+        return [name, infer((value as Record<string, unknown>)[name], depth + 1)];
+      })
+    );
+    return { type: "object", additionalProperties: false, required: names, properties };
+  };
+  return infer(sample, 0);
+}
+
+function bodySchema(raw = "") {
+  if (raw.trimStart().startsWith("{")) return exampleSchema(raw);
+  const body = fields(raw, true);
+  if (!body.length) return null;
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: Object.fromEntries(body.map((f) => [f.name, f.schema])),
+    required: body.filter((f) => f.required).map((f) => f.name)
+  };
+}
+
 export function serviceTemplate(
   connectorId: string,
   baseUrl: string,
@@ -109,24 +175,15 @@ export function serviceTemplate(
     const item = (paths[path] ??= {});
     const verb = method.toLowerCase();
     if (item[verb]) throw Error("Этот метод и путь уже добавлены.");
-    const body = fields(action.body);
-    if (body.length && method === "GET") throw Error("Для GET используйте параметры поиска.");
+    const schema = bodySchema(action.body);
+    if (schema && method === "GET") throw Error("Для GET используйте параметры поиска.");
     item[verb] = {
       parameters: [...params, ...fields(action.query).map((f) => ({ ...f, in: "query" }))],
-      ...(body.length
+      ...(schema
         ? {
             requestBody: {
               required: true,
-              content: {
-                "application/json": {
-                  schema: {
-                    type: "object",
-                    additionalProperties: false,
-                    properties: Object.fromEntries(body.map((f) => [f.name, f.schema])),
-                    required: body.filter((f) => f.required).map((f) => f.name)
-                  }
-                }
-              }
+              content: { "application/json": { schema } }
             }
           }
         : {}),
@@ -158,6 +215,39 @@ export function serviceTemplate(
     })
   };
 }
+export function gitlabTemplate(input: string, access: "public" | "read" | "write"): Template {
+  const project = input.trim();
+  if (!/^[1-9][0-9]{0,15}$/u.test(project) || !Number.isSafeInteger(Number(project)))
+    throw Error("Укажите числовой ID проекта GitLab.com.");
+  const actions: Action[] = [
+    { method: "GET", path: "/repository/branches", query: page + ",search" },
+    { method: "GET", path: "/repository/commits", query: page + ",ref_name,path" },
+    { method: "GET", path: "/repository/tree", query: page + ",ref,path,recursive:boolean" },
+    { method: "GET", path: "/issues", query: page + ",state,labels,search" },
+    { method: "GET", path: "/issues/{issue_iid}" },
+    { method: "GET", path: "/merge_requests", query: page + ",state,search" },
+    { method: "GET", path: "/merge_requests/{merge_request_iid}" },
+    { method: "GET", path: "/pipelines", query: page + ",ref,status" }
+  ];
+  if (access === "write") {
+    actions.push(
+      { method: "POST", path: "/issues", body: "title!,description,labels,assignee_ids:integer[]" },
+      {
+        method: "PUT",
+        path: "/issues/{issue_iid}",
+        body: "title,description,add_labels,remove_labels,assignee_ids:integer[],state_event"
+      },
+      { method: "POST", path: "/issues/{issue_iid}/notes", body: "body!" }
+    );
+  }
+  return serviceTemplate(
+    "gl-" + project,
+    "https://gitlab.com/api/v4/projects/" + project,
+    actions,
+    access === "public" ? "none" : "bearer"
+  );
+}
+
 export function githubTemplate(
   input: string,
   access: "public" | "read" | "write",

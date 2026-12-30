@@ -142,6 +142,53 @@ describe("Stars permanent agent configuration", () => {
     expect(bad.json<{ error: { code: string } }>().error.code).toBe("INVALID_ORG");
   });
 
+  it("limits the manager response, denies escalation and follows revocation at a superior", async () => {
+    const { app, as } = await setup();
+    const base = "/api/v1/stars/org/authority";
+    const chief = node("chief", "chief", null, ["*"], ["p1"], {
+      tools: ["read"],
+      sources: ["a"],
+      instructions: "private-superior"
+    });
+    const manager = node("sub", "submanager", "chief", ["delivery"], ["p1"]);
+    const worker = node("worker", "executor", "sub", ["delivery"], [], { tools: [] });
+    const sibling = node("sibling", "executor", "chief", ["delivery"], [], {
+      instructions: "private-sibling"
+    });
+    expect((await send(app, base, { nodes: [chief, manager, worker, sibling] })).statusCode).toBe(
+      201
+    );
+    as("sub");
+    const view = await send(app, base);
+    expect(view.body).not.toContain("private-");
+    expect(
+      view
+        .json<{ nodes: { id: string }[] }>()
+        .nodes.map((n) => n.id)
+        .sort()
+    ).toEqual(["sub", "worker"]);
+    const edit = (version: number, target: unknown) =>
+      send(app, base + "/change", {
+        expected_version: version,
+        changes: [{ op: "update", node: target }]
+      });
+    for (const invalid of [
+      { ...worker, role: "owner" },
+      { ...worker, agent_config: {} },
+      { ...worker, agent_config: { tools: ["read"] } },
+      { ...worker, agent_config: { tools: [], sources: ["other"] } }
+    ]) {
+      expect((await edit(1, invalid)).statusCode).toBe(403);
+    }
+    const limited = await edit(1, { ...worker, agent_config: { tools: [], sources: ["a"] } });
+    expect(limited.statusCode, limited.body).toBe(200);
+    expect(limited.body).not.toContain("private-");
+    as(owner);
+    expect((await edit(2, { ...chief, status: "paused" })).statusCode).toBe(200);
+    as("sub");
+    expect((await send(app, base)).statusCode).toBe(404);
+    expect((await edit(3, worker)).statusCode).toBe(403);
+  });
   it("allows an authorized manager to change only its own reports", async () => {
     const { app, as } = await setup();
     const base = "/api/v1/stars/org/managed";

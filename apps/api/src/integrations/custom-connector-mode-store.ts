@@ -1,10 +1,19 @@
+import type { StarsToolGuard } from "./custom-connector-stars-guard.js";
 import type { ManagerWork } from "@cosmora/contracts";
-import { workIntegrationTarget } from "./custom-connector-runtime-modes.js";
+import { orderConnectorTools } from "@cosmora/core/connector-ranking";
+import { proposalRequestId, workIntegrationTarget } from "./custom-connector-runtime-modes.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { CustomScope, CustomConnectorStore } from "./custom-connector-store.js";
-import { canonicalIntegrationArguments } from "../integration-request-key.js";
+import {
+  canonicalIntegrationArguments,
+  integrationArgumentHash
+} from "../integration-request-key.js";
 import { planCustomConnectorRequest } from "./custom-connector-request.js";
+import { connectorObjectSchema } from "./custom-connector-draft.js";
+import { githubCreationRead } from "./custom-connector-github-issue.js";
+import { gitlabCreationRead } from "./custom-connector-gitlab-issue.js";
+import { createdRecordRead } from "./custom-connector-created-record.js";
 import type { ProjectServiceTool } from "./chat-tools.js";
 
 export type CustomMode = "chat" | "project_chat" | "work" | "koscode" | "stars" | "automation";
@@ -36,6 +45,11 @@ const validateMode = (mode: CustomMode, subject: string) => {
 const ids = (row: ModeGrant) => JSON.parse(row.operation_ids_json) as string[];
 
 export class CustomConnectorModeStore {
+  private starsAuthority?: StarsToolGuard;
+  setStarsAuthority(guard: StarsToolGuard) {
+    this.starsAuthority = guard;
+  }
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly drafts: CustomConnectorStore,
@@ -190,7 +204,33 @@ export class CustomConnectorModeStore {
     const serialized = JSON.stringify(canonical);
     if (typeof serialized !== "string" || Buffer.byteLength(serialized) > 16_384)
       throw Error("CUSTOM_MODE_ARGUMENTS_LIMIT");
-    const plan = planCustomConnectorRequest(saved.draft, operation, canonical);
+    // Both choices share a route, query, revision and proposal ID. Never pass the
+    // comparison envelope through to a connector or relax its input schema.
+    let primary = canonical;
+    let alternative;
+    if (
+      canonical &&
+      typeof canonical === "object" &&
+      !Array.isArray(canonical) &&
+      Object.hasOwn(canonical, "alternative_body")
+    ) {
+      const { alternative_body, ...base } = canonical as Record<string, unknown>;
+      if (!base.body || !alternative_body) throw Error("CUSTOM_VARIANT_INVALID");
+      primary = base;
+      alternative = planCustomConnectorRequest(saved.draft, operation, {
+        ...base,
+        body: alternative_body
+      });
+    }
+    const plan = planCustomConnectorRequest(saved.draft, operation, primary);
+    if (
+      alternative &&
+      (!["POST", "PUT", "PATCH"].includes(plan.method) ||
+        !plan.body ||
+        !alternative.body ||
+        plan.body === alternative.body)
+    )
+      throw Error("CUSTOM_VARIANT_INVALID");
     const sha = hash([
       scope.ownerId,
       scope.projectId,
@@ -199,9 +239,10 @@ export class CustomConnectorModeStore {
       ...(row.subject_id ? [row.subject_id] : []),
       row.revision,
       operation,
-      plan
+      plan,
+      ...(alternative ? [alternative] : [])
     ]);
-    return { row, saved, plan, sha, serialized };
+    return { row, saved, plan, sha, serialized, primary, alternative };
   }
 
   propose(
@@ -214,6 +255,15 @@ export class CustomConnectorModeStore {
     if (!uuid.test(requestId)) throw Error("CUSTOM_MODE_REQUEST_INVALID");
     return this.tx(scope, () => {
       const planned = this.plan(scope, generation, operation, args);
+      if (
+        planned.row.mode === "stars" &&
+        !this.starsAuthority?.(scope, planned.row.subject_id, {
+          connector: planned.row.connector_id,
+          operation,
+          method: planned.plan.method
+        })
+      )
+        throw Error("CUSTOM_MODE_CHANGED");
       const existing = this.db
         .prepare(
           "SELECT * FROM kosmora_custom_connector_mode_proposals WHERE generation=? AND proposal_id=?"
@@ -241,6 +291,7 @@ export class CustomConnectorModeStore {
       }
       return {
         status: "PROPOSAL_ONLY",
+        ...(planned.alternative ? { variant_count: 2 } : {}),
         proposal_id: requestId,
         mode: planned.row.mode,
         subject_id: planned.row.subject_id,
@@ -259,9 +310,11 @@ export class CustomConnectorModeStore {
       .flatMap((row) => {
         const items = this.db
           .prepare(
-            "SELECT proposal_id,operation_id,created_at FROM kosmora_custom_connector_mode_proposals WHERE generation=? ORDER BY created_at DESC"
+            "SELECT proposal_id,operation_id,created_at, CASE WHEN json_valid(arguments_json) THEN CASE WHEN json_type(arguments_json,'$.alternative_body')='object' THEN 2 ELSE 1 END ELSE 0 END AS variant_count FROM kosmora_custom_connector_mode_proposals WHERE generation=? ORDER BY created_at DESC"
           )
-          .all(row.generation) as Pick<Proposal, "proposal_id" | "operation_id" | "created_at">[];
+          .all(row.generation) as (Pick<Proposal, "proposal_id" | "operation_id" | "created_at"> & {
+          variant_count: number;
+        })[];
         return items.map((item) => ({
           ...item,
           generation: row.generation,
@@ -271,6 +324,52 @@ export class CustomConnectorModeStore {
           revision: row.revision
         }));
       });
+  }
+
+  // Only proposals issued by the last draft of this exact child can be approved.
+  // Never send another part's inputs, credentials, or earlier attempts to the critic.
+  starsReviewInputs(work: ManagerWork) {
+    if (work.stage !== "review" || !work.dag_binding?.bound) return [];
+    const draftId = work.result_sources?.findLast((item) => item.stage === "draft")?.run_id;
+    if (!draftId) return [];
+    const scope = { ownerId: work.owner_id, projectId: work.project_id };
+    const ids = new Set(
+      Array.from({ length: 4 }, (_, i) => proposalRequestId([work.id, draftId, String(i)]))
+    );
+    return this.proposals(scope)
+      .filter(
+        (row) => row.mode === "stars" && row.subject_id === work.id && ids.has(row.proposal_id)
+      )
+      .flatMap((row) => {
+        const proposal = this.review(scope, row.generation, row.proposal_id);
+        if (
+          !this.starsAuthority?.(scope, work.id, {
+            connector: proposal.connector_id,
+            operation: proposal.operation_id,
+            method: proposal.plan.method
+          })
+        )
+          return [];
+        return {
+          hash: integrationArgumentHash([row.generation, proposal]),
+          input: {
+            connector: proposal.connector_id,
+            plan: proposal.plan,
+            alternative_plan: proposal.alternative_plan
+          }
+        };
+      });
+  }
+
+  // Derived after computing the proposal digest. This must not change an
+  // existing approval or the digest a Stars critic reviewed.
+  creationRead(scope: CustomScope, generation: string, operationId: string) {
+    const { saved } = this.active(scope, generation, operationId);
+    const issue =
+      githubCreationRead(saved.draft, operationId) ?? gitlabCreationRead(saved.draft, operationId);
+    if (issue) return { ...issue, kind: "issue" as const };
+    const record = createdRecordRead(saved.draft, operationId);
+    return record ? { ...record, kind: "record" as const } : undefined;
   }
 
   review(scope: CustomScope, generation: string, proposalId: string) {
@@ -287,7 +386,19 @@ export class CustomConnectorModeStore {
     const args = JSON.parse(item.arguments_json) as unknown;
     const planned = this.plan(scope, generation, item.operation_id, args);
     if (planned.sha !== item.plan_sha256) throw Error("CUSTOM_MODE_PROPOSAL_CONFLICT");
+    // Only an explicitly declared read of the same single resource is eligible.
+    // Never follow a URL supplied in a model output, POST response or redirect.
+    const operation = planned.saved.draft.operations.find((op) => op.id === item.operation_id)!;
+    const reads =
+      planned.plan.body &&
+      ["PATCH", "PUT"].includes(operation.method) &&
+      operation.parameters.some((p) => p.location === "path")
+        ? planned.saved.draft.operations.filter(
+            (op) => op.method === "GET" && op.path === operation.path
+          )
+        : [];
     return {
+      ...(reads.length === 1 ? { readback_operation_id: reads[0]!.id } : {}),
       proposal_id: proposalId,
       connector_id: planned.row.connector_id,
       revision: planned.row.revision,
@@ -295,7 +406,8 @@ export class CustomConnectorModeStore {
       subject_id: planned.row.subject_id,
       draft_sha256: planned.saved.draft.draft_sha256,
       operation_id: item.operation_id,
-      arguments: args,
+      arguments: planned.primary,
+      ...(planned.alternative ? { alternative_plan: planned.alternative } : {}),
       plan: planned.plan,
       external_dispatched: false,
       execution_authorized: false
@@ -306,7 +418,8 @@ export class CustomConnectorModeStore {
     scope: CustomScope,
     mode: CustomMode,
     allowed: () => boolean,
-    subject = ""
+    subject = "",
+    task = ""
   ): ProjectServiceTool[] {
     try {
       validateMode(mode, subject);
@@ -318,24 +431,26 @@ export class CustomConnectorModeStore {
         for (const operation of ids(row)) {
           const { saved } = this.active(scope, row.generation, operation);
           const op = saved.draft.operations.find((candidate) => candidate.id === operation)!;
-          const fields = (
-            values: readonly { name: string; type: string; required: boolean }[]
-          ) => ({
-            type: "object",
-            properties: Object.fromEntries(
-              values.map((field) => [field.name, { type: field.type }])
-            ),
-            required: values.filter((field) => field.required).map((field) => field.name),
-            additionalProperties: false
-          });
+          const permitted = () =>
+            mode !== "stars" ||
+            this.starsAuthority?.(scope, subject, {
+              connector: row.connector_id,
+              operation,
+              method: op.method
+            }) === true;
+          if (!permitted()) continue;
           const pathFields = op.parameters.filter((field) => field.location === "path");
           const queryFields = op.parameters.filter((field) => field.location === "query");
+          const compare = op.body && ["POST", "PUT", "PATCH"].includes(op.method);
           const parameters = {
             type: "object",
             properties: {
-              ...(pathFields.length ? { path: fields(pathFields) } : {}),
-              ...(queryFields.length ? { query: fields(queryFields) } : {}),
-              ...(op.body ? { body: fields(op.body.fields) } : {})
+              ...(pathFields.length ? { path: connectorObjectSchema(pathFields) } : {}),
+              ...(queryFields.length ? { query: connectorObjectSchema(queryFields) } : {}),
+              ...(op.body ? { body: connectorObjectSchema(op.body.fields) } : {}),
+              ...(compare && op.body
+                ? { alternative_body: connectorObjectSchema(op.body.fields) }
+                : {})
             },
             required: [
               ...(pathFields.some((field) => field.required) ? ["path"] : []),
@@ -346,7 +461,7 @@ export class CustomConnectorModeStore {
           };
           const active = () => {
             try {
-              if (!allowed()) return false;
+              if (!allowed() || !permitted()) return false;
               this.active(scope, row.generation, operation);
               return true;
             } catch {
@@ -354,7 +469,9 @@ export class CustomConnectorModeStore {
             }
           };
           result.push({
+            proposalTarget: { method: op.method, path: op.path, connector: row.connector_id },
             active,
+            bindProposalToRun: mode === "chat" || mode === "project_chat",
             definition: {
               type: "function",
               function: {
@@ -368,7 +485,10 @@ export class CustomConnectorModeStore {
                   op.method +
                   " " +
                   op.path +
-                  ". Does not access the remote service or execute an operation.",
+                  ". Does not access the remote service or execute an operation." +
+                  (compare
+                    ? " When asked for two options, supply body and alternative_body as distinct full payloads in ONE call for the same target. The owner can choose only one."
+                    : ""),
                 parameters
               }
             },
@@ -381,7 +501,7 @@ export class CustomConnectorModeStore {
           });
         }
       }
-      return result.length <= 8 ? result : [];
+      return result.length <= 8 ? orderConnectorTools(result, task) : [];
     } catch {
       return [];
     }

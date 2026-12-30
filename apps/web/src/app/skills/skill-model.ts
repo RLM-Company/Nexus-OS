@@ -7,7 +7,11 @@ export type Skill = {
   updated_at: string;
 };
 export type Revision = Draft & { version: number; created_at: string };
-export type Detail = { skill: Skill; versions: Revision[] };
+export type Detail = {
+  skill: Skill;
+  versions: Revision[];
+  origin?: { kind: "experience"; version: 1; examples: Array<{ completed_at: string }> };
+};
 export type SkillPackage = Draft & {
   format: "kosmora.skill.v1";
   execution: "disabled";

@@ -1,23 +1,36 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import styles from "./stars.module.css";
+import { useRef, useState } from "react";
+import { ConflictDraftContext } from "../custom-integrations/[projectId]/execution";
 import { VoiceComposer } from "../voice/voice-composer";
 import { StarsStepDetails } from "./stars-step-details";
 import { StarsNodeMessages, type StarsNodeMessage } from "./stars-node-messages";
 import { StarsMap, starsStatus } from "./stars-map";
 import type {
+  StarsWorkFiles,
   AgentInstance,
   PlanAgentTeamResponse,
   ConfirmAgentTeamResponse
 } from "@cosmora/contracts";
 
 export type MissionExecution = {
+  automation_source?: { files?: StarsWorkFiles; goal: string };
+  replacement_history?: { node_id: string; attempt: number }[];
+  order_review_sha256?: string;
   author_id?: string;
   project_role?: "viewer" | "editor";
   project_sharing?: { enabled: boolean };
   node_messages?: StarsNodeMessage[];
   execution?: { project_id: string; graph_id: string; manager_node_id: string };
+  work_continuation?: {
+    graph_id: string;
+    goal: string;
+    steps?: string[];
+    auto_repair?: boolean;
+    sha256: string;
+  };
   execution_acceptance?: {
     graph_version: number;
     sha256: string;
@@ -29,6 +42,7 @@ export type MissionExecution = {
     project_id: string;
     status: string;
     version: number | null;
+    result_blocker?: "archived" | "cancelled" | "paused";
     reason: string | null;
     nodes: {
       id: string;
@@ -66,7 +80,13 @@ export function StarsExecution<Mission extends MissionExecution>({
   onSelect,
   onBound
 }: {
-  mission: Mission & { id: string; team_scope: string; version: number; stage: string };
+  mission: Mission & {
+    goal: string;
+    id: string;
+    team_scope: string;
+    version: number;
+    stage: string;
+  };
   projectDraft: boolean;
   selected: string | null;
   onSelect: (id: string) => void;
@@ -74,6 +94,29 @@ export function StarsExecution<Mission extends MissionExecution>({
 }) {
   const [items, setItems] = useState<AgentInstance[]>([]);
   const [manager, setManager] = useState("");
+  const [pricing, setPricing] = useState("");
+  const [stock, setStock] = useState("");
+  const [approved, setApproved] = useState("");
+  const files =
+    mission.automation_source?.goal === mission.goal ? mission.automation_source?.files : undefined;
+  const order = Boolean(mission.order_review_sha256);
+  const selectedIds = order ? [manager, pricing, stock] : items.map((item) => item.instance_id);
+  const canBind =
+    !!manager &&
+    new Set(selectedIds).size === selectedIds.length &&
+    selectedIds.every((id) => items.some((item) => item.instance_id === id));
+  const consentKey = JSON.stringify([
+    mission.id,
+    mission.version,
+    files?.sha256,
+    manager,
+    selectedIds
+  ]);
+  const [steps, setSteps] = useState<string[]>([]);
+  const [repair, setRepair] = useState(false);
+  const limit = 3 * (1 + steps.length + Number(repair));
+  const [nextGoal, setNextGoal] = useState("");
+  const nextGoalField = useRef<HTMLTextAreaElement>(null);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const runtime = mission.execution_status;
@@ -84,6 +127,11 @@ export function StarsExecution<Mission extends MissionExecution>({
   const team = `/api/v1/projects/${project}/agent-studio/teams`;
 
   const prepare = async () => {
+    setApproved("");
+    setItems([]);
+    setManager("");
+    setPricing("");
+    setStock("");
     setPending(true);
     setNotice("");
     try {
@@ -101,17 +149,20 @@ export function StarsExecution<Mission extends MissionExecution>({
   };
 
   const connect = async () => {
+    if (!canBind || pending) return;
     setPending(true);
     setNotice("");
     try {
       const { composition_id } = await post<ConfirmAgentTeamResponse>(team + "/confirm", {
-        instance_ids: items.map(({ instance_id }) => instance_id)
+        instance_ids: selectedIds
       });
       onBound(
         await post<Mission>(missionPath + "/execution", {
           expected_version: mission.version,
           composition_id,
-          manager_instance_id: manager
+          manager_instance_id: manager,
+          ...(files && approved === consentKey ? { work_files_sha256: files.sha256 } : {}),
+          ...(order ? { order_workers: { pricing, stock } } : {})
         })
       );
     } catch (error) {
@@ -137,18 +188,94 @@ export function StarsExecution<Mission extends MissionExecution>({
           ? "План обновился. Проверьте текущую версию и подтвердите действие снова."
           : code === "STARS_MESSAGE_ACCESS_REVOKED"
             ? "Доступ автора сообщения отозван. Сообщение сохранено в истории."
-            : code || "Не удалось изменить план"
+            : code === "STARS_WORK_FILES_CHANGED"
+              ? "Файлы отличаются от принятого результата. Повторное подтверждение остановлено."
+              : code || "Не удалось изменить план"
       );
     } finally {
       setPending(false);
     }
   };
 
-  const launch = async (version: number, graphId: string, count: number) => {
-    const max = count * 3;
+  const continueWork = async () => {
+    const accepted = mission.execution_acceptance;
+    const goal = nextGoal.trim();
+    if (
+      !accepted ||
+      runtime?.result_blocker ||
+      accepted.graph_version !== runtime?.version ||
+      !goal ||
+      steps.some((s) => !s.trim()) ||
+      pending ||
+      !window.confirm(
+        "Передать итоговые файлы менеджера и запустить план в Koswork? Шагов — " +
+          (1 + steps.length) +
+          ". До " +
+          limit +
+          " запросов модели."
+      )
+    )
+      return;
+    setPending(true);
+    setNotice("");
+    try {
+      onBound(
+        await post<Mission>(missionPath + "/execution/continue-work", {
+          accepted_sha256: accepted.sha256,
+          steps: steps.map((s) => s.trim()),
+          auto_repair: repair,
+          max_model_requests: limit,
+          goal,
+          acknowledge_cost: true
+        })
+      );
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      try {
+        const response = await fetch(missionPath, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000)
+        });
+        if (response.ok) {
+          const saved = (await response.json()) as Mission;
+          onBound(saved);
+          if (saved.work_continuation) {
+            if (
+              saved.work_continuation.goal !== goal ||
+              JSON.stringify(saved.work_continuation.steps ?? []) !==
+                JSON.stringify(steps.map((s) => s.trim())) ||
+              Boolean(saved.work_continuation.auto_repair) !== repair
+            )
+              setNotice("У этого результата уже есть другое поручение.");
+            return;
+          }
+        }
+      } catch {
+        /* no automatic repeat of a potentially committed launch */
+      }
+      setNotice(
+        code === "DEPENDENCY_CONTEXT_LIMIT"
+          ? "Файлы превышают доступный объём задания. Скачайте их для отдельной работы."
+          : code === "STALE_DAG" ||
+              code === "DEPENDENCY_ARTIFACT_MISSING" ||
+              code === "STARS_WORK_FILES_CHANGED"
+            ? "Принятый результат изменился. Передача остановлена."
+            : "Запуск не подтверждён. Обновите миссию и проверьте состояние поручения."
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const launch = async (version: number, graphId: string, count: number, correct = false) => {
+    const max = (count + Number(correct)) * 3;
     if (
       pending ||
-      !window.confirm(`Запустить план v${version} «${mission.id}»? До ${max} запросов модели.`)
+      !window.confirm(
+        correct
+          ? `Новый исполнитель исправит отклонённый результат. Готовые шаги сохранятся, остальные продолжатся по зависимостям. До ${max} запросов модели за весь план с учётом уже выполненных. Продолжить план v${version}?`
+          : `Запустить план v${version} «${mission.id}»? До ${max} запросов модели.`
+      )
     )
       return;
     setPending(true);
@@ -158,6 +285,7 @@ export function StarsExecution<Mission extends MissionExecution>({
         await post(`/api/v1/projects/${project}/work-dags/${encodeURIComponent(graphId)}/control`, {
           version,
           action: "run_plan",
+          ...(correct ? { auto_repair: true } : {}),
           max_model_requests: max,
           acknowledge_cost: true
         });
@@ -216,10 +344,60 @@ export function StarsExecution<Mission extends MissionExecution>({
   if (runtime) {
     const { graph_id: graphId, version, status } = runtime;
     const graph = encodeURIComponent(graphId);
+    const needsConfirmation = Boolean(
+      isOwner &&
+      mission.execution_acceptance &&
+      !mission.work_continuation &&
+      mission.execution_acceptance.graph_version !== version
+    );
+    const blocked = !mission.work_continuation && runtime.result_blocker;
     const downloadPath = isOwner
       ? `/api/v1/projects/${project}/work-dags/${graph}/results.zip`
       : missionPath + "/project-results.zip";
     const node = runtime.nodes.find((item) => item.id === selected);
+    // Only the accepted manager's files are attached by continueWork.
+    // Never mix the text with a draft, extra steps or an existing repair setting.
+    const canDraftConflict =
+      isOwner &&
+      status === "completed" &&
+      !blocked &&
+      mission.execution?.project_id === projectId &&
+      mission.execution.graph_id === graphId &&
+      mission.execution.manager_node_id === node?.id &&
+      mission.execution_acceptance?.graph_version === version &&
+      !mission.work_continuation &&
+      !pending &&
+      !nextGoal &&
+      !steps.length &&
+      !repair;
+    const draftConflict = (text: string) => {
+      const field = nextGoalField.current;
+      if (!canDraftConflict || !field || field.value) return;
+      setNextGoal(text);
+      field.focus();
+      setNotice("Поручение добавлено в черновик. Проверьте текст перед запуском.");
+    };
+    const failedWorkers = runtime.nodes.filter((item) => item.status === "failed");
+    const rejected = failedWorkers[0];
+    const replaced = (item: (typeof runtime.nodes)[number]) =>
+      mission.replacement_history?.some(
+        (record) => record.node_id === item.id && record.attempt === item.attempt?.number
+      );
+    const canReplan =
+      isOwner &&
+      mission.execution &&
+      status === "failed" &&
+      failedWorkers.length === 1 &&
+      rejected &&
+      rejected.id !== mission.execution.manager_node_id &&
+      rejected.assignee?.instance_id &&
+      rejected.reason === "CRITIC_REJECTED" &&
+      rejected.review?.verdict === "FAIL" &&
+      replaced(rejected) &&
+      runtime.nodes.length < 32 &&
+      runtime.nodes.every(
+        (item) => item.status !== "cancelled" && (item.attempt?.number ?? 0) <= 1
+      );
     const pendingWork = runtime.nodes.some(({ status }) =>
       ["blocked", "pending", "running"].includes(status)
     );
@@ -284,13 +462,15 @@ export function StarsExecution<Mission extends MissionExecution>({
               {node && (
                 <>
                   {isOwner ? (
-                    <StarsStepDetails
-                      key={node.id}
-                      project={projectId}
-                      graph={graphId}
-                      nodeId={node.id}
-                      version={version}
-                    />
+                    <ConflictDraftContext.Provider value={canDraftConflict ? draftConflict : null}>
+                      <StarsStepDetails
+                        key={node.id}
+                        project={projectId}
+                        graph={graphId}
+                        nodeId={node.id}
+                        version={version}
+                      />
+                    </ConflictDraftContext.Provider>
                   ) : (
                     <>
                       <p>{node.goal}</p>
@@ -358,6 +538,8 @@ export function StarsExecution<Mission extends MissionExecution>({
                   )}
                   {isOwner &&
                     node.status === "failed" &&
+                    !replaced(node) &&
+                    status === "failed" &&
                     node.assignee?.instance_id &&
                     mission.execution &&
                     node.id !== mission.execution.manager_node_id && (
@@ -367,7 +549,7 @@ export function StarsExecution<Mission extends MissionExecution>({
                         onClick={() => {
                           if (
                             window.confirm(
-                              `Заменить исполнителя шага «${node.title}»? План v${version}. Повторный запуск подтверждается в Koswork.`
+                              `Заменить исполнителя шага «${node.title}»? План v${version}. Замена сама по себе не запускает работу.`
                             )
                           )
                             void updateRun("replace", {
@@ -382,6 +564,26 @@ export function StarsExecution<Mission extends MissionExecution>({
                 </>
               )}
             </StarsMap>
+            {canReplan && (
+              <div className={styles.workFiles}>
+                <strong>Исполнитель заменён</strong>
+                <p>
+                  Исправит результат по замечанию критика. Готовые шаги сохранятся. Независимые
+                  задачи могут идти параллельно.
+                </p>
+                <p className={styles.planLimit}>
+                  До {(runtime.nodes.length + 1) * 3} запросов модели за весь план, включая уже
+                  выполненные.
+                </p>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => void launch(version, graphId, runtime.nodes.length, true)}
+                >
+                  Исправить и продолжить план
+                </button>
+              </div>
+            )}
             {isOwner && status === "awaiting_owner_run" && runtime.nodes.length > 0 && (
               <button
                 type="button"
@@ -421,7 +623,126 @@ export function StarsExecution<Mission extends MissionExecution>({
                 <p>
                   <a href={downloadPath}>Скачать проверенные файлы ZIP</a>
                 </p>
-                {mission.execution_acceptance ? (
+                {isOwner && !blocked && !needsConfirmation && mission.execution_acceptance && (
+                  <section className={styles.workFiles} aria-label="Продолжение в Koswork">
+                    <strong>Продолжение в Koswork</strong>
+                    {mission.work_continuation ? (
+                      <>
+                        <ol>
+                          {[
+                            mission.work_continuation.goal,
+                            ...(mission.work_continuation.steps ?? [])
+                          ].map((task, i) => (
+                            <li key={i}>{task}</li>
+                          ))}
+                        </ol>
+                        {mission.work_continuation.auto_repair && (
+                          <p>Разрешено одно исправление по замечанию критика.</p>
+                        )}
+                        <Link
+                          href={
+                            "/?project=" +
+                            project +
+                            "&view=plan&plan=" +
+                            encodeURIComponent(mission.work_continuation.graph_id)
+                          }
+                        >
+                          Открыть следующее поручение
+                        </Link>
+                      </>
+                    ) : (
+                      <>
+                        <p>
+                          Передадим только итоговые файлы менеджера. Каждый следующий шаг получает
+                          результат предыдущего. До пяти шагов в одном плане.
+                        </p>
+                        <ul>
+                          {runtime.nodes
+                            .find((n) => n.id === mission.execution?.manager_node_id)
+                            ?.files.map((f) => (
+                              <li key={f.id}>
+                                {f.name} · версия {f.version}
+                              </li>
+                            ))}
+                        </ul>
+                        <label>
+                          Следующее поручение
+                          <textarea
+                            ref={nextGoalField}
+                            rows={3}
+                            maxLength={4000}
+                            value={nextGoal}
+                            disabled={pending}
+                            placeholder="Например, составь сводку по итогам проверки"
+                            onChange={(event) => setNextGoal(event.target.value)}
+                          />
+                        </label>
+                        {steps.map((task, i) => (
+                          <div key={i}>
+                            <label>
+                              Шаг {i + 2}
+                              <textarea
+                                rows={2}
+                                maxLength={4000}
+                                value={task}
+                                disabled={pending}
+                                onChange={(event) =>
+                                  setSteps(steps.map((s, k) => (k === i ? event.target.value : s)))
+                                }
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className={styles.stepAction}
+                              disabled={pending}
+                              onClick={() => setSteps(steps.filter((_, k) => k !== i))}
+                            >
+                              Убрать шаг {i + 2}
+                            </button>
+                          </div>
+                        ))}
+                        {steps.length < 4 && (
+                          <button
+                            type="button"
+                            className={styles.stepAction}
+                            disabled={pending}
+                            onClick={() => setSteps([...steps, ""])}
+                          >
+                            Добавить шаг
+                          </button>
+                        )}
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={repair}
+                            disabled={pending}
+                            onChange={(event) => setRepair(event.target.checked)}
+                          />{" "}
+                          Разрешить одно исправление по замечанию критика на весь план
+                        </label>
+                        <p className={styles.planLimit}>
+                          Шагов — {1 + steps.length}. До {limit} запросов модели.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={pending || !nextGoal.trim() || steps.some((s) => !s.trim())}
+                          onClick={() => void continueWork()}
+                        >
+                          Передать и запустить в Koswork
+                        </button>
+                      </>
+                    )}
+                  </section>
+                )}
+                {isOwner && blocked ? (
+                  <p role="status">
+                    {blocked === "archived"
+                      ? "Чтобы продолжить, восстановите план из архива Koswork."
+                      : blocked === "paused"
+                        ? "Чтобы продолжить, возобновите проект в Koswork."
+                        : "План отменён. Продолжение недоступно."}
+                  </p>
+                ) : mission.execution_acceptance && !needsConfirmation ? (
                   <p role="status">
                     Итог принят · версия {mission.execution_acceptance.graph_version} · SHA-256{" "}
                     {mission.execution_acceptance.sha256}
@@ -430,13 +751,22 @@ export function StarsExecution<Mission extends MissionExecution>({
                   </p>
                 ) : (
                   isOwner && (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => void updateRun("accept", { expected_version: version })}
-                    >
-                      Принять результат команды
-                    </button>
+                    <>
+                      {needsConfirmation && (
+                        <p role="status">
+                          Версия плана изменилась. Перед продолжением проверьте результат.
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => void updateRun("accept", { expected_version: version })}
+                      >
+                        {needsConfirmation
+                          ? "Подтвердить результат заново"
+                          : "Принять результат команды"}
+                      </button>
+                    </>
                   )
                 )}
               </>
@@ -456,29 +786,68 @@ export function StarsExecution<Mission extends MissionExecution>({
         <Link href={`/?project=${project}`}>Открыть проект в Kosmora</Link>
       </p>
     );
+  const roleField = (title: string, value: string, setValue: (next: string) => void) => (
+    <label>
+      {title}
+      <select value={value} onChange={(event) => setValue(event.target.value)} disabled={pending}>
+        <option value="">
+          {title === "Менеджер команды" ? "Выберите менеджера" : "Выберите исполнителя"}
+        </option>
+        {items.map((item) => (
+          <option key={item.instance_id} value={item.instance_id}>
+            {item.blueprint.task_contract.slice(0, 100)}
+            {order ? " · " + item.instance_id.slice(-6) : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
   return (
-    <section aria-label="Команда из Agent Studio">
+    <section aria-label="Команда из Agent Studio" className={order ? styles.orderRoles : undefined}>
+      {files && (
+        <section aria-label="Файлы из Koswork" className={styles.workFiles}>
+          <strong>Файлы из Koswork</strong>
+          <ul>
+            {files.files.map((file) => (
+              <li key={file.id}>
+                {file.name} · {file.bytes} Б · версия {file.version}
+              </li>
+            ))}
+          </ul>
+          <p>
+            Пока команда видит только названия. Передачу содержимого можно разрешить при выборе
+            состава.
+          </p>
+          {canBind && (
+            <label>
+              <input
+                type="checkbox"
+                checked={approved === consentKey}
+                disabled={pending}
+                onChange={(event) => setApproved(event.target.checked ? consentKey : "")}
+              />{" "}
+              Передать содержимое всех этих файлов выбранной команде для этой миссии
+            </label>
+          )}
+        </section>
+      )}
       <button type="button" onClick={() => void prepare()} disabled={pending}>
         Подготовить состав Agent Studio
       </button>
       {items.length >= 3 && (
         <>
-          <label>
-            Менеджер команды
-            <select
-              value={manager}
-              onChange={(event) => setManager(event.target.value)}
-              disabled={pending}
-            >
-              <option value="">Выберите менеджера</option>
-              {items.map((item) => (
-                <option key={item.instance_id} value={item.instance_id}>
-                  {item.blueprint.task_contract.slice(0, 100)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" onClick={() => void connect()} disabled={!manager || pending}>
+          {order && <p>Назначьте трёх разных участников. Запуск работы подтвердите отдельно.</p>}
+          {roleField("Менеджер команды", manager, setManager)}
+          {order && (
+            <>
+              {roleField("Проверка суммы", pricing, setPricing)}
+              {roleField("Проверка остатков", stock, setStock)}
+              {manager && pricing && stock && !canBind && (
+                <p role="status">Назначьте на каждую роль отдельного участника.</p>
+              )}
+            </>
+          )}
+          <button type="button" onClick={() => void connect()} disabled={!canBind || pending}>
             Подтвердить состав и подготовить план
           </button>
         </>
