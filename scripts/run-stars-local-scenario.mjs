@@ -7,7 +7,9 @@
 
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { createHash } from "node:crypto";
+import process from "node:process";
+import console from "node:console";
+import { setImmediate } from "node:timers";
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,7 +62,9 @@ process.on("exit", () => {
   for (const file of generated) {
     try {
       rmSync(file);
-    } catch {}
+    } catch (error) {
+      console.warn("Temporary module cleanup failed", error.code);
+    }
   }
 });
 
@@ -86,7 +90,6 @@ const check = async (name, fn) => {
 const expect = (condition, message) => {
   if (!condition) throw Error(message);
 };
-const hash = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 
 async function main() {
   const runtimeMod = await loadTs("apps/api/src/stars-local-runtime.ts");
