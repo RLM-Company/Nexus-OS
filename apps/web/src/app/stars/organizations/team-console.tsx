@@ -127,8 +127,10 @@ export function TeamConsole({
   mustRefresh,
   issue,
   receipt,
+  children,
   panels
 }: {
+  children?: ReactNode;
   organization: View;
   draft: StarsOrganizationInput;
   onChange: (next: StarsOrganizationInput) => void;
@@ -2241,6 +2243,7 @@ export function TeamConsole({
             ))}
         </div>
       </div>
+      {children}
       <dialog
         ref={dialogRef}
         onCancel={() => {
@@ -2399,8 +2402,8 @@ export function TeamConsole({
                     </select>
                   </label>
                   <p>
-                    Незавершённые планы нужно завершить и подтвердить до завершения агента.
-                    Действующий запуск автоматически не останавливается.
+                    Если остались поручения в ручных планах, вы сможете выбрать исполнителя перед
+                    удалением. Действующий запуск автоматически не останавливается.
                   </p>
                 </>
               ) : (
