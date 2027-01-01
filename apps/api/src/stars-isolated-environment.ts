@@ -61,18 +61,18 @@ export type IsolatedExecutionResult = {
 };
 
 export class StarsIsolatedError extends Error {
-  constructor(
-    readonly code:
-      | "UNAVAILABLE"
-      | "INVALID_TASK"
-      | "LIMIT_EXCEEDED"
-      | "ALREADY_DONE"
-      | "RECONCILIATION_REQUIRED"
-      | "RESUME_REQUIRED"
-      | "INVALID_CHECKPOINT"
-      | "CANCELLED"
-  ) {
+  readonly code:
+    | "UNAVAILABLE"
+    | "INVALID_TASK"
+    | "LIMIT_EXCEEDED"
+    | "ALREADY_DONE"
+    | "RECONCILIATION_REQUIRED"
+    | "RESUME_REQUIRED"
+    | "INVALID_CHECKPOINT"
+    | "CANCELLED";
+  constructor(code: StarsIsolatedError["code"]) {
     super(code);
+    this.code = code;
   }
 }
 
@@ -140,7 +140,9 @@ function claimed<T>(workspace: string, action: () => T): T {
 
 function saveJson(path: string, data: unknown) {
   const temp = path + "." + randomUUID() + ".tmp";
-  writeFileSync(temp, JSON.stringify(data, null, 2), { flag: "wx", flush: true });
+  // Node's permission model forbids fsync in the restricted worker. The
+  // parent flushes and checks the final files before recording an exit.
+  writeFileSync(temp, JSON.stringify(data, null, 2), { flag: "wx", flush: !process.permission });
   renameSync(temp, path);
 }
 
