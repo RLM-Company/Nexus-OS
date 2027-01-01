@@ -215,3 +215,33 @@ it("keeps the owner-selected planet color and clones appearance independently", 
   expect(copied.participants[1]!.appearance).not.toBe(first.participants[0]!.appearance);
   expect(teamPlanets(copied, canvas).map((p) => p.color)).toEqual(["ice", "ice"]);
 });
+
+it("keeps a successor under the same chief and rejects indirect or paused successors", () => {
+  let team = quickAgent(empty, fields);
+  for (const [id, manager] of [
+    ["two", "one"],
+    ["three", "two"],
+    ["four", "three"],
+    ["five", "two"]
+  ] as const) {
+    team = quickAgent(team, {
+      ...fields,
+      id,
+      assignmentId: "job-" + id,
+      name: id,
+      manager: "job-" + manager,
+      satellite: true
+    });
+  }
+  expect(() => retireAgent(team, "two", "four")).toThrow("косвенному");
+  const promoted = retireAgent(team, "two", "three");
+  expect(promoted.assignments[2]).toMatchObject({
+    role: "manager",
+    manager_assignment_id: "job-one"
+  });
+  expect(promoted.assignments[4]?.manager_assignment_id).toBe("job-three");
+  expect(retireAgent(team, "two", "one").assignments[0]?.role).toBe("chief");
+  expect(retireAgent(team, "five", "four").assignments[3]).toEqual(team.assignments[3]);
+  team.participants[2]!.status = "paused";
+  expect(() => retireAgent(team, "two", "three")).toThrow("действующую замену");
+});
