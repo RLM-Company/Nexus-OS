@@ -71,3 +71,49 @@ describe("isolated local Stars environment", () => {
     expect(cleanupIsolated(root, "local", "../escape")).toBe(false);
   });
 });
+
+it("resumes only a confirmed cancellation for the identical holder and remaining steps", () => {
+  const job = task("resume");
+  expect(() => executeIsolated(root, job, { onStep: (i) => i !== 1 })).toThrow("CANCELLED");
+  expect(() => executeIsolated(root, job)).toThrow("RESUME_REQUIRED");
+  expect(observeIsolated(root, { ...job, holder: "other" })).toBeNull();
+  for (const change of [
+    { holder: "other" },
+    { goal: "changed" },
+    { steps: ["collect", "publish"] }
+  ]) {
+    expect(() => executeIsolated(root, { ...job, ...change }, { resumeCancelled: true })).toThrow(
+      "INVALID_CHECKPOINT"
+    );
+  }
+  const seen: number[] = [];
+  const done = executeIsolated(root, job, {
+    resumeCancelled: true,
+    onStep: (i) => {
+      expect(observeIsolated(root, job)?.completed_steps).toBe(i);
+      seen.push(i);
+    }
+  });
+  expect(seen).toEqual([1, 2]);
+  expect(done.artifacts).toEqual(done.observation.artifacts);
+  expect(done.observation.completed_steps).toBe(3);
+});
+
+it("excludes concurrent writers and cleanup and never repeats an uncertain callback", () => {
+  const job = task("uncertain");
+  expect(() =>
+    executeIsolated(root, job, {
+      onStep: () => {
+        expect(() => executeIsolated(root, job)).toThrow("RECONCILIATION_REQUIRED");
+        expect(() => cleanupIsolated(root, "local", job.task_id)).toThrow(
+          "RECONCILIATION_REQUIRED"
+        );
+        throw Error("disconnected");
+      }
+    })
+  ).toThrow("disconnected");
+  expect(() => executeIsolated(root, job, { resumeCancelled: true })).toThrow(
+    "RECONCILIATION_REQUIRED"
+  );
+  expect(cleanupIsolated(root, "local", job.task_id)).toBe(false);
+});
