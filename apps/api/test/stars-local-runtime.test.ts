@@ -287,3 +287,65 @@ it("isolates a challenged node, discards queued writes and requires a fresh read
   expect(rt.state().awaiting_user).toEqual([]);
   expect(calls).toEqual(["req-1", "independent", "fresh"]);
 });
+
+it("reserves the next device slot for the named successor while the old transport drains", async () => {
+  const order: string[] = [];
+  let release!: () => void;
+  const rt = runtime({
+    mode: "fixture",
+    async execute(req) {
+      order.push(req.agent_id);
+      if (req.agent_id === "executor-a")
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return { status: "executed", evidence: {} };
+    }
+  });
+  const enqueue = (agent_id: string) =>
+    rt.enqueue(
+      request({
+        agent_id,
+        request_id: agent_id,
+        kind: "computer",
+        action: { kind: "open_app", app: "notepad" }
+      }),
+      digest
+    );
+  const old = enqueue("executor-a");
+  const other = enqueue("executor-c");
+  const next = enqueue("executor-b");
+  rt.transfer("stars-agent:node-1:executor-b");
+  expect((await old).status).toBe("uncertain");
+  expect(order).toEqual(["executor-a"]);
+  release();
+  await Promise.all([next, other]);
+  expect(order).toEqual(["executor-a", "executor-b", "executor-c"]);
+});
+
+it("checks observation age again after waiting for a device", async () => {
+  let time = now;
+  const calls: string[] = [];
+  let release!: () => void;
+  const rt = new StarsLocalRuntime(
+    {
+      mode: "fixture",
+      async execute(req) {
+        calls.push(req.request_id!);
+        if (calls.length === 1)
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        return { status: "executed", evidence: {} };
+      }
+    },
+    () => time
+  );
+  const first = rt.enqueue(request(), digest);
+  const queued = rt.enqueue(request({ request_id: "queued" }), digest);
+  time += 121000;
+  release();
+  await first;
+  expect(await queued).toMatchObject({ status: "rejected", error: "STARS_OBSERVATION_STALE" });
+  expect(calls).toEqual(["req-1"]);
+});

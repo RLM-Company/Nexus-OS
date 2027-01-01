@@ -185,6 +185,7 @@ export class StarsLocalRuntime {
     if (!HOLDER.test(toHolder)) throw new StarsLocalRuntimeError("STARS_RUNTIME_INVALID_ID", 400);
     if (fromHolder && this.holder && this.holder !== fromHolder)
       throw new StarsLocalRuntimeError("STARS_LEASE_HOLDER_MISMATCH");
+    fromHolder ??= this.holder ?? undefined;
     this.generation += 1;
     const kept = this.queue.filter((entry) => !fromHolder || entry.holder !== fromHolder);
     const dropped = this.queue.filter((entry) => fromHolder && entry.holder === fromHolder);
@@ -197,7 +198,9 @@ export class StarsLocalRuntime {
       if (fromHolder && entry.holder === fromHolder && !alreadySettled)
         this.settleRevoked(entry, "uncertain", "STARS_LEASE_TRANSFERRED");
     }
-    if (![...this.active].some((entry) => entry.native)) this.holder = toHolder;
+    // Reserve the next slot even while the old transport drains. pump()
+    // still waits for the active native action to settle before starting it.
+    this.holder = toHolder;
     this.pump();
     return { generation: this.generation, queued: this.queue.length };
   }
@@ -312,6 +315,8 @@ export class StarsLocalRuntime {
         throw new StarsLocalRuntimeError("STARS_LEASE_STALE", 409);
       if (entry.native && entry.holder !== this.holder)
         throw new StarsLocalRuntimeError("STARS_LEASE_STALE", 409);
+      if (this.now() - Date.parse(entry.request.observation.observed_at) > OBSERVATION_MAX_AGE_MS)
+        throw new StarsLocalRuntimeError("STARS_OBSERVATION_STALE");
       if (this.executor.mode === "unavailable")
         throw new StarsLocalRuntimeError("STARS_EXECUTOR_UNAVAILABLE", 503);
       const result = await this.executor.execute(entry.request, this.receiptBase(entry));
