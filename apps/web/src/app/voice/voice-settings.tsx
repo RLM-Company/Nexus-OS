@@ -1,5 +1,6 @@
 "use client";
 
+import { voiceVolume, saveVoiceVolume } from "./voice-output";
 import styles from "./voice-assistant.module.css";
 import { useEffect, useState } from "react";
 
@@ -53,6 +54,17 @@ export function VoiceSettings({
   disabled: boolean;
   preview: () => void;
 }) {
+  const [volume, setVolume] = useState(100);
+  useEffect(() => {
+    const refresh = () => setVolume(voiceVolume(owner));
+    refresh();
+    window.addEventListener("kosmora-voice-volume", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("kosmora-voice-volume", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, [owner]);
   const [storageError, setStorageError] = useState(false);
   function write(key: string, value: string) {
     setStorageError(!save(key, value));
@@ -78,6 +90,22 @@ export function VoiceSettings({
   return (
     <details className={styles.activation}>
       <summary>Язык и голос</summary>
+      <label>
+        Громкость ответов · {volume} %
+        <input
+          aria-label="Громкость ответов"
+          type="range"
+          min={0}
+          max={100}
+          value={volume}
+          disabled={disabled}
+          onChange={(event) => setStorageError(!saveVoiceVolume(owner, Number(event.target.value)))}
+        />
+      </label>
+      <small>
+        Скажите «Говори тише» или «Громкость голоса 60 процентов». Команда «Усни» отключает микрофон
+        до ручного включения.
+      </small>
       <label>
         <input
           type="checkbox"
@@ -129,7 +157,11 @@ export function VoiceSettings({
         </select>
       </label>
       <div className={styles.actions}>
-        <button type="button" disabled={disabled || (desktop && !choices.length)} onClick={preview}>
+        <button
+          type="button"
+          disabled={disabled || !volume || (desktop && !choices.length)}
+          onClick={preview}
+        >
           Прослушать голос
         </button>
         <button
@@ -139,6 +171,7 @@ export function VoiceSettings({
             const saved = [languageKey, voiceKey, brevityKey].map((k) =>
               save(scoped(k, owner), "")
             );
+            saved.push(saveVoiceVolume(owner, 100));
             setStorageError(!saved.every(Boolean));
             setLanguage(recognitionLanguage(owner));
             setSelection(read(scoped(voiceKey, owner)));

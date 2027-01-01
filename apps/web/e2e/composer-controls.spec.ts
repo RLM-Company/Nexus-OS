@@ -134,7 +134,7 @@ test("voice recovery is visible in an active call, verifies access and never rep
   await page.waitForTimeout(800);
   expect(posts).toBe(0);
   expect(checks).toBe(2);
-  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(1);
+  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted") as number)).toBe(1);
   await expect(dialog.getByRole("button", { name: "Включить микрофон" })).toBeEnabled();
 });
 
@@ -320,7 +320,7 @@ test("hanging up suppresses a late spoken answer and keeps the accepted chat tur
     await expect
       .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).length))
       .toBe(0);
-    expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(1);
+    expect(await page.evaluate(() => Reflect.get(window, "voiceStarted") as number)).toBe(1);
   } finally {
     release();
   }
@@ -361,7 +361,7 @@ test("dictation requests microphone access and inserts a deduplicated draft", as
       value: {
         getUserMedia: async (options: MediaStreamConstraints) => {
           if (!options.audio) throw new Error("Microphone permission not requested");
-          return new MediaStream();
+          return Promise.resolve(new MediaStream());
         }
       }
     });
@@ -411,13 +411,17 @@ test("dictation previews interim speech and fences results across pause and resu
     });
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
-      value: { getUserMedia: async () => new MediaStream() }
+      value: { getUserMedia: () => Promise.resolve(new MediaStream()) }
     });
   });
   const emit = (session: number, text: string, final: boolean) =>
     page.evaluate(
       ([session, text, final]) =>
-        Reflect.get(window, "dictationFixture").emit(session, text, final),
+        (
+          Reflect.get(window, "dictationFixture") as {
+            emit(session: number, text: string, final: boolean): void;
+          }
+        ).emit(session, text, final),
       [session, text, final] as const
     );
   await page.goto("/");
@@ -468,7 +472,7 @@ test("project dictation recovers from microphone errors and stays in its project
           attempts++;
           if (attempts === 1) throw new DOMException("Permission denied", "NotAllowedError");
           if (attempts === 2) throw new DOMException("No microphone", "NotFoundError");
-          return new MediaStream();
+          return Promise.resolve(new MediaStream());
         }
       }
     });
@@ -498,7 +502,7 @@ test("project dictation recovers from microphone errors and stays in its project
   await retry.click();
   await expect(page.getByRole("status")).toContainText("Микрофон недоступен");
   await expect(editor).toHaveValue(draft);
-  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(0);
+  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted") as number)).toBe(0);
   await retry.click();
   const dictated = `${draft} Помоги составить план на завтра`;
   await expect(editor).toHaveValue(dictated);
@@ -519,7 +523,7 @@ test("dictation stops explicitly and retries after a recognition error", async (
       value: {
         getUserMedia: async (options: MediaStreamConstraints) => {
           if (!options.audio) throw new Error("Microphone permission not requested");
-          return new MediaStream();
+          return Promise.resolve(new MediaStream());
         }
       }
     });
@@ -723,7 +727,7 @@ test("cancelled microphone permission releases a late stream without starting re
   await expect
     .poll(() => page.evaluate(() => Reflect.get(window, "lateTrackStopped") as boolean))
     .toBe(true);
-  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(0);
+  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted") as number)).toBe(0);
   await expect(editor).toHaveValue("Сохранить этот текст");
 });
 
@@ -734,7 +738,7 @@ test("interrupts playback before listening for a second turn", async ({ page }) 
   await page.getByRole("button", { name: "Говорить", exact: true }).click();
   const interrupt = page.getByRole("button", { name: "Прервать и говорить" });
   await expect(interrupt).toBeVisible();
-  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(1);
+  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted") as number)).toBe(1);
   await expect(page.getByLabel("Задержка голосового ответа")).toContainText(
     /распознавание \d+ мс/i
   );
@@ -742,7 +746,7 @@ test("interrupts playback before listening for a second turn", async ({ page }) 
   // A late end event must not start another turn after interruption.
   await page.evaluate(() => (window as unknown as { finishSpeech(): void }).finishSpeech());
   await expect(page.getByText("Озвучивание остановлено.")).toBeVisible();
-  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted"))).toBe(2);
+  expect(await page.evaluate(() => Reflect.get(window, "voiceStarted") as number)).toBe(2);
   expect(await page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).length)).toBe(
     1
   );
@@ -795,9 +799,9 @@ test("confirms an edited voice Work task and stops the exact execution", async (
   const conflicts: string[] = [];
   await page.route("**" + controlPath, async (route) => {
     if (conflicts.length) return route.continue();
-    const body = route.request().postDataJSON();
+    const body = route.request().postDataJSON() as { version: number };
     const stale = await route.fetch({ postData: { ...body, version: body.version + 1000 } });
-    conflicts.push((await stale.json()).error);
+    conflicts.push(((await stale.json()) as { error: string }).error);
     await route.fulfill({ response: stale });
   });
   await page.getByRole("button", { name: "Говорить", exact: true }).click();
@@ -842,7 +846,8 @@ test("records a synthetic meeting role, revocation and linked outcomes", async (
   const meetingId = anchor.replace(/^#/, "").replace(/-fragment-1$/, "");
   let savedQuestions = 0;
   await page.route(`**/api/v1/meetings/${meetingId}/events`, async (route) => {
-    if (route.request().postDataJSON().type !== "question") return route.fallback();
+    if ((route.request().postDataJSON() as { type: string }).type !== "question")
+      return route.fallback();
     const response = await route.fetch();
     expect(response.status()).toBe(200);
     savedQuestions++;
@@ -1003,7 +1008,9 @@ test("stops a disconnected audio session and resumes using the selected language
   await expect
     .poll(() => page.evaluate(() => Reflect.get(window, "voicePlaybackChoice") as string))
     .toBe("local-en");
-  expect(await page.evaluate(() => Reflect.get(window, "voiceRecognitionLanguage"))).toBe("en-US");
+  expect(await page.evaluate(() => Reflect.get(window, "voiceRecognitionLanguage") as string)).toBe(
+    "en-US"
+  );
   expect(posts).toBe(1);
 });
 
@@ -1063,7 +1070,7 @@ test("dictates a Stars goal and launches one mission after explicit confirmation
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
-      value: { getUserMedia: async () => new MediaStream() }
+      value: { getUserMedia: () => Promise.resolve(new MediaStream()) }
     });
   });
   let creates = 0;
@@ -1141,3 +1148,42 @@ test("reuses the confirmed voice request after reload when the first POST never 
   expect(inputs).toEqual([inputs[0], inputs[0]]);
   expect(((await (await request.get(path)).json()) as { items: unknown[] }).items).toHaveLength(1);
 });
+
+for (const width of [1440, 390])
+  test("local voice volume and sleep stop the microphone at " + width, async ({ page }, info) => {
+    test.setTimeout(90000);
+    await page.setViewportSize({ width, height: 844 });
+    await speechFixture(page, 50, ["Громкость голоса тридцать процентов", "Усни", "Который час"]);
+    const chatWrites: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && /\/api\/v1\/(chats|projects)/.test(r.url()))
+        chatWrites.push(r.url());
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Открыть голосового помощника", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Голосовой помощник" });
+    await dialog.getByRole("button", { name: "Позвонить помощнику" }).click();
+    await expect(dialog.getByText(/Микрофон выключен. Для продолжения/)).toBeVisible();
+    await dialog.getByText("Язык и голос", { exact: true }).click();
+    const volume = dialog.getByRole("slider", { name: "Громкость ответов" });
+    await expect(volume).toHaveValue("30");
+    await volume.scrollIntoViewIfNeeded();
+    await dialog
+      .locator("details")
+      .filter({ has: page.getByRole("slider", { name: "Громкость ответов" }) })
+      .screenshot({ path: info.outputPath("voice.png"), animations: "disabled" });
+    await volume.press("ArrowRight");
+    await expect(volume).toHaveValue("31");
+    expect(await page.evaluate(() => Reflect.get(window, "voiceStarted") as number)).toBe(2);
+    expect(await page.evaluate(() => Reflect.get(window, "voiceSpoken") as string[])).toEqual([
+      "Громкость ответов — 30 %."
+    ]);
+    await dialog.getByRole("button", { name: "Говорить", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(window, "voiceStarted") as number))
+      .toBe(3);
+    await expect
+      .poll(() => page.evaluate(() => (Reflect.get(window, "voiceSpoken") as string[]).length))
+      .toBe(2);
+    expect(chatWrites).toEqual([]);
+  });

@@ -2,6 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "incremental": false, "noEmit": true },
   "include": [
+    "e2e/stars-handover.spec.ts",
+    "e2e/composer-controls.spec.ts",
+    "e2e/mirage.spec.ts",
     "e2e/personal-tools.spec.ts",
     "e2e/b7-project-continuity.spec.ts",
     "e2e/connector-rehearsal.spec.ts",
