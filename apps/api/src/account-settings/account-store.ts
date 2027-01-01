@@ -1,9 +1,11 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { upgradeAccountProfileColumns, upgradeAccountTaskDecomposition } from "@cosmora/db";
+import { MirageUnavailable, type MirageRoute } from "./mirage.js";
 import { ACCOUNT_MIGRATION_SQL } from "./migration.js";
 import { admitSpend, spendStatus, type SpendPolicy, type SpendMeter } from "./spend-policy.js";
 import {
   admitEntitlement,
+  mirageAllowed,
   entitlementCatalog,
   entitlementCloud,
   entitlementResources,
@@ -96,7 +98,7 @@ const boundedLimit = (value: number | null): void => {
 
 // Shared by normal completion and startup recovery. Privacy-retained accounting
 // is canonical evidence too; unknown or malformed historical values never release a hold.
-const CANONICAL_HOLD_EVIDENCE = `SELECT owner_id,run_id,attempt FROM (
+const CANONICAL_HOLD_EVIDENCE = `SELECT owner_id,run_id,attempt,input_tokens,output_tokens FROM (
   SELECT c.owner_id,u.run_id,u.attempt,u.status,u.actual_input_tokens input_tokens,
     u.actual_output_tokens output_tokens,u.calculated_cost_amount cost_amount,u.currency
     FROM general_chat_model_usage u JOIN general_chats c ON c.id=u.chat_id
@@ -117,7 +119,8 @@ export class AccountStore {
     readonly sqlite: DatabaseSync,
     private readonly operatorTokenCeiling: number | null = null,
     private readonly spendPolicy: SpendPolicy | null = null,
-    private readonly entitlementPolicy: EntitlementPolicy | null = null
+    private readonly entitlementPolicy: EntitlementPolicy | null = null,
+    private readonly mirage: MirageRoute | null = null
   ) {
     boundedLimit(operatorTokenCeiling);
   }
@@ -184,6 +187,57 @@ export class AccountStore {
       .get(owner) as { effort: "low" | "medium" | "high" | null } | undefined;
     return row?.effort ?? null;
   }
+  mirageRoute(owner: string) {
+    return this.mirage && mirageAllowed(this.sqlite, this.entitlementPolicy, owner, this.mirage)
+      ? this.mirage
+      : null;
+  }
+
+  modelProfiles(owner: string) {
+    const allowed = this.mirageRoute(owner);
+    return MODEL_PROFILES.map((p) =>
+      p.id !== "mirage"
+        ? p
+        : {
+            ...p,
+            available: Boolean(allowed),
+            reason: allowed
+              ? null
+              : this.mirage
+                ? "Недоступно на текущем тарифе"
+                : "Модель не подключена",
+            usage: this.mirageUsage(owner)
+          }
+    );
+  }
+
+  mirageUsage(owner: string) {
+    const month = now().slice(0, 7);
+    const row = this.sqlite
+      .prepare(
+        `SELECT COUNT(*) AS admissions,COALESCE(SUM(units),0) AS reserved_tokens,
+          COUNT(actual) AS verified, COALESCE(SUM(actual),0) AS verified_tokens
+        FROM (
+          SELECT a.units,CASE WHEN a.stage='main' THEN
+            (SELECT u.input_tokens+u.output_tokens FROM (${CANONICAL_HOLD_EVIDENCE}) u
+              WHERE u.owner_id=a.owner_id AND u.run_id=a.run_id AND u.attempt=a.attempt)
+            ELSE (SELECT r.input_tokens+r.output_tokens FROM kosmora_relay_usage r
+              WHERE r.owner_id=a.owner_id AND r.id=a.id AND r.status='committed')
+            END AS actual
+          FROM kosmora_entitlement_admissions a
+          WHERE a.owner_id=? AND a.month_utc=? AND a.profile='mirage'
+        )`
+      )
+      .get(owner, month);
+    return {
+      month,
+      admissions: Number(row?.admissions ?? 0),
+      reserved_tokens: Number(row?.reserved_tokens ?? 0),
+      verified_tokens: Number(row?.verified_tokens ?? 0),
+      verified: Number(row?.verified ?? 0)
+    };
+  }
+
   getExecution(owner: string): ExecutionPreferences {
     const row = this.sqlite
       .prepare(
@@ -210,6 +264,8 @@ export class AccountStore {
       throw new Error("Invalid execution preferences");
     this.sqlite.exec("BEGIN IMMEDIATE");
     try {
+      if (next.model_profile === "mirage" && !this.mirageRoute(owner))
+        throw new MirageUnavailable();
       const current = this.getExecution(owner);
       if (current.version !== next.expected_version) throw new PreferenceConflictError();
       this.sqlite
@@ -442,6 +498,15 @@ export class AccountStore {
         )
         .get(owner);
       if (fence) throw new Error("OWNER_DATA_FENCED");
+      const dedicated =
+        meter === "model_tokens" &&
+        this.mirage?.provider === provider &&
+        this.mirage.model === model;
+      if (
+        dedicated &&
+        (this.getExecution(owner).model_profile !== "mirage" || !this.mirageRoute(owner))
+      )
+        throw new MirageUnavailable();
       // Reading an existing hold is idempotent. Only a fresh hold may start an external call.
       // Check the owning run and previous outcomes inside the same write transaction.
       if (dispatch) {
@@ -572,6 +637,7 @@ export class AccountStore {
             meter,
             provider,
             model,
+            ...(dedicated ? { profile: "mirage" as const } : {}),
             units: meter === "model_tokens" ? maxTokens : 1
           });
         } catch {

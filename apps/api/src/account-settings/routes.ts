@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
-import { MODEL_PROFILES, type ExecutionPreferences } from "./execution-profile.js";
+import { MirageUnavailable } from "./mirage.js";
+import type { ExecutionPreferences } from "./execution-profile.js";
 import { AccountFinanceSummarySchema, type IdentityContext } from "@cosmora/contracts";
 import { accountFinanceSummary } from "./finance-summary.js";
 import {
@@ -102,7 +103,8 @@ export function registerAccountRoutes(
               Type.Literal("mercurius"),
               Type.Literal("mars"),
               Type.Literal("jupiter"),
-              Type.Literal("saturnus")
+              Type.Literal("saturnus"),
+              Type.Literal("mirage")
             ]),
             autonomy: Type.Integer({ minimum: 0, maximum: 6 }),
             turbo: Type.Boolean()
@@ -112,14 +114,19 @@ export function registerAccountRoutes(
       }
     },
     (request, reply) => {
+      const identity = identityFor(request);
+      if (identity.actor_kind !== "owner" || identity.actor_id !== identity.owner_id)
+        return reply.code(403).send({ error: { code: "OWNER_REQUIRED" } });
       try {
         return {
           execution: store.setExecution(
-            identityFor(request).owner_id,
+            identity.owner_id,
             request.body as Omit<ExecutionPreferences, "version"> & { expected_version: number }
           )
         };
       } catch (error) {
+        if (error instanceof MirageUnavailable)
+          return reply.code(403).send({ error: { code: "MIRAGE_UNAVAILABLE" } });
         if (error instanceof PreferenceConflictError)
           return reply.code(409).send(replyError("Execution settings changed in another tab"));
         throw error;
@@ -156,7 +163,7 @@ export function registerAccountRoutes(
     Promise.resolve({
       settings: store.get(identityFor(request).owner_id),
       execution: store.getExecution(identityFor(request).owner_id),
-      profiles: MODEL_PROFILES,
+      profiles: store.modelProfiles(identityFor(request).owner_id),
       available_models: [model],
       relay_default: false,
       reasoning: {

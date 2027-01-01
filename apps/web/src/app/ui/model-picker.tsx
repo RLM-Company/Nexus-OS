@@ -9,11 +9,24 @@ import styles from "./kosmora-controls.module.css";
 
 export type ExecutionPreferences = {
   version: number;
-  model_profile: "mercurius" | "mars" | "jupiter" | "saturnus";
+  model_profile: "mercurius" | "mars" | "jupiter" | "saturnus" | "mirage";
   autonomy: number;
   turbo: boolean;
 };
-type Profile = { id: ExecutionPreferences["model_profile"]; name: string; description: string };
+type Profile = {
+  id: ExecutionPreferences["model_profile"];
+  name: string;
+  description: string;
+  available?: boolean;
+  reason?: string | null;
+  usage?: {
+    month: string;
+    admissions: number;
+    reserved_tokens: number;
+    verified_tokens: number;
+    verified: number;
+  };
+};
 type SettingsData = {
   execution?: ExecutionPreferences;
   profiles?: Profile[];
@@ -24,7 +37,7 @@ type SettingsData = {
 };
 const levels = ["low", "medium", "high"] as const;
 const names = ["Низкое", "Среднее", "Высокое"];
-const order = ["saturnus", "jupiter", "mars", "mercurius"];
+const order = ["saturnus", "jupiter", "mars", "mercurius", "mirage"];
 export function ModelPicker({
   disabled = false,
   advanced = false
@@ -148,6 +161,13 @@ export function ModelPicker({
           ...change
         })
       });
+      if (response.status === 403 && change.model_profile === "mirage") {
+        if (!signal?.aborted) {
+          setData(latest);
+          setError("Mirage недоступен. Проверьте подключение модели и тариф.");
+        }
+        return;
+      }
       if (!response.ok) throw Error();
       const result = (await response.json()) as { execution: ExecutionPreferences };
       if (!signal?.aborted) {
@@ -197,9 +217,12 @@ export function ModelPicker({
   const unavailable = disabled || busy || !data?.execution;
   const active = data?.profiles?.find((profile) => profile.id === data.execution?.model_profile);
 
+  const mirage = data?.profiles?.find((p) => p.id === "mirage");
   const current = data?.reasoning?.effort;
   const index = preview ?? levels.indexOf(current ?? "medium");
-  const available = levels.every((level) => data?.reasoning?.supported_efforts.includes(level));
+  const available =
+    active?.id !== "mirage" &&
+    levels.every((level) => data?.reasoning?.supported_efforts.includes(level));
   const name = !available ? "Недоступно" : preview === null && !current ? "Авто" : names[index]!;
   const fast = !!data?.execution?.turbo;
   const models = [...(data?.profiles ?? [])].sort(
@@ -215,7 +238,10 @@ export function ModelPicker({
             if (disabled) e.preventDefault();
           }}
         >
-          <span>{active?.name ?? "Модель"}</span>
+          <span>
+            {active?.name ?? "Модель"}
+            {active?.available === false ? " · Недоступно" : ""}
+          </span>
         </summary>
         <div
           ref={panel}
@@ -276,9 +302,9 @@ export function ModelPicker({
                 <button
                   type="button"
                   key={m.id}
-                  disabled={unavailable}
+                  disabled={unavailable || m.available === false}
                   aria-pressed={m.id === active?.id}
-                  title={m.description}
+                  title={m.reason ?? m.description}
                   onClick={() => {
                     expand(false);
                     title.current?.focus();
@@ -286,9 +312,24 @@ export function ModelPicker({
                   }}
                 >
                   {m.name}
+                  {m.available === false && <small>Недоступно</small>}
                   {m.id === active?.id && <WorkspaceIcon name="check" />}
                 </button>
               ))}
+              {mirage && (
+                <div className={slider.mirage} aria-label="Возможности Mirage">
+                  <p>{mirage.description}</p>
+                  {mirage.reason && <p>{mirage.reason}</p>}
+                  {mirage.usage && mirage.usage.admissions > 0 && (
+                    <p>
+                      За {mirage.usage.month} (UTC) зарезервировано{" "}
+                      {mirage.usage.reserved_tokens.toLocaleString("ru-RU")} токенов. Подтверждённый
+                      расход — {mirage.usage.verified_tokens.toLocaleString("ru-RU")} токенов по{" "}
+                      {mirage.usage.verified} из {mirage.usage.admissions} запросов.
+                    </p>
+                  )}
+                </div>
+              )}
               <a href="/personal-settings#model-settings">Настройки модели</a>
             </div>
           )}
