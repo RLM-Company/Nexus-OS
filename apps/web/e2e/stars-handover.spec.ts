@@ -1,3 +1,4 @@
+import type { OrganizationTaskPlanView } from "@cosmora/contracts";
 import { test, expect } from "@playwright/test";
 for (const width of [1440, 390])
   test("Stars transfers unfinished tasks at " + width, async ({ page, request }, info) => {
@@ -37,7 +38,7 @@ for (const width of [1440, 390])
       }
     });
     expect(seed.ok(), await seed.text()).toBe(true);
-    const scope = encodeURIComponent((await seed.json()).team_scope);
+    const scope = encodeURIComponent(((await seed.json()) as { team_scope: string }).team_scope);
     const url = base + "/" + scope + "/task-plans";
     const plan = await request.post(url, {
       data: {
@@ -77,7 +78,9 @@ for (const width of [1440, 390])
     await page.reload();
     await expect(page.locator('[data-planet="p1"]')).toBeVisible();
     await expect(page.locator('[data-planet="p0"]')).toHaveCount(0);
-    const { items } = await (await request.get(url)).json();
-    expect(items[0].input.nodes[0].assignment_id).toBe("a1");
-    expect(items[0].organization_version).toBe(2);
+    const { items } = (await (await request.get(url)).json()) as {
+      items: OrganizationTaskPlanView[];
+    };
+    expect(items[0]!.input.nodes[0]!.assignment_id).toBe("a1");
+    expect(items[0]!.organization_version).toBe(2);
   });

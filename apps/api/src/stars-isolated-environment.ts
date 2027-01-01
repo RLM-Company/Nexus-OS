@@ -282,7 +282,9 @@ export function cleanupIsolated(root: string, kind: "local" | "remote", taskId: 
     const statusPath = join(target, "status.json");
     if (
       !existsSync(statusPath) ||
-      !["completed", "cancelled"].includes(JSON.parse(readFileSync(statusPath, "utf8")).status)
+      !["completed", "cancelled"].includes(
+        (JSON.parse(readFileSync(statusPath, "utf8")) as { status: string }).status
+      )
     )
       return false;
     rmSync(target, { recursive: true, force: true });

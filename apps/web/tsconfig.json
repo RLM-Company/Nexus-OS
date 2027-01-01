@@ -10,6 +10,12 @@
     "plugins": [{ "name": "next" }],
     "types": ["node"]
   },
-  "include": ["next-env.d.ts", ".next/types/**/*.ts", "src/**/*.ts", "src/**/*.tsx"],
+  "include": [
+    "next-env.d.ts",
+    ".next/types/**/*.ts",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "e2e/stars-handover.spec.ts"
+  ],
   "exclude": ["node_modules"]
 }
