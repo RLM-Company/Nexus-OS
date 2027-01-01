@@ -36,6 +36,7 @@ export function AgentControls({
   const cut = source.endsWith(end) ? source.lastIndexOf(mark) : -1;
   const lines = cut < 0 ? [] : source.slice(cut + mark.length, -end.length).split("\n");
   const [tags, setTags] = useState(lines);
+  const [goal, setGoal] = useState(profile?.goal ?? "");
   const [role, setRole] = useState(profile?.function ?? "");
   const [name, setName] = useState(person.name);
   const [behavior, setBehavior] = useState(profile?.behavior ?? "");
@@ -85,6 +86,20 @@ export function AgentControls({
           disabled={disabled}
           onChange={(e) => setName(e.target.value)}
         />
+      </label>
+      <label>
+        Индивидуальная цель
+        <textarea
+          disabled={disabled}
+          rows={3}
+          maxLength={1000}
+          value={goal}
+          placeholder="Какой результат должен получить агент?"
+          onChange={(event) => setGoal(event.target.value)}
+        />
+        <small>
+          Цель учитывается в новых поручениях Work. Она не запускает работу и не меняет доступ.
+        </small>
       </label>
       <label>
         Описание и характер
@@ -292,6 +307,7 @@ export function AgentControls({
                     agent_profile: {
                       ...profile,
                       function: role.trim(),
+                      goal: goal.trim(),
                       behavior: behavior.trim(),
                       instructions,
                       communication

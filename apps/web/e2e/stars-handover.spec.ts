@@ -83,4 +83,18 @@ for (const width of [1440, 390])
     };
     expect(items[0]!.input.nodes[0]!.assignment_id).toBe("a1");
     expect(items[0]!.organization_version).toBe(2);
+    await page.locator('[data-planet="p1"]').click();
+    await page.getByRole("button", { name: "Параметры", exact: true }).click();
+    const goal = page.getByRole("textbox", { name: /Индивидуальная цель/ });
+    await goal.fill("Сократить число ошибок в смете");
+    await goal.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("goal.png"), animations: "disabled" });
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === "PUT" && r.url().endsWith(scope)
+    );
+    await page.getByRole("button", { name: "Сохранить параметры", exact: true }).click();
+    expect((await saved).ok()).toBe(true);
+    await page.reload();
+    await page.locator('[data-planet="p1"]').click();
+    await expect(page.getByText("Сократить число ошибок в смете", { exact: true })).toBeVisible();
   });

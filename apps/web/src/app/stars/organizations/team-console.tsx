@@ -1049,6 +1049,8 @@ export function TeamConsole({
         const id = next.participants[next.participants.length - 1]!.id;
         const created = next.participants[next.participants.length - 1]!;
         created.appearance = { ...look, planet_color: planetColor };
+        if (created.agent_profile && field(data, "goal").trim())
+          created.agent_profile.goal = field(data, "goal").trim();
         if (created.agent_profile && field(data, "behavior").trim())
           created.agent_profile.behavior = field(data, "behavior").trim();
         if (spawn.current && data.get("satellite") !== "on")
@@ -1088,6 +1090,7 @@ export function TeamConsole({
                         agent_profile: {
                           ...p.agent_profile,
                           function: fn,
+                          goal: field(data, "goal").trim(),
                           behavior:
                             field(data, "behavior").trim() ||
                             "Выполняй свою роль и соблюдай разрешения.",
@@ -1722,6 +1725,14 @@ export function TeamConsole({
                               </p>
                             ))}
                           </div>
+                          {participant?.agent_profile?.goal && (
+                            <div className="detail-row">
+                              <div className="field-label">Индивидуальная цель</div>
+                              <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                {participant.agent_profile.goal}
+                              </p>
+                            </div>
+                          )}
                           <div className="detail-row">
                             <div className="field-label">Разрешения</div>
                             <strong>{planet.autonomy}</strong> ·{" "}
@@ -2321,6 +2332,21 @@ export function TeamConsole({
                       }
                     />
                   </label>
+                  {(formMode === "create" || participant?.kind === "agent") && (
+                    <label className="form-label">
+                      Индивидуальная цель
+                      <textarea
+                        name="goal"
+                        className="form-input"
+                        maxLength={1000}
+                        rows={2}
+                        placeholder="Какой результат должен получить агент?"
+                        defaultValue={
+                          formMode === "edit" ? (participant?.agent_profile?.goal ?? "") : ""
+                        }
+                      />
+                    </label>
+                  )}
                   {formMode === "create" ? (
                     <>
                       <label className="form-label">

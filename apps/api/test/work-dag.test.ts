@@ -543,6 +543,7 @@ it.each([
           agent_profile: {
             function: "Research",
             behavior: "Check facts",
+            goal: "Keep release estimates evidence based",
             instructions: "Use the supplied task only",
             lifetime: "permanent"
           }
@@ -780,6 +781,7 @@ it.each([
           /^cosmora-org-/
         );
         expect(JSON.stringify(f.calls)).toContain("Cite evidence");
+        expect(JSON.stringify(f.calls)).toContain("Keep release estimates evidence based");
         expect(f.dag.get(graph.id, owner)?.nodes[0]?.status).toBe("completed");
       } else {
         expect(work.status).toBe("failed");

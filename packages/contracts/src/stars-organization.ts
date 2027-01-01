@@ -22,6 +22,7 @@ const Lifecycle = Type.Union([
 const AgentProfile = Type.Object(
   {
     function: Title,
+    goal: Type.Optional(Type.String({ maxLength: 1000 })),
     behavior: Type.String({ minLength: 1, maxLength: 2000 }),
     instructions: Type.String({ maxLength: 8000 }),
     lifetime: Type.Union([Type.Literal("permanent"), Type.Literal("temporary")]),
