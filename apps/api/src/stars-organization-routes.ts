@@ -48,6 +48,8 @@ import {
   validateOrganizationMeetingRound
 } from "@cosmora/core";
 import {
+  OrganizationHandoverSchema,
+  type OrganizationHandover,
   OrganizationTaskPlanInputSchema,
   OrganizationTaskUpdateSchema,
   OrganizationTaskTransferSchema,
@@ -107,7 +109,11 @@ const create = Type.Object(
   { additionalProperties: false }
 );
 const update = Type.Object(
-  { expected_version: Version, configuration: StarsOrganizationInputSchema },
+  {
+    expected_version: Version,
+    configuration: StarsOrganizationInputSchema,
+    handover: Type.Optional(OrganizationHandoverSchema)
+  },
   { additionalProperties: false }
 );
 const managementRequest = {
@@ -353,7 +359,11 @@ export function registerStarsOrganizationRoutes(
   );
   app.put<{
     Params: { teamScope: string };
-    Body: { expected_version: number; configuration: StarsOrganizationInput };
+    Body: {
+      expected_version: number;
+      configuration: StarsOrganizationInput;
+      handover?: OrganizationHandover;
+    };
   }>(
     base + "/:teamScope",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: update } },
@@ -371,7 +381,15 @@ export function registerStarsOrganizationRoutes(
             identity.owner_id,
             identity.actor_id,
             request.body.expected_version,
-            request.body.configuration
+            request.body.configuration,
+            undefined,
+            request.body.handover
+              ? {
+                  input: request.body.handover,
+                  transfer: validateOrganizationTaskTransfer,
+                  rebase: validateOrganizationTaskRebase
+                }
+              : undefined
           )
         );
       })

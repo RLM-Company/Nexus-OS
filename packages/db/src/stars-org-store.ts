@@ -40,6 +40,8 @@ import type {
   OrganizationTaskPlanInput,
   OrganizationTaskUpdate,
   OrganizationTaskTransfer,
+  OrganizationOpenTask,
+  OrganizationHandover,
   OrganizationTaskRebase
 } from "@cosmora/contracts";
 import { createHash, randomUUID } from "node:crypto";
@@ -99,12 +101,7 @@ export class StarsOrganizationStoreError extends Error {
       | "AGENT_HAS_OPEN_TASKS"
       | "AGENT_HAS_ACTIVE_WORK"
       | "TASK_PLAN_ALREADY_STAGED",
-    readonly tasks?: Array<{
-      participant_id: string;
-      plan_id: string;
-      node_id: string;
-      title: string;
-    }>
+    readonly tasks?: OrganizationOpenTask[]
   ) {
     super(code);
   }
@@ -272,16 +269,10 @@ export class StarsOrgStore {
   }
 
   #organizationTransaction<T>(ownerId: string, run: () => T): T {
-    this.sqlite.exec("BEGIN IMMEDIATE");
-    try {
+    return automationTransaction(this.sqlite, () => {
       this.#checkOrganizationFence(ownerId);
-      const result = run();
-      this.sqlite.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.sqlite.exec("ROLLBACK");
-      throw error;
-    }
+      return run();
+    });
   }
 
   organization(teamScope: string, ownerId: string, version?: number): StarsOrganization | null {
@@ -400,11 +391,11 @@ export class StarsOrgStore {
   }
 
   /** Check every revision path in the same transaction as the roster update. */
-  #assertAgentLifecycle(
+  #openAgentTasks(
     current: StarsOrganization,
     next: StarsOrganizationInput,
     ownerId: string
-  ): void {
+  ): OrganizationOpenTask[] {
     const nextPeople = new Map(next.participants.map((p) => [p.id, p]));
     const unavailable = current.configuration.participants.filter((p) => {
       const updated = nextPeople.get(p.id);
@@ -413,7 +404,7 @@ export class StarsOrgStore {
         (updated?.status === "retired" || (!p.archived && updated?.archived === true))
       );
     });
-    if (!unavailable.length) return;
+    if (!unavailable.length) return [];
     const participantIds = new Set(unavailable.map((p) => p.id));
     const assignments = new Map(
       current.configuration.assignments.map((a) => [a.id, a.participant_id])
@@ -448,6 +439,8 @@ export class StarsOrgStore {
             tasks.push({
               participant_id: participantId,
               plan_id: plan.id,
+              plan_title: plan.input.title,
+              plan_version: plan.version,
               node_id: node.id,
               title: node.title
             });
@@ -455,7 +448,7 @@ export class StarsOrgStore {
       }
       cursor = page.next_cursor ?? undefined;
     } while (cursor);
-    if (tasks.length) throw new StarsOrganizationStoreError("AGENT_HAS_OPEN_TASKS", tasks);
+    return tasks;
   }
 
   replaceOrganization(
@@ -464,14 +457,52 @@ export class StarsOrgStore {
     actorId: string,
     expectedVersion: number,
     configuration: StarsOrganizationInput,
-    receipt?: StarsOrganization["management_receipt"]
+    receipt?: StarsOrganization["management_receipt"],
+    handover?: {
+      input: OrganizationHandover;
+      transfer: Parameters<StarsOrgStore["transferOrganizationTask"]>[5];
+      rebase: Parameters<StarsOrgStore["rebaseOrganizationTaskPlan"]>[5];
+    }
   ): StarsOrganization {
     return this.#organizationTransaction(ownerId, () => {
       const current = this.organization(teamScope, ownerId);
       if (!current) throw new StarsOrganizationStoreError("NOT_FOUND");
       if (current.version !== expectedVersion)
         throw new StarsOrganizationStoreError("STALE_VERSION");
-      this.#assertAgentLifecycle(current, configuration, ownerId);
+      const tasks = this.#openAgentTasks(current, configuration, ownerId);
+      if (tasks.length && !handover)
+        throw new StarsOrganizationStoreError("AGENT_HAS_OPEN_TASKS", tasks);
+      // The owner confirms the exact preview. New tasks, changed reports or a
+      // staged graph invalidate the operation, including earlier transfers.
+      const versions = new Map<string, number>();
+      if (handover) {
+        const { input, transfer } = handover;
+        if (receipt || actorId !== ownerId || !input.confirm || !tasks.length)
+          throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
+        const key = (t: OrganizationHandover["tasks"][number]) =>
+          JSON.stringify([t.plan_id, t.node_id, t.plan_version]);
+        const selected = new Set(input.tasks.map(key));
+        if (tasks.length !== input.tasks.length || tasks.some((t) => !selected.has(key(t))))
+          throw new StarsOrganizationStoreError("STALE_VERSION");
+        for (const task of tasks) {
+          const updated = this.transferOrganizationTask(
+            teamScope,
+            ownerId,
+            actorId,
+            task.plan_id,
+            {
+              expected_organization_version: expectedVersion,
+              expected_plan_version: versions.get(task.plan_id) ?? task.plan_version,
+              node_id: task.node_id,
+              assignment_id: input.assignment_id,
+              reason: "Owner-confirmed roster handover",
+              confirm: true
+            },
+            transfer
+          );
+          versions.set(task.plan_id, updated.version);
+        }
+      }
       // A management/template proposal must not silently erase or expand an
       // owner-set budget; only an explicit organization edit may change it.
       if (
@@ -492,7 +523,7 @@ export class StarsOrgStore {
           ))
       )
         throw new StarsOrganizationStoreError("REQUEST_CONFLICT");
-      return this.#insertOrganization(
+      const next = this.#insertOrganization(
         teamScope,
         ownerId,
         actorId,
@@ -500,6 +531,22 @@ export class StarsOrgStore {
         configuration,
         receipt
       );
+      if (handover) {
+        for (const [id, version] of versions)
+          this.rebaseOrganizationTaskPlan(
+            teamScope,
+            ownerId,
+            actorId,
+            id,
+            {
+              expected_plan_version: version,
+              expected_organization_version: next.version,
+              confirm: true
+            },
+            handover.rebase
+          );
+      }
+      return next;
     });
   }
 
