@@ -64,6 +64,14 @@ type WorkPrivacySnapshot = Readonly<{
   affected_ids: readonly string[];
 }>;
 
+const parallelRestartHold = `(json_extract(w.state_json, '$.dag_binding.organization_parallel') IS NOT NULL
+  AND EXISTS (SELECT 1 FROM work_dags g
+    WHERE g.id=json_extract(w.state_json, '$.dag_binding.graph_id')
+      AND g.owner_id=w.owner_id AND g.project_id=w.project_id
+      AND json_extract(g.state_json,'$.organization_parallel.status')='paused'
+      AND json_extract(g.state_json,'$.organization_parallel.reason')='RESTART_REQUIRES_RESUME'
+      AND json_extract(g.state_json,'$.organization_parallel.expires_at') > strftime('%Y-%m-%dT%H:%M:%fZ','now')))`;
+
 export class ManagerWorkStore {
   private readonly privacySnapshots = new Map<string, WorkPrivacySnapshot>();
   readonly dag: WorkDagStore;
@@ -266,6 +274,12 @@ export class ManagerWorkStore {
           !binding.bound ||
           !graph ||
           graph.project_id !== latest.project_id ||
+          // A restart is a hold, not a revocation. A stale queue read must not
+          // fail an untouched assignment before its owner can confirm it.
+          (binding.organization_parallel &&
+            graph.organization_parallel?.status === "paused" &&
+            graph.organization_parallel.reason === "RESTART_REQUIRES_RESUME" &&
+            Date.parse(graph.organization_parallel.expires_at) > Date.now()) ||
           graph.mode !== "active" ||
           graph.archived_at
         )
@@ -547,7 +561,9 @@ export class ManagerWorkStore {
     return (
       this.sqlite
         .prepare(
-          "SELECT COUNT(*) AS count FROM manager_work WHERE json_extract(state_json, '$.status') IN ('queued','running','awaiting_approval')"
+          `SELECT COUNT(*) AS count FROM manager_work w
+           WHERE json_extract(w.state_json, '$.status') IN ('queued','running','awaiting_approval')
+           AND NOT (json_extract(w.state_json, '$.status') = 'queued' AND ${parallelRestartHold})`
         )
         .get() as { count: number }
     ).count;
@@ -558,7 +574,7 @@ export class ManagerWorkStore {
     // window of tasks claim() must reject can hide all eligible work forever.
     const query = this.sqlite.prepare(
       `SELECT w.rowid AS queue_rowid, w.state_json FROM manager_work w
-           WHERE w.rowid>? AND json_extract(w.state_json, '$.status') = 'queued'
+           WHERE w.rowid>? AND json_extract(w.state_json, '$.status') = 'queued' AND NOT ${parallelRestartHold}
            AND (SELECT COUNT(*) FROM manager_work r WHERE r.project_id = w.project_id
              AND json_extract(r.state_json, '$.status') = 'running') < ?
            AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id = w.owner_id AND f.fenced = 1)

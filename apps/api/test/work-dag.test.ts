@@ -1706,10 +1706,45 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
   }
 );
 
-it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as const)(
-  "runs bounded organization dependency waves: %s",
+const parallelScenarios = [
+  "complete",
+  "corrupt evidence",
+  "stop",
+  "restart",
+  "revoke policy",
+  "partial restart",
+  "stop after restart",
+  "restart changed policy",
+  "interrupted attempt",
+  "simultaneous",
+  "two organizations",
+  "suspended agent"
+] as const;
+it.each(parallelScenarios)(
+  "runs bounded organization dependency waves with durable assignments: %s",
   async (scenario) => {
-    const f = await fixture({ maxConcurrentWork: 2 });
+    const directory = mkdtempSync(join(tmpdir(), "stars-parallel-"));
+    cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+    const path = join(directory, "parallel.db");
+    let entered = 0;
+    let unlock!: () => void;
+    const together = new Promise<void>((resolve) => {
+      unlock = resolve;
+    });
+    const f = await fixture({
+      path,
+      maxConcurrentWork: 2,
+      onCall: async (request) => {
+        if (
+          ["simultaneous", "two organizations"].includes(scenario) &&
+          request.task_type === "manager_work_plan" &&
+          ++entered <= 2
+        ) {
+          if (entered === 2) unlock();
+          await together;
+        }
+      }
+    });
     f.policy.updateProfile({
       projectId: f.project.id,
       baseLevel: "A4",
@@ -1825,6 +1860,64 @@ it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as 
         });
       expect((await arm({ ...body, node_ids: ["join"] })).statusCode).toBe(409);
       expect((await arm({ ...body, acknowledge_dependency_sharing: false })).statusCode).toBe(400);
+      if (scenario === "two organizations") {
+        const other = orgStore.createOrganization(owner, owner, "second-team", {
+          ...configuration,
+          name: "Second team"
+        });
+        const secondPlan = orgStore.createOrganizationTaskPlan(
+          other.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: "second-plan",
+            expected_version: other.version,
+            title: "Second research",
+            nodes: [
+              {
+                id: "left",
+                title: "Other left",
+                goal: "Distinct second finding",
+                depends_on: [],
+                assignment_id: "a"
+              }
+            ]
+          },
+          validateOrganizationTaskPlan
+        );
+        const second = f.dag.stageOrganizationPlan(f.project.id, owner, owner, secondPlan, other);
+        expect((await arm({ ...body, node_ids: ["left"], max_parallel: 1 })).statusCode).toBe(200);
+        f.dag.armOrganizationParallel(
+          f.project.id,
+          owner,
+          second.id,
+          second.version,
+          ["left"],
+          1,
+          5,
+          secondPlan,
+          other
+        );
+        f.dag.advance();
+        const ids = [graph, second].map(
+          (g) => f.dag.get(g.id, owner)!.nodes.find((n) => n.id === "left")!.attempts[0]!.work_id
+        );
+        expect(new Set(ids).size).toBe(2);
+        expect(f.store.organizationActiveSlots(owner, org).get("a")).toBe(1);
+        expect(f.store.organizationActiveSlots(owner, other).get("a")).toBe(1);
+        await Promise.all(ids.map((id) => f.coordinator.execute(id, owner)));
+        f.dag.advance();
+        expect(entered).toBe(2);
+        expect(f.calls.filter((call) => call.task_type === "manager_work_review")).toHaveLength(2);
+        for (const [index, g] of [graph, second].entries()) {
+          const updated = f.dag.get(g.id, owner)!;
+          expect(updated.organization_parallel?.status).toBe("completed");
+          const artifacts = updated.nodes.find((n) => n.id === "left")!.artifacts;
+          expect(artifacts.map((file) => file.work_id)).toEqual([ids[index]]);
+          expect(f.store.get(ids[index]!, owner)?.review?.verdict).toBe("PASS");
+        }
+        return;
+      }
       expect((await arm(body)).statusCode).toBe(200);
       expect(f.store.list(f.project.id, owner)).toHaveLength(0);
       f.dag.advance();
@@ -1835,6 +1928,169 @@ it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as 
       expect(wave.nodes.find((n) => n.id === "join")?.attempts).toHaveLength(0);
       expect(f.store.list(f.project.id, owner)).toHaveLength(2);
       expect(f.calls).toHaveLength(0);
+      if (scenario === "simultaneous") {
+        await Promise.all([
+          f.coordinator.execute(left, owner),
+          f.coordinator.execute(right, owner)
+        ]);
+        expect(entered).toBe(2);
+        expect(f.calls).toHaveLength(6);
+        f.dag.advance();
+        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+        return;
+      }
+      if (
+        [
+          "partial restart",
+          "stop after restart",
+          "restart changed policy",
+          "interrupted attempt",
+          "suspended agent"
+        ].includes(scenario)
+      ) {
+        await f.coordinator.execute(left, owner);
+        const artifact = f.store.runtime
+          .artifacts(f.project.id, owner, left)
+          .find((a) => a.published)!;
+        expect(f.calls).toHaveLength(3);
+        if (scenario === "interrupted attempt")
+          expect(f.store.claim(f.store.get(right, owner)!)).toBeTruthy();
+        const other = orgStore.createOrganization(owner, owner, "separate", {
+          ...configuration,
+          name: "Other"
+        });
+        f.close();
+        const r = await fixture({ path, maxConcurrentWork: 2 });
+        r.store.recover();
+        r.dag.recoverAutomation();
+        r.dag.reconcileAll();
+        r.dag.advance();
+        const paused = r.dag.get(graph.id, owner)!;
+        expect(paused.organization_parallel).toMatchObject({
+          status: "paused",
+          reason: "RESTART_REQUIRES_RESUME"
+        });
+        expect(r.store.pending()).toEqual([]);
+        expect(r.store.liveWorkCount()).toBe(0);
+        await r.coordinator.execute(right, owner);
+        expect(r.calls).toHaveLength(0);
+        const api = Fastify();
+        try {
+          registerStarsMissionRoutes({
+            app: api,
+            store: new StarsMissionStore(r.db.sqlite),
+            orgStore: new StarsOrgStore(r.db.sqlite),
+            dag: r.dag,
+            identityFor: () => ({
+              owner_id: owner,
+              actor_id: owner,
+              actor_kind: "owner",
+              assurance: "local",
+              session_id: owner,
+              authenticated_at: new Date().toISOString(),
+              expires_at: new Date(Date.now() + 60000).toISOString()
+            })
+          });
+          const resume = {
+            project_id: f.project.id,
+            graph_id: graph.id,
+            expected_graph_version: paused.version,
+            expected_plan_version: plan.version,
+            expected_organization_version: org.version,
+            confirm: true,
+            acknowledge_cost: true,
+            acknowledge_dependency_sharing: true
+          };
+          const send = (change: Record<string, unknown> = {}, url = base) =>
+            api.inject({
+              method: "POST",
+              url: url + "/resume-parallel",
+              payload: { ...resume, ...change }
+            });
+          expect((await send({ acknowledge_cost: false })).statusCode).toBe(400);
+          expect((await send({ max_parallel: 4 })).statusCode).toBe(400);
+          expect((await send({ expected_graph_version: wave.version })).statusCode).toBe(409);
+          expect(
+            (
+              await send(
+                {},
+                base.replace(
+                  encodeURIComponent(org.team_scope),
+                  encodeURIComponent(other.team_scope)
+                )
+              )
+            ).statusCode
+          ).toBe(404);
+          const clock = vi
+            .spyOn(Date, "now")
+            .mockReturnValue(Date.parse(paused.organization_parallel!.expires_at));
+          try {
+            expect((await send()).statusCode).toBe(409);
+            expect(r.dag.get(graph.id, owner)?.version).toBe(paused.version);
+          } finally {
+            clock.mockRestore();
+          }
+          if (scenario === "stop after restart") {
+            const stopped = await api.inject({
+              method: "POST",
+              url: base + "/stop-parallel",
+              payload: { graph_id: graph.id, expected_graph_version: paused.version }
+            });
+            expect(stopped.statusCode).toBe(200);
+            expect(
+              (await send({ expected_graph_version: r.dag.get(graph.id, owner)!.version }))
+                .statusCode
+            ).toBe(409);
+            return;
+          }
+          if (scenario === "restart changed policy")
+            r.policy.updateProfile({
+              projectId: f.project.id,
+              baseLevel: "A2",
+              overrides: [],
+              expectedVersion: r.policy.getProfile(f.project.id)!.version
+            });
+          if (scenario === "suspended agent") {
+            new StarsOrgStore(r.db.sqlite).replaceOrganization(
+              org.team_scope,
+              owner,
+              owner,
+              org.version,
+              {
+                ...configuration,
+                participants: configuration.participants.map((p) =>
+                  p.id === "b" ? { ...p, status: "paused" } : p
+                )
+              }
+            );
+          }
+          const result = await send();
+          if (scenario !== "partial restart") {
+            expect(result.statusCode, result.body).toBe(409);
+            expect(r.calls).toHaveLength(0);
+            return;
+          }
+          expect(result.statusCode, result.body).toBe(200);
+          expect((await send()).statusCode).toBe(409);
+          expect(r.dag.get(graph.id, owner)?.organization_parallel).toEqual(
+            wave.organization_parallel
+          );
+          expect(r.store.pending().map((w) => w.id)).toEqual([right]);
+          await r.coordinator.execute(right, owner);
+          r.dag.advance();
+          const joinWork = r.dag.get(graph.id, owner)!.nodes.find((n) => n.id === "join")!
+            .attempts[0]!;
+          expect(joinWork.source_artifact_ids).toContain(artifact.id);
+          await r.coordinator.execute(joinWork.work_id, owner);
+          r.dag.advance();
+          expect(r.calls).toHaveLength(6);
+          expect(r.store.list(f.project.id, owner)).toHaveLength(3);
+          expect(r.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("completed");
+        } finally {
+          await api.close();
+        }
+        return;
+      }
       if (scenario === "stop") {
         const stopped = await app.inject({
           method: "POST",

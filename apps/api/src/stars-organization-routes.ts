@@ -1200,6 +1200,70 @@ export function registerStarsOrganizationRoutes(
   );
   app.post<{
     Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string;
+      graph_id: string;
+      expected_graph_version: number;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      confirm: true;
+      acknowledge_cost: true;
+      acknowledge_dependency_sharing: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/resume-parallel",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            expected_graph_version: Version,
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            confirm: Type.Literal(true),
+            acknowledge_cost: Type.Literal(true),
+            acknowledge_dependency_sharing: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const body = request.body;
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.planId,
+          body.expected_organization_version,
+          body.expected_plan_version,
+          (plan, org) => {
+            const graph = dag.resumeOrganizationParallel(
+              body.project_id,
+              identity.owner_id,
+              body.graph_id,
+              body.expected_graph_version,
+              plan,
+              org
+            );
+            return {
+              graph_id: graph.id,
+              graph_version: graph.version,
+              parallel: graph.organization_parallel
+            };
+          }
+        );
+      })
+  );
+  app.post<{
+    Params: { teamScope: string; planId: string };
     Body: { graph_id: string; expected_graph_version: number };
   }>(
     base + "/:teamScope/task-plans/:planId/stop-parallel",

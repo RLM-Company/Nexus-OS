@@ -1940,12 +1940,89 @@ export class WorkDagCoordinator {
     );
   }
 
+  resumeOrganizationParallel(
+    project: string,
+    owner: string,
+    graphId: string,
+    version: number,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ): WorkDag {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    const grant = graph?.organization_parallel;
+    if (
+      !graph ||
+      !stage ||
+      !grant ||
+      graph.project_id !== project ||
+      stage.team_scope !== org.team_scope ||
+      stage.plan_id !== plan.id
+    )
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    if (
+      grant.status !== "paused" ||
+      grant.reason !== "RESTART_REQUIRES_RESUME" ||
+      !(Date.parse(grant.expires_at) > Date.now()) ||
+      graph.mode !== "active" ||
+      graph.archived_at ||
+      this.works.dag.projectMode(project, owner) !== "active" ||
+      stage.organization_version !== org.version ||
+      stage.plan_version !== plan.version ||
+      plan.reports.length ||
+      this.manager.organizationCoordinationPolicyVersion(project, owner) !== grant.policy_version
+    )
+      throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+    for (const id of grant.node_ids) {
+      const node = graph.nodes.find((n) => n.id === id);
+      if (!node || node.status === "cancelled" || node.attempts.length > 1)
+        throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+      const attempt = node.attempts[0];
+      if (!attempt) continue;
+      const work = this.works.get(attempt.work_id, owner);
+      const binding = work?.dag_binding;
+      if (
+        !work ||
+        work.project_id !== project ||
+        !binding?.bound ||
+        binding.graph_id !== graph.id ||
+        binding.node_id !== id ||
+        binding.organization_parallel?.policy_version !== grant.policy_version ||
+        work.inflight_run_id ||
+        (!this.works.organizationSourceCompleted(graph, id) &&
+          !(
+            work.status === "queued" &&
+            work.stage === "plan" &&
+            work.model_requests === 0 &&
+            !work.plan &&
+            !work.draft &&
+            !work.error_code
+          ))
+      )
+        throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+      this.works.organizationParallelEvidence(graph, id);
+    }
+    grant.status = "running";
+    delete grant.reason;
+    return this.works.dag.save(
+      graph,
+      "Владелец подтвердил продолжение после перезапуска",
+      false,
+      false,
+      false,
+      false,
+      true
+    );
+  }
+
   stopOrganizationParallel(graphId: string, owner: string, version: number): WorkDag {
     const graph = this.works.dag.get(graphId, owner);
     if (!graph?.organization_stage || !graph.organization_parallel)
       throw new WorkDagConflict("DAG_NOT_FOUND");
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
-    if (graph.organization_parallel.status !== "running")
+    if (!["running", "paused"].includes(graph.organization_parallel.status))
       throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
     graph.organization_parallel.status = "stopped";
     graph.organization_parallel.reason = "OWNER_STOPPED";
