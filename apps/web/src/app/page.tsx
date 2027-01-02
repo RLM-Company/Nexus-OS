@@ -2676,6 +2676,19 @@ export default function Home() {
     const openingMode = localChats.find((chat) => chat.id === chatId)?.mode ?? "kosmora";
     setChatMode(openingMode);
     if (openingMode !== "work") setCodeSpace(openingMode === "coscode");
+    // Closing a media tool for the current conversation is not a change of
+    // draft scope. Keep the live composer, attachments and stream intact.
+    if (
+      (surface === "images" || surface === "video") &&
+      activeLocalChatId === chatId &&
+      !activeProject &&
+      !pendingProjectId &&
+      !selectedProjectRef.current
+    ) {
+      setSurface("manager");
+      replaceConsoleRoute(null, "chat", chatId);
+      return;
+    }
     resetToLocalChat(chatId);
     const epoch = viewEpochRef.current;
     setLoading(true);
