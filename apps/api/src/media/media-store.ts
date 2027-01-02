@@ -60,7 +60,11 @@ export type MediaJobAsset = {
   height?: number;
 };
 
+export type GalleryEdit = { title: string; favorite: boolean; expected_version: number };
 export type MediaJob = {
+  gallery_title?: string;
+  gallery_favorite?: boolean;
+  gallery_version?: number;
   id: string;
   owner_id: string;
   kind: MediaJobKind;
@@ -109,6 +113,11 @@ const isJob = (value: unknown): value is MediaJob => {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<MediaJob>;
   return (
+    (item.gallery_title === undefined ||
+      (typeof item.gallery_title === "string" && item.gallery_title.length <= 240)) &&
+    (item.gallery_favorite === undefined || typeof item.gallery_favorite === "boolean") &&
+    (item.gallery_version === undefined ||
+      (Number.isSafeInteger(item.gallery_version) && item.gallery_version >= 0)) &&
     typeof item.id === "string" &&
     isId(item.id) &&
     typeof item.owner_id === "string" &&
@@ -334,6 +343,19 @@ export class MediaFileStore {
       .filter((job) => job.owner_id === ownerId)
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .map((job) => cloneJob(job));
+  }
+
+  editGallery(id: string, owner: string, edit: GalleryEdit) {
+    const job = this.get(id, owner);
+    if (!job || job.kind !== "image" || job.status !== "done" || !job.asset) return null;
+    if ((job.gallery_version ?? 0) !== edit.expected_version) throw Error("GALLERY_CONFLICT");
+    const result = {
+      gallery_title: edit.title.trim(),
+      gallery_favorite: edit.favorite,
+      gallery_version: edit.expected_version + 1
+    };
+    this.save({ ...job, ...result });
+    return result;
   }
 
   budget(id: string, ownerId: string, state: MediaJob["budget_state"]): MediaJob | null {

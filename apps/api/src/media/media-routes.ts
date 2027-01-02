@@ -1,3 +1,5 @@
+import type { GeneralChatStore } from "@cosmora/db";
+import type { GalleryEdit } from "./media-store.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { Type } from "typebox";
 import { TypeBoxValidatorCompiler } from "@fastify/type-provider-typebox";
@@ -95,7 +97,8 @@ function mediaRange(value: string, size: number) {
 export function registerMediaRoutes(
   app: FastifyInstance,
   service: MediaService,
-  identityFor: (request: FastifyRequest) => IdentityContext
+  identityFor: (request: FastifyRequest) => IdentityContext,
+  chats?: Pick<GeneralChatStore, "getChat" | "getAssistantMessage" | "getRun">
 ): void {
   app.addHook("onSend", (request, reply, _payload, done) => {
     if (request.url.startsWith("/api/v1/media/"))
@@ -194,28 +197,99 @@ export function registerMediaRoutes(
     items: service.list(identityFor(request).owner_id)
   }));
 
+  app.put<{ Params: Id; Body: GalleryEdit }>(
+    "/api/v1/media/gallery/:id",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params,
+        body: Type.Object(
+          {
+            title: Type.String({ maxLength: 120 }),
+            favorite: Type.Boolean(),
+            expected_version: Type.Integer({ minimum: 0, maximum: 2147483646 })
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) => {
+      const actor = identityFor(request);
+      if (actor.actor_kind !== "owner" || actor.actor_id !== actor.owner_id)
+        return bad(reply, 403, "OWNER_REQUIRED");
+      try {
+        return (
+          service.editGallery(request.params.id, actor.owner_id, request.body) ??
+          bad(reply, 404, "MEDIA_NOT_FOUND")
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message === "GALLERY_CONFLICT")
+          return bad(reply, 409, "GALLERY_CONFLICT");
+        return bad(reply, 503, "MEDIA_UNAVAILABLE");
+      }
+    }
+  );
+
   // Both chat and Studio generation use this owner-scoped durable store.
   // Reading the gallery never dispatches work or requires an enabled provider.
   app.get("/api/v1/media/gallery", (request, reply) => {
     if (!service.storageReady()) return bad(reply, 503, "MEDIA_STORAGE_UNAVAILABLE");
+    const identity = identityFor(request);
+    const owner = identity.owner_id;
+    function source(key: string | null | undefined, id: string) {
+      if (
+        !chats ||
+        identity.actor_kind !== "owner" ||
+        identity.actor_id !== owner ||
+        !key?.startsWith("chat-image:")
+      )
+        return {};
+      const runId = key.slice("chat-image:".length);
+      const run = chats.getRun(runId, owner);
+      if (run?.status !== "succeeded" || run.provider !== "media") return {};
+      const chat = chats.getChat(run.chat_id, owner);
+      if (!chat || chat.confidential) return {};
+      const message = chats.getAssistantMessage(runId, owner);
+      return message?.status === "completed" &&
+        message.chat_id === chat.id &&
+        message.content.includes("/api/v1/media/assets/" + id)
+        ? { source_chat_id: chat.id }
+        : {};
+    }
     return {
       items: service
-        .list(identityFor(request).owner_id)
+        .list(owner)
         .filter((job) => job.kind === "image" && job.status === "done" && job.asset)
-        .map(({ id, kind, status, created_at, asset }) => ({
-          id,
-          kind,
-          status,
-          error_code: null,
-          created_at,
-          asset: asset && {
-            mime: asset.mime,
-            extension: asset.extension,
-            bytes: asset.bytes,
-            ...(asset.width ? { width: asset.width } : {}),
-            ...(asset.height ? { height: asset.height } : {})
-          }
-        }))
+        .map(
+          ({
+            id,
+            kind,
+            status,
+            created_at,
+            asset,
+            gallery_title,
+            gallery_favorite,
+            gallery_version,
+            client_request_id
+          }) => ({
+            ...source(client_request_id, id),
+            gallery_title: gallery_title ?? "",
+            gallery_favorite: gallery_favorite ?? false,
+            gallery_version: gallery_version ?? 0,
+            id,
+            kind,
+            status,
+            error_code: null,
+            created_at,
+            asset: asset && {
+              mime: asset.mime,
+              extension: asset.extension,
+              bytes: asset.bytes,
+              ...(asset.width ? { width: asset.width } : {}),
+              ...(asset.height ? { height: asset.height } : {})
+            }
+          })
+        )
     };
   });
 
