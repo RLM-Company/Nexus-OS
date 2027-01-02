@@ -1520,7 +1520,8 @@ it.each([
   "experience declined",
   "experience link removed",
   "selected attachment",
-  "corrupt selected attachment"
+  "corrupt selected attachment",
+  "parallel corrupt selected attachment"
 ] as const)(
   "reassigns only a failed independent task to a permitted fallback: %s",
   async (scenario) => {
@@ -1528,6 +1529,7 @@ it.each([
     const includeExperience = testExperience && scenario !== "experience declined";
     const mentorLesson = "Verify currency before totaling";
     const learnedResult = "Adapted currency verification";
+    const parallelRestore = scenario === "parallel corrupt selected attachment";
     const testAttachment = scenario.includes("selected attachment");
     const attachmentContent = "Verified supplier exports 81279.";
     let sequence: number | undefined;
@@ -1775,13 +1777,36 @@ it.each([
         confirm: true,
         acknowledge_cost: true
       };
-      const dispatched = await app.inject({
-        method: "POST",
-        url: base + "/dispatch",
-        payload: common
-      });
-      expect(dispatched.statusCode).toBe(200);
-      const first = dispatched.json<{ work_id: string }>().work_id;
+      let first: string;
+      if (parallelRestore) {
+        f.policy.updateProfile({
+          projectId: f.project.id,
+          baseLevel: "A4",
+          overrides: [],
+          expectedVersion: f.policy.getProfile(f.project.id)!.version
+        });
+        f.dag.armOrganizationParallel(
+          f.project.id,
+          owner,
+          graph.id,
+          graph.version,
+          ["brief"],
+          1,
+          5,
+          plan,
+          org
+        );
+        f.dag.advance();
+        first = f.dag.get(graph.id, owner)!.nodes[0]!.attempts[0]!.work_id;
+      } else {
+        const dispatched = await app.inject({
+          method: "POST",
+          url: base + "/dispatch",
+          payload: common
+        });
+        expect(dispatched.statusCode).toBe(200);
+        first = dispatched.json<{ work_id: string }>().work_id;
+      }
       const replace = (payload: Record<string, unknown>) =>
         app.inject({ method: "POST", url: base + "/reassign", payload });
       const request = () => ({
@@ -1799,6 +1824,7 @@ it.each([
         return;
       }
       await f.coordinator.execute(first, owner);
+      if (parallelRestore) f.dag.advance();
       expect(f.store.get(first, owner)?.status).toBe("failed");
       const failed = f.dag.get(graph.id, owner)!;
       expect(failed.nodes[0]?.status).toBe("failed");
@@ -1926,23 +1952,69 @@ it.each([
           canvas: { nodes: [], viewport: { zoom: 1, x: 0, y: 0 }, edges: [] }
         });
       }
-      if (scenario === "corrupt selected attachment") {
+      if (scenario === "corrupt selected attachment" || parallelRestore) {
+        const resumePlan = () =>
+          f.dag.resumeOrganizationParallel(
+            f.project.id,
+            owner,
+            graph.id,
+            f.dag.get(graph.id, owner)!.version,
+            plan,
+            org
+          );
+        if (parallelRestore) resumePlan();
         if (!attachmentId) throw Error("Missing fixture attachment");
         f.db.sqlite
           .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
           .run("Corrupted bytes", attachmentId);
         await f.coordinator.execute(receipt.work_id, owner);
         expect(f.store.get(receipt.work_id, owner)).toMatchObject({
-          status: "failed",
+          status: "blocked",
           error_code: "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
         });
         expect(f.dag.get(graph.id, owner)?.nodes[0]?.blocked_reason).toBe(
           "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
         );
         expect(f.calls).toHaveLength(3);
-        return;
+        if (parallelRestore) {
+          f.dag.advance();
+          const blocked = f.dag.get(graph.id, owner)!;
+          expect(blocked.organization_parallel?.status).toBe("running");
+          f.dag.pauseOrganizationParallel(graph.id, owner, blocked.version);
+          resumePlan();
+          expect(f.store.pending()).toHaveLength(0);
+        }
+        const held = f.dag.get(graph.id, owner)!;
+        const resume = (extra: Record<string, unknown> = {}) =>
+          app.inject({
+            method: "POST",
+            url: base + "/resume-replacement",
+            payload: {
+              ...common,
+              expected_graph_version: held.version,
+              work_id: receipt.work_id,
+              ...extra
+            }
+          });
+        expect((await resume({ confirm: false })).statusCode).toBe(400);
+        expect((await resume({ work_id: first })).statusCode).toBe(409);
+        expect((await resume()).json()).toEqual({ error: "ORGANIZATION_ARTIFACT_UNAVAILABLE" });
+        expect(f.calls).toHaveLength(3);
+        expect(f.store.pending()).toHaveLength(0);
+        f.db.sqlite
+          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+          .run(attachmentContent, attachmentId);
+        const resumed = await resume();
+        expect(resumed.statusCode, resumed.body).toBe(200);
+        expect(resumed.json()).toMatchObject({ work_id: receipt.work_id, status: "queued" });
+        expect((await resume()).statusCode).toBe(409);
+        expect(f.calls).toHaveLength(3);
       }
       await f.coordinator.execute(receipt.work_id, owner);
+      if (parallelRestore) {
+        f.dag.advance();
+        expect(f.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("completed");
+      }
       const current = f.dag.get(graph.id, owner)!;
       expect(current.nodes[0]?.attempts).toHaveLength(2);
       expect(current.nodes[0]?.status).toBe(

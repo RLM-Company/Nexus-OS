@@ -344,6 +344,66 @@ for (const width of [1440, 390])
         expected_graph_version: 8,
         ...(width === 1440 ? { include_team_experience: true, inbox_sequences: [42] } : {})
       });
+      if (width === 1440) {
+        const last = graph.nodes[0]!.attempts.at(-1)!;
+        graph.nodes[0]!.status = "blocked";
+        graph.nodes[0]!.blocked_reason = "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE";
+        graph.organization_parallel.status = "running";
+        graph.version++;
+        let restored = false;
+        await page.route("**" + url + "/" + planId + "/resume-replacement", (route) => {
+          if (!restored)
+            return route.fulfill({
+              status: 409,
+              json: { error: "ORGANIZATION_ARTIFACT_UNAVAILABLE" }
+            });
+          receipts.push(route.request().postDataJSON());
+          graph.version++;
+          graph.nodes[0]!.status = "running";
+          graph.nodes[0]!.blocked_reason = "EXECUTOR_QUEUE";
+          return route.fulfill({
+            json: { graph_id: graph.id, work_id: last.work_id, status: "queued" }
+          });
+        });
+        await page.getByRole("button", { name: "Обновить графы", exact: true }).click();
+        await expect(
+          page.getByText("Запуск заблокирован. Выбранные сообщения или вложения недоступны.")
+        ).toBeVisible();
+        const advanced = page.getByText("Расширенное управление задачами и качеством", {
+          exact: true
+        });
+        await advanced.click();
+        await page
+          .getByRole("combobox", { name: "Операция", exact: true })
+          .selectOption("resume-replacement");
+        await page.getByRole("combobox", { name: "Узел графа" }).selectOption("check");
+        await expect(submit).toBeDisabled();
+        await confirm.check();
+        await submit.click();
+        const issue = page
+          .getByRole("alert")
+          .filter({ hasText: "Исходные вложения по-прежнему недоступны" });
+        await expect(issue).toBeVisible();
+        await issue.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: info.outputPath("restore-attachment.png"),
+          animations: "disabled"
+        });
+        await expect(submit).toBeDisabled();
+        restored = true;
+        await confirm.check();
+        await submit.click();
+        await expect(
+          page.getByText("Сервер подтвердил операцию. Work: " + last.work_id)
+        ).toBeVisible();
+        expect(receipts[3]).toMatchObject({
+          node_id: "check",
+          work_id: last.work_id,
+          expected_graph_version: 10,
+          confirm: true,
+          acknowledge_cost: true
+        });
+      }
       if (width === 390) {
         expect(receipts[2]).not.toHaveProperty("include_team_experience");
         expect(receipts[2]).not.toHaveProperty("inbox_sequences");

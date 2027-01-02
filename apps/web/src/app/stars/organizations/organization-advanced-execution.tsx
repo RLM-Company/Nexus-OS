@@ -32,6 +32,7 @@ const operations = [
   ["arm-coordination", "Разрешить автоматическое делегирование"],
   ["cancel-coordination", "Отозвать допуск делегирования"],
   ["reassign", "Замена исполнителя"],
+  ["resume-replacement", "Проверить вложения и продолжить"],
   ["review-result", "Независимая проверка результата"],
   ["quality-result", "Прочитать проверенный отчёт"],
   ["revise-result", "Исправление по проверенному отчёту"]
@@ -118,56 +119,62 @@ export function OrganizationAdvancedExecution({
       node?.depends_on.includes(m.author.node_id)
   );
   const allowed =
-    op === "communication"
-      ? freshNode && (selectedIds.length > 0 || inbox.length > 0)
-      : op === "wait"
-        ? freshNode && Boolean(request && requestOptions.includes(request))
-        : op === "cancel-wait"
-          ? Boolean(
-              node?.organization_wait &&
-              ["waiting", "paused"].includes(node.organization_wait.status)
-            )
-          : op === "delegate" || op === "creation"
-            ? freshNode && selectedIds.length > 0
-            : op === "apply-delegation"
-              ? node?.status === "completed" && Boolean(delegation && firstWork)
-              : op === "apply-task-creation"
-                ? node?.status === "completed" && Boolean(creation && firstWork)
-                : op === "arm-coordination"
-                  ? Boolean(firstWork && !["failed", "cancelled"].includes(node?.status ?? ""))
-                  : op === "cancel-coordination"
-                    ? Boolean(
-                        coordination &&
-                        !coordination.work_ids &&
-                        ["armed", "paused"].includes(coordination.status)
-                      )
-                    : op === "reassign"
+    op === "resume-replacement"
+      ? Boolean(
+          lastWork &&
+          node?.blocked_reason === "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE" &&
+          (!graph.organization_parallel || graph.organization_parallel.status === "running")
+        )
+      : op === "communication"
+        ? freshNode && (selectedIds.length > 0 || inbox.length > 0)
+        : op === "wait"
+          ? freshNode && Boolean(request && requestOptions.includes(request))
+          : op === "cancel-wait"
+            ? Boolean(
+                node?.organization_wait &&
+                ["waiting", "paused"].includes(node.organization_wait.status)
+              )
+            : op === "delegate" || op === "creation"
+              ? freshNode && selectedIds.length > 0
+              : op === "apply-delegation"
+                ? node?.status === "completed" && Boolean(delegation && firstWork)
+                : op === "apply-task-creation"
+                  ? node?.status === "completed" && Boolean(creation && firstWork)
+                  : op === "arm-coordination"
+                    ? Boolean(firstWork && !["failed", "cancelled"].includes(node?.status ?? ""))
+                    : op === "cancel-coordination"
                       ? Boolean(
-                          lastWork &&
-                          candidate &&
-                          candidates?.some((c) => c.assignment_id === candidate) &&
-                          reason.trim()
+                          coordination &&
+                          !coordination.work_ids &&
+                          ["armed", "paused"].includes(coordination.status)
                         )
-                      : op === "review-result"
-                        ? freshNode &&
-                          Boolean(
-                            sourceWork &&
-                            source?.status === "completed" &&
-                            node?.depends_on.includes(sourceId) &&
-                            selectedIds.length &&
+                      : op === "reassign"
+                        ? Boolean(
+                            lastWork &&
+                            candidate &&
+                            candidates?.some((c) => c.assignment_id === candidate) &&
                             reason.trim()
                           )
-                        : op === "quality-result"
-                          ? Boolean(node?.attempts[0]?.organization_quality)
-                          : freshNode &&
+                        : op === "review-result"
+                          ? freshNode &&
                             Boolean(
                               sourceWork &&
                               source?.status === "completed" &&
-                              report &&
-                              quality?.report?.verdict === "REVISE" &&
-                              quality.work_id === sourceWork &&
-                              quality.artifact_sha256 === report.sha256
-                            );
+                              node?.depends_on.includes(sourceId) &&
+                              selectedIds.length &&
+                              reason.trim()
+                            )
+                          : op === "quality-result"
+                            ? Boolean(node?.attempts[0]?.organization_quality)
+                            : freshNode &&
+                              Boolean(
+                                sourceWork &&
+                                source?.status === "completed" &&
+                                report &&
+                                quality?.report?.verdict === "REVISE" &&
+                                quality.work_id === sourceWork &&
+                                quality.artifact_sha256 === report.sha256
+                              );
   const reset = () => {
     setSelectedIds([]);
     setInbox([]);
@@ -296,6 +303,9 @@ export function OrganizationAdvancedExecution({
       case "cancel-coordination":
         body = stop;
         break;
+      case "resume-replacement":
+        body = { ...common, node_id: nodeId, work_id: lastWork };
+        break;
       case "reassign":
         body = {
           ...common,
@@ -361,6 +371,18 @@ export function OrganizationAdvancedExecution({
                 : "Выбранное сообщение недоступно этому исполнителю. Загрузите журнал и проверьте адресата."
             );
           }
+          return;
+        }
+        if (
+          op === "resume-replacement" &&
+          error instanceof MemberRequestError &&
+          error.status === 409 &&
+          error.code === "ORGANIZATION_ARTIFACT_UNAVAILABLE"
+        ) {
+          if (!signal.aborted)
+            setTransferIssue(
+              "Исходные вложения по-прежнему недоступны. После их восстановления подтвердите запуск заново."
+            );
           return;
         }
         throw error;
@@ -534,6 +556,15 @@ export function OrganizationAdvancedExecution({
               .map((a) => ({ id: a.id, label: a.title })),
             8
           )}
+        {op === "resume-replacement" && (
+          <>
+            <p className={styles.muted}>
+              Сервер сверит исходные вложения и вернёт поручение в очередь. Для приостановленного
+              параллельного плана сначала подтвердите его продолжение.
+            </p>
+            {transferIssue && <p role="alert">{transferIssue}</p>}
+          </>
+        )}
         {op === "reassign" && (
           <>
             {node && (

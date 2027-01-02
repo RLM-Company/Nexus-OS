@@ -2002,6 +2002,7 @@ export class WorkDagCoordinator {
         binding.organization_parallel?.policy_version !== grant.policy_version ||
         work.inflight_run_id ||
         (!this.works.organizationParallelCompleted(graph, id) &&
+          !(work.status === "blocked" && this.replacementMaterialsAwaitingRecovery(work)) &&
           !(
             work.status === "queued" &&
             work.stage === "plan" &&
@@ -2468,6 +2469,90 @@ export class WorkDagCoordinator {
     if (!this.works.organizationWorkAllowed(bound))
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     return this.manager.control(bound.id, owner, bound.version, "resume")!;
+  }
+
+  resumeOrganizationReplacement(
+    project: string,
+    owner: string,
+    graphId: string,
+    version: number,
+    nodeId: string,
+    workId: string,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ) {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    if (
+      !graph ||
+      !stage ||
+      graph.project_id !== project ||
+      stage.team_scope !== org.team_scope ||
+      stage.plan_id !== plan.id
+    )
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    const node = graph.nodes.find((item) => item.id === nodeId);
+    const attempt = node?.attempts.at(-1);
+    const work = this.works.get(workId, owner);
+    const binding = work?.dag_binding;
+    if (
+      graph.mode !== "active" ||
+      graph.archived_at ||
+      stage.plan_version !== plan.version ||
+      stage.organization_version !== org.version ||
+      plan.reports.length ||
+      this.works.dag.projectMode(project, owner) !== "active" ||
+      this.manager.schedulingBlock(project, owner) ||
+      !attempt ||
+      attempt.work_id !== workId ||
+      attempt.number !== 2 ||
+      !work ||
+      work.project_id !== project ||
+      !binding?.bound ||
+      binding.graph_id !== graphId ||
+      binding.node_id !== nodeId ||
+      !binding.organization_reassignment ||
+      !this.replacementMaterialsAwaitingRecovery(work) ||
+      this.manager.hasActiveExecution(work.id)
+    )
+      throw new WorkDagConflict("ORGANIZATION_REPLACEMENT_RECOVERY_INVALID");
+
+    let unavailable = false;
+    if (
+      !this.works.organizationWorkAllowed(work, () => {
+        unavailable = true;
+      })
+    )
+      throw new WorkDagConflict(
+        unavailable ? "ORGANIZATION_ARTIFACT_UNAVAILABLE" : "ORGANIZATION_DISPATCH_REVOKED"
+      );
+
+    // Older versions marked this pre-admission failure terminal. An untouched
+    // checkpoint with the same reason is also safe to put back in the queue.
+    const queued = this.works.save(
+      { ...work, status: "queued", error_code: null, pause_requested: false },
+      "Владелец подтвердил запуск после восстановления материалов"
+    );
+    this.reconcile(graph);
+    return queued;
+  }
+
+  private replacementMaterialsAwaitingRecovery(work: ReturnType<ManagerWorkStore["get"]>) {
+    return Boolean(
+      work?.dag_binding?.organization_reassignment &&
+      (work.status === "blocked" || work.status === "failed") &&
+      work.error_code === "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE" &&
+      work.stage === "plan" &&
+      !work.model_requests &&
+      !work.reserved_input_tokens &&
+      !work.reserved_output_tokens &&
+      !work.plan &&
+      !work.draft &&
+      !work.inflight_run_id &&
+      !work.confirmation_id
+    );
   }
 
   applyOrganizationDelegation(

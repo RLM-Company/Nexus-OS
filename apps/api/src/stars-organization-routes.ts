@@ -1067,6 +1067,70 @@ export function registerStarsOrganizationRoutes(
         );
       })
   );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string;
+      graph_id: string;
+      expected_graph_version: number;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      node_id: string;
+      work_id: string;
+      confirm: true;
+      acknowledge_cost: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/resume-replacement",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            expected_graph_version: Version,
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+            work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            confirm: Type.Literal(true),
+            acknowledge_cost: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const body = request.body;
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.planId,
+          body.expected_organization_version,
+          body.expected_plan_version,
+          (plan, org) => {
+            const work = dag.resumeOrganizationReplacement(
+              body.project_id,
+              identity.owner_id,
+              body.graph_id,
+              body.expected_graph_version,
+              body.node_id,
+              body.work_id,
+              plan,
+              org
+            );
+            return { graph_id: body.graph_id, work_id: work.id, status: work.status };
+          }
+        );
+      })
+  );
   app.get<{
     Params: { teamScope: string; planId: string };
     Querystring: {

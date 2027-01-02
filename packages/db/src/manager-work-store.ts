@@ -303,7 +303,7 @@ export class ManagerWorkStore {
       ) {
         this.persist({
           ...latest,
-          status: "failed",
+          status: inboxUnavailable ? "blocked" : "failed",
           error_code: inboxUnavailable
             ? "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
             : "ORGANIZATION_DISPATCH_REVOKED"
