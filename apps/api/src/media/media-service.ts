@@ -33,7 +33,12 @@ import {
   type MediaKind,
   type OwnerMediaBudget
 } from "./media-budget.js";
-import { MediaFileStore, type CreateMediaJobMetadata, type MediaJob } from "./media-store.js";
+import {
+  MediaFileStore,
+  type GalleryEdit,
+  type CreateMediaJobMetadata,
+  type MediaJob
+} from "./media-store.js";
 import {
   CHAT_ATTACHMENT_LIMITS,
   isValidChatAttachments,
@@ -508,6 +513,12 @@ export class MediaService {
     )
       throw new Error("MEDIA_UNAVAILABLE");
     if (!consent) throw new Error("CONSENT_REQUIRED");
+  }
+
+  editGallery(id: string, owner: string, edit: GalleryEdit) {
+    if (this.closed || !this.store || this.closedOwners.has(owner) || !this.ownerActive(owner))
+      throw Error("MEDIA_UNAVAILABLE");
+    return this.store.editGallery(id, owner, edit);
   }
 
   storageReady(): boolean {

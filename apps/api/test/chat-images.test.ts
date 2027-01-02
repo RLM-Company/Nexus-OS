@@ -1,3 +1,5 @@
+import Fastify from "fastify";
+import { registerMediaRoutes } from "../src/media/media-routes.js";
 import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,7 +69,9 @@ it("creates a real stored PNG, records canonical media usage and completes only 
     service,
     "owner",
     "Нарисуй гору",
-    new AbortController().signal
+    new AbortController().signal,
+    [],
+    accepted.run.id
   );
   expect(service.asset(id, "owner")).not.toBeNull();
   expect(service.asset(id, "other")).toBeNull();
@@ -77,6 +81,29 @@ it("creates a real stored PNG, records canonical media usage and completes only 
     `/api/v1/media/assets/${id}`
   );
   expect(chats.getRun(accepted.run.id, "owner")?.status).toBe("succeeded");
+  const app = Fastify();
+  registerMediaRoutes(
+    app,
+    service,
+    () => ({ owner_id: "owner", actor_id: "owner", actor_kind: "owner" }) as never,
+    chats
+  );
+  try {
+    const response = await app.inject("/api/v1/media/gallery");
+    expect(response.json()).toMatchObject({
+      items: [{ id, source_chat_id: accepted.run.chat_id }]
+    });
+    expect(response.body).not.toContain(accepted.run.id);
+    db.sqlite
+      .prepare("UPDATE general_chats SET confidential=1 WHERE id=?")
+      .run(accepted.run.chat_id);
+    const hidden = await app.inject("/api/v1/media/gallery");
+    expect(hidden.statusCode).toBe(200);
+    expect(hidden.body).not.toContain(accepted.run.chat_id);
+    expect(hidden.body).not.toContain("source_chat_id");
+  } finally {
+    await app.close();
+  }
   expect(chats.getModelUsageForRun(accepted.run.id, "owner")).toEqual([]);
   expect(account.summary("owner").total_counted_tokens).toBe(274);
   expect(account.usage("owner").rows).toEqual([

@@ -13,6 +13,7 @@ import {
 } from "./game-error-diagnostic";
 import styles from "../sites/sites.module.css";
 import { v2SceneDescriptor } from "./game-project-v2-edits";
+import { createGodotWorldArchive } from "./godot-world-export";
 import { GameWorldView } from "./game-world-view";
 import { ThreeGameView } from "./three-game-view";
 
@@ -194,10 +195,37 @@ export function GameSourcePreview({
         >
           Скачать проект ZIP
         </button>
+        {world && (
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                const archive = createGodotWorldArchive(content);
+                const url = URL.createObjectURL(
+                  new Blob([new Uint8Array(archive)], { type: "application/zip" })
+                );
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "kosmora-world-godot.zip";
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 30000);
+                setError("");
+              } catch (reason) {
+                setError(
+                  reason instanceof Error && reason.message === "GODOT_WORLD_ROUTE_UNCONFIRMED"
+                    ? "Не удалось подтвердить путь до цели. Проверьте проходы между препятствиями."
+                    : "Не удалось экспортировать мир Godot. Проверьте данные сцены."
+                );
+              }
+            }}
+          >
+            Скачать мир Godot 4
+          </button>
+        )}
       </div>
       <p className={styles.caption}>
         {world
-          ? "Игровой мир: WASD, цель и коллизии. ZIP содержит резервную автономную 2D-карту мира."
+          ? "Управление WASD и стрелками. ZIP проекта включает карту 2D. В Godot 4 экспортируются уровень, цвета и скорость. Скрипты браузера и отдельные модели остаются в Games."
           : objScene
             ? viewMode === "webgl"
               ? "Редактируемая 3D-сцена на three.js: модель, поворот, масштаб, камера и свет берутся из проекта. game.js в этом режиме не выполняется."

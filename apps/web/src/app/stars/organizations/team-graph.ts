@@ -297,10 +297,40 @@ export function retireAgent(
       a.participant_id !== id &&
       removedIds.has(a.manager_assignment_id ?? "")
   );
-  const replacement = input.assignments.find(
-    (a) => a.participant_id === replacementId && a.status !== "retired" && a.participant_id !== id
+  const candidate = input.participants.find(
+    (p) =>
+      p.id === replacementId &&
+      p.kind === "agent" &&
+      !p.archived &&
+      (p.status ?? "active") === "active"
   );
-  if (children.length && !replacement) throw Error("Выберите замену для подчинённых агентов.");
+  const replacement =
+    children.length && candidate
+      ? input.assignments.find(
+          (a) =>
+            a.participant_id === candidate.id &&
+            (a.status ?? "active") === "active" &&
+            a.participant_id !== id &&
+            a.department_id === children[0]!.department_id
+        )
+      : undefined;
+  if (children.length && !replacement)
+    throw Error("Выберите действующую замену в подразделении подчинённых.");
+  // A direct successor inherits the vacated reporting line. An existing
+  // supervisor keeps their own chain, including any tighter autonomy ceiling.
+  const vacated = removed.find((r) => r.id === replacement?.manager_assignment_id);
+  if (replacement && !vacated) {
+    let cursor = replacement.manager_assignment_id;
+    const visited = new Set<string>();
+    while (cursor) {
+      if (visited.has(cursor) || removedIds.has(cursor))
+        throw Error(
+          "Нельзя передать команду косвенному подчинённому. Сначала измените подчинение."
+        );
+      visited.add(cursor);
+      cursor = input.assignments.find((a) => a.id === cursor)?.manager_assignment_id ?? null;
+    }
+  }
   // Cross-department reparenting cannot silently change an assignment's data scope.
   if (replacement && children.some((a) => a.department_id !== replacement.department_id))
     throw Error(
@@ -317,8 +347,10 @@ export function retireAgent(
         : replacement && a.id === replacement.id
           ? {
               ...a,
-              role: removed.some((r) => r.role === "chief") ? "chief" : "manager",
-              manager_assignment_id: null
+              role: vacated?.role === "chief" || a.role === "chief" ? "chief" : "manager",
+              manager_assignment_id: vacated
+                ? vacated.manager_assignment_id
+                : a.manager_assignment_id
             }
           : children.some((c) => c.id === a.id)
             ? { ...a, manager_assignment_id: replacement!.id }

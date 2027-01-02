@@ -66,6 +66,8 @@ import { buildWorkResultsArchive } from "./work-results-archive.js";
 
 // One process, one Manager executor. DAG transitions are synchronous CAS writes;
 // nodes use the existing policy-checked, bounded file-producing Manager pipeline.
+const replaceableFailures = ["CRITIC_REJECTED", "INVALID_MODEL_OUTPUT", "INVALID_ARTIFACT_CONTENT"];
+
 export function isStarsWorkDag(graph: Pick<WorkDag, "client_request_id">): boolean {
   return (
     /^stars:[a-f0-9]{64}$/.test(graph.client_request_id) ||
@@ -1940,12 +1942,119 @@ export class WorkDagCoordinator {
     );
   }
 
-  stopOrganizationParallel(graphId: string, owner: string, version: number): WorkDag {
+  resumeOrganizationParallel(
+    project: string,
+    owner: string,
+    graphId: string,
+    version: number,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ): WorkDag {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    const grant = graph?.organization_parallel;
+    if (
+      !graph ||
+      !stage ||
+      !grant ||
+      graph.project_id !== project ||
+      stage.team_scope !== org.team_scope ||
+      stage.plan_id !== plan.id
+    )
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    if (
+      grant.status !== "paused" ||
+      !["RESTART_REQUIRES_RESUME", "OWNER_PAUSED", "PARALLEL_TASK_FAILED"].includes(
+        grant.reason ?? ""
+      ) ||
+      !(Date.parse(grant.expires_at) > Date.now()) ||
+      graph.mode !== "active" ||
+      graph.archived_at ||
+      this.works.dag.projectMode(project, owner) !== "active" ||
+      stage.organization_version !== org.version ||
+      stage.plan_version !== plan.version ||
+      plan.reports.length ||
+      this.manager.organizationCoordinationPolicyVersion(project, owner) !== grant.policy_version
+    )
+      throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+    for (const id of grant.node_ids) {
+      const node = graph.nodes.find((n) => n.id === id);
+      if (
+        !node ||
+        node.status === "cancelled" ||
+        node.attempts.length > 2 ||
+        (node.attempts.length === 2 && !node.attempts[1]?.organization_reassignment)
+      )
+        throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+      const attempt = node.attempts.at(-1);
+      if (!attempt) continue;
+      const work = this.works.get(attempt.work_id, owner);
+      const binding = work?.dag_binding;
+      if (
+        !work ||
+        work.project_id !== project ||
+        !binding?.bound ||
+        binding.graph_id !== graph.id ||
+        binding.node_id !== id ||
+        binding.attempt !== attempt.number ||
+        binding.organization_parallel?.policy_version !== grant.policy_version ||
+        work.inflight_run_id ||
+        (!this.works.organizationParallelCompleted(graph, id) &&
+          !(work.status === "blocked" && this.replacementMaterialsAwaitingRecovery(work)) &&
+          !(
+            work.status === "queued" &&
+            work.stage === "plan" &&
+            work.model_requests === 0 &&
+            !work.plan &&
+            !work.draft &&
+            !work.error_code
+          ))
+      )
+        throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+      this.works.organizationParallelEvidence(graph, id);
+    }
+    grant.status = "running";
+    delete grant.reason;
+    return this.works.dag.save(
+      graph,
+      "Владелец подтвердил продолжение параллельного исполнения",
+      false,
+      false,
+      false,
+      false,
+      true
+    );
+  }
+
+  pauseOrganizationParallel(graphId: string, owner: string, version: number): WorkDag {
+    this.works.assertWritable(owner);
     const graph = this.works.dag.get(graphId, owner);
     if (!graph?.organization_stage || !graph.organization_parallel)
       throw new WorkDagConflict("DAG_NOT_FOUND");
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
     if (graph.organization_parallel.status !== "running")
+      throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+    graph.organization_parallel.status = "paused";
+    graph.organization_parallel.reason = "OWNER_PAUSED";
+    return this.works.dag.save(
+      graph,
+      "Владелец приостановил запуск следующих задач",
+      false,
+      false,
+      false,
+      false,
+      true
+    );
+  }
+
+  stopOrganizationParallel(graphId: string, owner: string, version: number): WorkDag {
+    const graph = this.works.dag.get(graphId, owner);
+    if (!graph?.organization_stage || !graph.organization_parallel)
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    if (!["running", "paused"].includes(graph.organization_parallel.status))
       throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
     graph.organization_parallel.status = "stopped";
     graph.organization_parallel.reason = "OWNER_STOPPED";
@@ -1980,20 +2089,40 @@ export class WorkDagCoordinator {
     };
     try {
       const nodes = record.nodes.filter((n) => grant.node_ids.includes(n.id));
-      if (nodes.every((n) => this.works.organizationSourceCompleted(record, n.id))) {
+      if (nodes.every((n) => this.works.organizationParallelCompleted(record, n.id))) {
         stop("completed", "ALL_TASKS_COMPLETED");
         return;
       }
-      if (
-        nodes.some(
-          (n) =>
-            n.attempts.length &&
-            ["failed", "cancelled"].includes(
-              this.works.get(n.attempts[0]!.work_id, record.owner_id)?.status ?? "failed"
-            )
-        )
-      ) {
-        stop("stopped", "PARALLEL_TASK_FAILED");
+      const failed = nodes
+        .filter((n) => n.attempts.length)
+        .map((node) => ({
+          node,
+          work: this.works.get(node.attempts.at(-1)!.work_id, record.owner_id)
+        }))
+        .filter(({ work }) => !work || work.status === "failed" || work.status === "cancelled");
+      if (failed.length) {
+        // Only a definitive rejection on a first independent step is eligible.
+        // Never retry on its own or discard a sibling that is still finishing.
+        const recoverable =
+          Date.parse(grant.expires_at) > Date.now() &&
+          this.works.withOrganizationPlan(
+            record,
+            (plan, org) =>
+              !plan.manager_origin &&
+              !plan.meeting_turn_origin &&
+              !plan.initiative_origin &&
+              !plan.reports.length &&
+              failed.every(
+                ({ node, work }) =>
+                  node.attempts.length === 1 &&
+                  !node.depends_on.length &&
+                  work?.status === "failed" &&
+                  !work.inflight_run_id &&
+                  replaceableFailures.includes(work.error_code ?? "") &&
+                  organizationReassignmentCandidates(org, record, node.id).length > 0
+              )
+          );
+        stop(recoverable ? "paused" : "stopped", "PARALLEL_TASK_FAILED");
         return;
       }
       if (Date.parse(grant.expires_at) <= Date.now()) {
@@ -2019,7 +2148,7 @@ export class WorkDagCoordinator {
           .filter(
             (n) =>
               !n.attempts.length &&
-              n.depends_on.every((id) => this.works.organizationSourceCompleted(record, id))
+              n.depends_on.every((id) => this.works.organizationParallelCompleted(record, id))
           )
           .map((node) => node.id);
         const wave = selectOrganizationParallelWave(
@@ -2059,6 +2188,97 @@ export class WorkDagCoordinator {
     }
   }
 
+  private replacementSource(
+    graph: WorkDag,
+    plan: OrganizationTaskPlan,
+    nodeId: string,
+    previousWorkId: string
+  ) {
+    const { owner_id: owner, project_id: project } = graph;
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const prior = this.works.get(previousWorkId, owner);
+    const binding = prior?.dag_binding;
+    const grant = graph.organization_parallel;
+    const untouched =
+      grant?.status === "paused" &&
+      ["OWNER_PAUSED", "RESTART_REQUIRES_RESUME", "PARALLEL_TASK_FAILED"].includes(
+        grant.reason ?? ""
+      ) &&
+      prior?.status === "queued" &&
+      prior.stage === "plan" &&
+      prior.model_requests === 0 &&
+      !prior.reserved_input_tokens &&
+      !prior.reserved_output_tokens &&
+      !prior.plan &&
+      !prior.draft &&
+      !prior.error_code;
+    const failed =
+      prior?.status === "failed" &&
+      (replaceableFailures.includes(prior.error_code ?? "") ||
+        (Boolean(grant) && prior.error_code === "REPLACED_BEFORE_START"));
+    if (
+      (grant &&
+        (grant.status !== "paused" ||
+          !["PARALLEL_TASK_FAILED", "OWNER_PAUSED", "RESTART_REQUIRES_RESUME"].includes(
+            grant.reason ?? ""
+          ) ||
+          !grant.node_ids.includes(nodeId) ||
+          !binding?.organization_parallel ||
+          binding.organization_parallel.policy_version !== grant.policy_version ||
+          this.manager.organizationCoordinationPolicyVersion(project, owner) !==
+            grant.policy_version ||
+          !(Date.parse(grant.expires_at) > Date.now()) ||
+          plan.manager_origin ||
+          plan.initiative_origin ||
+          plan.meeting_turn_origin)) ||
+      !node ||
+      !prior ||
+      !binding?.organization_dispatch ||
+      binding.organization_meeting_turn ||
+      binding.organization_initiative?.manager_review ||
+      !binding.bound ||
+      binding.graph_id !== graph.id ||
+      binding.node_id !== nodeId ||
+      binding.attempt !== 1 ||
+      node.attempts[0]?.work_id !== prior.id ||
+      prior.project_id !== project ||
+      (!failed && !untouched) ||
+      prior.inflight_run_id ||
+      this.manager.hasActiveExecution(prior.id) ||
+      node.depends_on.length ||
+      node.organization_wait ||
+      binding.organization_management ||
+      binding.organization_communication?.inbox_sequences.length ||
+      binding.organization_communication?.recipient_assignment_ids.length ||
+      this.works.runtime.artifacts(project, owner, prior.id).some((a) => a.published)
+    )
+      return null;
+    return { node, prior, grant, untouched };
+  }
+
+  replacementCandidates(
+    graph: WorkDag,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization,
+    nodeId: string
+  ) {
+    const node = graph.nodes.find((item) => item.id === nodeId);
+    if (
+      !node ||
+      node.attempts.length !== 1 ||
+      graph.mode !== "active" ||
+      graph.archived_at ||
+      plan.reports.length ||
+      graph.organization_stage?.plan_version !== plan.version ||
+      !this.replacementSource(graph, plan, nodeId, node.attempts[0]!.work_id)
+    )
+      return [];
+    const candidates = organizationReassignmentCandidates(org, graph, nodeId);
+    if (!graph.organization_parallel) return candidates;
+    const slots = this.works.organizationActiveSlots(graph.owner_id, org);
+    return candidates.filter((candidate) => !slots.get(candidate.participant_id));
+  }
+
   reassignOrganizationNode(
     project: string,
     owner: string,
@@ -2069,10 +2289,12 @@ export class WorkDagCoordinator {
     replacementAssignmentId: string,
     reason: string,
     plan: OrganizationTaskPlan,
-    org: StarsOrganization
+    org: StarsOrganization,
+    includeTeamExperience = false,
+    inboxSequences: number[] = []
   ) {
     this.works.assertWritable(owner);
-    const graph = this.works.dag.get(graphId, owner);
+    let graph = this.works.dag.get(graphId, owner);
     const stage = graph?.organization_stage;
     if (
       !graph ||
@@ -2092,42 +2314,15 @@ export class WorkDagCoordinator {
       this.manager.schedulingBlock(project, owner)
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
-    const node = graph.nodes.find((n) => n.id === nodeId);
-    const prior = this.works.get(previousWorkId, owner);
-    const binding = prior?.dag_binding;
+    const source = this.replacementSource(graph, plan, nodeId, previousWorkId);
     const candidate = organizationReassignmentCandidates(org, graph, nodeId).find(
       (a) => a.assignment_id === replacementAssignmentId
     );
-    if (
-      graph.organization_parallel ||
-      !node ||
-      !prior ||
-      !binding?.organization_dispatch ||
-      binding.organization_meeting_turn ||
-      binding.organization_initiative?.manager_review ||
-      !binding.bound ||
-      binding.graph_id !== graph.id ||
-      binding.node_id !== nodeId ||
-      binding.attempt !== 1 ||
-      node.attempts[0]?.work_id !== prior.id ||
-      prior.project_id !== project ||
-      prior.status !== "failed" ||
-      prior.inflight_run_id ||
-      this.manager.hasActiveExecution(prior.id) ||
-      !["CRITIC_REJECTED", "INVALID_MODEL_OUTPUT", "INVALID_ARTIFACT_CONTENT"].includes(
-        prior.error_code ?? ""
-      ) ||
-      node.depends_on.length ||
-      node.organization_wait ||
-      binding.organization_management ||
-      binding.organization_communication?.inbox_sequences.length ||
-      binding.organization_communication?.recipient_assignment_ids.length ||
-      this.works.runtime.artifacts(project, owner, prior.id).some((a) => a.published) ||
-      !candidate ||
-      !reason.trim() ||
-      reason.length > 2000
-    )
+    if (!source || !candidate || !reason.trim() || reason.length > 2000)
       throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_INVALID");
+    const { prior, grant, untouched } = source;
+    let { node } = source;
+    const sequences = [...inboxSequences].sort((a, b) => a - b);
     const reassignment = {
       previous_work_id: prior.id,
       assignment_id: candidate.assignment_id,
@@ -2139,6 +2334,11 @@ export class WorkDagCoordinator {
       const replacement = this.works.get(node.attempts[1]!.work_id, owner);
       if (
         !replacement ||
+        JSON.stringify(
+          replacement.dag_binding?.organization_communication?.inbox_sequences ?? []
+        ) !== JSON.stringify(sequences) ||
+        (replacement.dag_binding?.organization_communication?.experience === "network") !==
+          includeTeamExperience ||
         JSON.stringify(replacement.dag_binding?.organization_reassignment) !==
           JSON.stringify(reassignment)
       )
@@ -2147,13 +2347,34 @@ export class WorkDagCoordinator {
     }
     if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
     if (
+      (grant &&
+        (this.works.organizationActiveSlots(owner, org).get(candidate.participant_id) ?? 0) > 0) ||
       node.attempts.length !== 1 ||
-      node.status !== "failed" ||
+      (!untouched && node.status !== "failed") ||
       graph.nodes.some(
         (n) => n.id !== node.id && n.depends_on.includes(node.id) && n.attempts.length
       )
     )
       throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_INVALID");
+    const inbox = this.works.organizationInbox(
+      owner,
+      org,
+      candidate.assignment_id,
+      candidate.participant_id,
+      sequences
+    );
+    const evidence = this.works.organizationInboxArtifacts(owner, project, inbox);
+    const senders = starsSenders(org, owner, candidate.assignment_id);
+    if (untouched) {
+      // The route holds the organization transaction and the paused queue
+      // fences admission. Record the superseded job before binding its successor.
+      this.works.save(
+        { ...prior, status: "failed", error_code: "REPLACED_BEFORE_START" },
+        "Владелец передал поручение до начала выполнения"
+      );
+      graph = this.reconcile(graph);
+      node = graph.nodes.find((item) => item.id === nodeId)!;
+    }
     const position = org.configuration.assignments.find((a) => a.id === candidate.assignment_id)!;
     const participant = org.configuration.participants.find(
       (p) => p.id === candidate.participant_id
@@ -2182,7 +2403,19 @@ export class WorkDagCoordinator {
         task_only: true,
         organization_dispatch: true,
         organization_reassignment: reassignment,
-        organization_communication: { recipient_assignment_ids: [], inbox_sequences: [] }
+        ...(grant
+          ? {
+              organization_parallel: {
+                policy_version: grant.policy_version,
+                dependency_artifact_ids: []
+              }
+            }
+          : {}),
+        organization_communication: {
+          recipient_assignment_ids: [],
+          inbox_sequences: sequences,
+          ...(includeTeamExperience ? { experience: "network" as const } : {})
+        }
       }
     );
     if (!child) throw new WorkDagConflict("PROJECT_NOT_FOUND");
@@ -2196,7 +2429,16 @@ export class WorkDagCoordinator {
           communication_policy:
             "Use this agent's profile.communication for tone, verbosity, address and emoji only; task format, evidence and existing execution rules take precedence. Never inherit another participant's style or permissions.",
           position_instructions: position.instructions ?? "",
-          reassignment: { reason, previous_error: prior.error_code }
+          reassignment: { reason, previous_error: prior.error_code },
+          ...(sequences.length
+            ? {
+                communication: {
+                  inbox: inbox.map(senders.message),
+                  verified_artifacts: evidence,
+                  permitted_recipients: []
+                }
+              }
+            : {})
         }),
         attachments: []
       }
@@ -2227,6 +2469,90 @@ export class WorkDagCoordinator {
     if (!this.works.organizationWorkAllowed(bound))
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
     return this.manager.control(bound.id, owner, bound.version, "resume")!;
+  }
+
+  resumeOrganizationReplacement(
+    project: string,
+    owner: string,
+    graphId: string,
+    version: number,
+    nodeId: string,
+    workId: string,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization
+  ) {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    const stage = graph?.organization_stage;
+    if (
+      !graph ||
+      !stage ||
+      graph.project_id !== project ||
+      stage.team_scope !== org.team_scope ||
+      stage.plan_id !== plan.id
+    )
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    const node = graph.nodes.find((item) => item.id === nodeId);
+    const attempt = node?.attempts.at(-1);
+    const work = this.works.get(workId, owner);
+    const binding = work?.dag_binding;
+    if (
+      graph.mode !== "active" ||
+      graph.archived_at ||
+      stage.plan_version !== plan.version ||
+      stage.organization_version !== org.version ||
+      plan.reports.length ||
+      this.works.dag.projectMode(project, owner) !== "active" ||
+      this.manager.schedulingBlock(project, owner) ||
+      !attempt ||
+      attempt.work_id !== workId ||
+      attempt.number !== 2 ||
+      !work ||
+      work.project_id !== project ||
+      !binding?.bound ||
+      binding.graph_id !== graphId ||
+      binding.node_id !== nodeId ||
+      !binding.organization_reassignment ||
+      !this.replacementMaterialsAwaitingRecovery(work) ||
+      this.manager.hasActiveExecution(work.id)
+    )
+      throw new WorkDagConflict("ORGANIZATION_REPLACEMENT_RECOVERY_INVALID");
+
+    let unavailable = false;
+    if (
+      !this.works.organizationWorkAllowed(work, () => {
+        unavailable = true;
+      })
+    )
+      throw new WorkDagConflict(
+        unavailable ? "ORGANIZATION_ARTIFACT_UNAVAILABLE" : "ORGANIZATION_DISPATCH_REVOKED"
+      );
+
+    // Older versions marked this pre-admission failure terminal. An untouched
+    // checkpoint with the same reason is also safe to put back in the queue.
+    const queued = this.works.save(
+      { ...work, status: "queued", error_code: null, pause_requested: false },
+      "Владелец подтвердил запуск после восстановления материалов"
+    );
+    this.reconcile(graph);
+    return queued;
+  }
+
+  private replacementMaterialsAwaitingRecovery(work: ReturnType<ManagerWorkStore["get"]>) {
+    return Boolean(
+      work?.dag_binding?.organization_reassignment &&
+      (work.status === "blocked" || work.status === "failed") &&
+      work.error_code === "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE" &&
+      work.stage === "plan" &&
+      !work.model_requests &&
+      !work.reserved_input_tokens &&
+      !work.reserved_output_tokens &&
+      !work.plan &&
+      !work.draft &&
+      !work.inflight_run_id &&
+      !work.confirmation_id
+    );
   }
 
   applyOrganizationDelegation(
@@ -3662,6 +3988,17 @@ export class WorkDagCoordinator {
     if (input.action === "retry") {
       if (node.status !== "failed" || (!repair && input.acknowledge_cost !== true))
         throw new WorkDagConflict("EXPLICIT_RETRY_REQUIRED");
+      if (isStarsWorkDag(graph)) {
+        const previous = node.attempts.at(-1);
+        const child = previous && this.works.get(previous.work_id, owner);
+        // An invalid result may leave the in-flight marker on the failed
+        // checkpoint. A receipt for that exact run establishes its outcome.
+        const unsettled =
+          child?.inflight_run_id &&
+          !child.result_sources?.some((source) => source.run_id === child.inflight_run_id);
+        if (!child || unsettled || child.error_code === "RECOVERY_REQUIRED")
+          throw new WorkDagConflict("RECOVERY_REQUIRED");
+      }
       if (node.attempts.length >= 10) throw new WorkDagConflict("STEP_ATTEMPT_LIMIT");
     } else if (node.status !== "pending" || node.attempts.length)
       throw new WorkDagConflict("STEP_NOT_READY");

@@ -128,3 +128,28 @@ export type OrganizationTaskPlanPage = {
   items: OrganizationTaskPlanView[];
   next_cursor: string | null;
 };
+
+export const OrganizationHandoverSchema = Type.Object(
+  {
+    assignment_id: Id,
+    confirm: Type.Literal(true),
+    tasks: Type.Array(
+      Type.Object(
+        {
+          plan_id: Id,
+          plan_version: Version,
+          node_id: OrganizationTaskTransferSchema.properties.node_id
+        },
+        { additionalProperties: false }
+      ),
+      { minItems: 1, maxItems: 500 }
+    )
+  },
+  { additionalProperties: false }
+);
+export type OrganizationHandover = Static<typeof OrganizationHandoverSchema>;
+export type OrganizationOpenTask = OrganizationHandover["tasks"][number] & {
+  participant_id: string;
+  title: string;
+  plan_title: string;
+};

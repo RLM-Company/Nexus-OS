@@ -170,6 +170,34 @@ describe("versioned personal Skills in ordinary chat", () => {
     expect((await learn(randomUUID(), true)).json()).toEqual({ status: "ineligible" });
     expect(requests).toHaveLength(2);
   });
+  it("reuses learned structure for a different task in a fresh chat without carrying examples or tools", async () => {
+    const example =
+      "1. Клиент Арктур предлагает поставку в мае.\n2. Клиент Вега предлагает поставку в июне.";
+    const first = await fixture("Сравни поставщиков по срокам", example);
+    const second = await fixture("Сравни поставщиков по условиям", example, first.chat.id);
+    const saved = await learn(second.run.id, false);
+    expect(saved.json()).toMatchObject({ status: "created" });
+    const id = saved.json<{ skill: { id: string } }>().skill.id;
+    const chat = seed();
+    expect(chat).not.toBe(first.chat.id);
+    expect((await write(chat, [{ skill_id: id, version: 1 }])).statusCode).toBe(200);
+    const task = "Сравни маршруты к маяку";
+    const fresh = store.createMessage(chat, task, randomUUID())!;
+    expect((await run(fresh.run.id)).body).toContain("event: run.completed");
+    const request = requests.at(-1)!;
+    const input = request.messages.findLast((message) => message.role === "user")?.content;
+    expect(input).toContain(task);
+    expect(input).toContain("нумерованными");
+    expect(JSON.stringify(request.messages)).not.toMatch(/Арктур|Вега|поставщиков/u);
+    expect(request).not.toHaveProperty("tools");
+    expect((await write(chat, [], 1)).statusCode).toBe(200);
+    const followup = store.createMessage(chat, "Сравни два причала", randomUUID())!;
+    expect((await run(followup.run.id)).body).toContain("event: run.completed");
+    expect(requests.at(-1)?.messages.findLast((message) => message.role === "user")?.content).toBe(
+      "Сравни два причала"
+    );
+    expect(requests).toHaveLength(4);
+  });
   it("shows two actual completions locally, disables the skill and imports text alone", async () => {
     const answer =
       "1. Вариант Север 9876 представлен первым по критериям.\n2. Вариант Юг 3456 указан вторым по срокам.";

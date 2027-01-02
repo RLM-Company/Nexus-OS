@@ -1,3 +1,4 @@
+import { prepareMirage } from "./mirage.js";
 import type { ModelRequest } from "@cosmora/contracts";
 import type { ServerConfig } from "@cosmora/config";
 import {
@@ -117,8 +118,11 @@ export function adaptProjectReasoningRequest(
   account: AccountStore | undefined,
   gateway: Gateway
 ): ModelRequest {
-  if (!subject || !account) return request;
+  if (!account) return request;
   const execution = account.getExecution(owner);
+  if (execution.model_profile === "mirage")
+    return prepareMirage(request, account.mirageRoute(owner), gateway);
+  if (!subject) return request;
   return adaptReasoningRequest(request, {
     subject,
     profile: execution.model_profile,

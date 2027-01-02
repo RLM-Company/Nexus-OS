@@ -4,21 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { OrganizationTaskPlanView, StarsOrganization, WorkDag } from "@cosmora/contracts";
 import { MemberRequestError, membershipRequest } from "./organization-members";
+import { statuses } from "./organization-task-status";
 import styles from "./organization.module.css";
 import { OrganizationAdvancedExecution } from "./organization-advanced-execution";
 import { useProposalInbox } from "../../custom-integrations/[projectId]/proposal-inbox";
 
 type ProjectChoice = { id: string; title: string };
 const enc = encodeURIComponent;
-const statuses: Record<WorkDag["nodes"][number]["status"], string> = {
-  pending: "Ожидает",
-  blocked: "Заблокирована",
-  running: "В работе",
-  completed: "Завершена",
-  failed: "Ошибка",
-  cancelled: "Отменена"
-};
-
 export function OrganizationExecution({
   organization,
   plan,
@@ -44,6 +36,14 @@ export function OrganizationExecution({
   const life = useRef<AbortController | null>(null);
   const lock = useRef(false);
   const current = graphs.find((g) => g.id === graphId);
+  const batch = current?.organization_parallel;
+  const resumable =
+    batch?.status === "paused" &&
+    (batch.reason === "RESTART_REQUIRES_RESUME" ||
+      batch.reason === "OWNER_PAUSED" ||
+      batch.reason === "PARALLEL_TASK_FAILED");
+  const failed =
+    resumable && current?.nodes.some((n) => batch.node_ids.includes(n.id) && n.status === "failed");
   const proposalCards = useProposalInbox(
     current?.project_id,
     "stars",
@@ -124,10 +124,18 @@ export function OrganizationExecution({
       if (!signal.aborted) setReceipt("Граф подготовлен. Модель не запущена.");
     }, true);
   };
-  const act = (kind: "dispatch" | "parallel" | "stop") => {
-    if (!current || disabled || stale || (kind !== "stop" && !cost)) return;
+  const act = (kind: "dispatch" | "parallel" | "stop" | "resume" | "pause") => {
+    if (!current || disabled || stale || (kind !== "stop" && kind !== "pause" && !cost)) return;
     if (kind === "dispatch" && nodeIds.length !== 1) return;
     if (kind === "parallel" && (!sharing || !nodeIds.length || nodeIds.length > 16)) return;
+    if (
+      kind === "resume" &&
+      (!sharing || !resumable || !(Date.parse(batch.expires_at) > Date.now()))
+    ) {
+      setIssue("Продолжение недоступно. Проверьте срок разрешения и обновите графы.");
+      resetConfirmations();
+      return;
+    }
     const captured = current;
     const common = {
       project_id: project,
@@ -146,12 +154,13 @@ export function OrganizationExecution({
         signal
       );
       if (!valid(fresh, project) || fresh.version !== captured.version) throw Error("STALE_GRAPH");
-      const suffix =
-        kind === "dispatch"
-          ? "/dispatch"
-          : kind === "parallel"
-            ? "/run-parallel"
-            : "/stop-parallel";
+      const suffix = {
+        dispatch: "/dispatch",
+        parallel: "/run-parallel",
+        stop: "/stop-parallel",
+        resume: "/resume-parallel",
+        pause: "/pause-parallel"
+      }[kind];
       const body =
         kind === "dispatch"
           ? { ...common, node_id: nodeIds[0] }
@@ -163,7 +172,9 @@ export function OrganizationExecution({
                 wait_minutes: minutes,
                 acknowledge_dependency_sharing: true
               }
-            : { graph_id: captured.id, expected_graph_version: captured.version };
+            : kind === "resume"
+              ? { ...common, acknowledge_dependency_sharing: true }
+              : { graph_id: captured.id, expected_graph_version: captured.version };
       const result = await membershipRequest<{
         graph_id: string;
         work_id?: string;
@@ -173,11 +184,14 @@ export function OrganizationExecution({
       await loadGraphs(signal, project, captured.id);
       if (!signal.aborted)
         setReceipt(
-          kind === "dispatch"
-            ? "Сервер принял Work: " + (result.work_id ?? "") + " · " + (result.status ?? "")
-            : kind === "parallel"
-              ? "Сервер зарегистрировал параллельный допуск."
-              : "Сервер подтвердил остановку допуска."
+          {
+            dispatch:
+              "Сервер принял Work: " + (result.work_id ?? "") + " · " + (result.status ?? ""),
+            parallel: "Сервер зарегистрировал параллельный допуск.",
+            resume: "Сервер подтвердил продолжение плана.",
+            pause: "Очередь приостановлена. Начатые задачи могут завершиться.",
+            stop: "Сервер подтвердил остановку допуска."
+          }[kind]
         );
     }, true);
   };
@@ -278,7 +292,13 @@ export function OrganizationExecution({
         {current && (
           <>
             <p>
-              Режим: {current.mode} · Версия {current.version}
+              Граф{" "}
+              {current.mode === "active"
+                ? "активен"
+                : current.mode === "paused"
+                  ? "приостановлен"
+                  : "отменён"}{" "}
+              · Версия {current.version}
             </p>
             {current.nodes.map((n) => (
               <div key={n.id}>
@@ -286,9 +306,10 @@ export function OrganizationExecution({
                   <span>
                     <input
                       type="checkbox"
-                      checked={nodeIds.includes(n.id)}
+                      checked={batch ? batch.node_ids.includes(n.id) : nodeIds.includes(n.id)}
                       disabled={
                         disabled ||
+                        !!batch ||
                         !["pending", "blocked"].includes(n.status) ||
                         n.attempts.length > 0
                       }
@@ -299,9 +320,24 @@ export function OrganizationExecution({
                         resetConfirmations();
                       }}
                     />
-                    {n.title} · {statuses[n.status]}
+                    {n.title} ·{" "}
+                    {resumable &&
+                    batch.node_ids.includes(n.id) &&
+                    (!n.attempts.length || n.blocked_reason === "EXECUTOR_QUEUE")
+                      ? "Ожидает подтверждения"
+                      : statuses[n.status]}
                   </span>
-                  {n.blocked_reason && <small>{n.blocked_reason}</small>}
+                  {n.blocked_reason &&
+                    !(
+                      resumable &&
+                      ["ORGANIZATION_PARALLEL_PAUSED", "EXECUTOR_QUEUE"].includes(n.blocked_reason)
+                    ) && (
+                      <small>
+                        {n.blocked_reason === "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
+                          ? "Запуск заблокирован. Выбранные сообщения или вложения недоступны."
+                          : n.blocked_reason}
+                      </small>
+                    )}
                   {n.attempts.at(-1) && <small>Work: {n.attempts.at(-1)!.work_id}</small>}
                   {n.result?.review && (
                     <small>
@@ -338,91 +374,159 @@ export function OrganizationExecution({
                     ))}
               </div>
             ))}
-            {current.organization_parallel && (
-              <p>
-                Параллельное исполнение: {current.organization_parallel.status}
-                {current.organization_parallel.reason
-                  ? " · " + current.organization_parallel.reason
-                  : ""}
-              </p>
+            {resumable ? (
+              <div role="status">
+                <strong>
+                  {failed
+                    ? "Задача не прошла проверку"
+                    : batch.reason === "PARALLEL_TASK_FAILED"
+                      ? "Замена назначена"
+                      : batch.reason === "OWNER_PAUSED"
+                        ? "Запуск следующих задач приостановлен"
+                        : "План приостановлен после перезапуска"}
+                </strong>
+                {failed && (
+                  <p>
+                    Откройте «Расширенное управление задачами и качеством» и выберите «Замена
+                    исполнителя». Если доступен другой исполнитель, укажите причину и подтвердите
+                    замену. Запуск нужно подтвердить отдельно.
+                  </p>
+                )}
+                {batch.reason === "OWNER_PAUSED" && (
+                  <p>Дождитесь завершения начатых задач и обновите графы перед продолжением.</p>
+                )}
+                <p>
+                  План продолжится с незавершённых задач. Готовые результаты сохранятся. Если исход
+                  начатой работы неизвестен, сервер отклонит продолжение.
+                </p>
+                <p>
+                  Одновременно до {batch.max_parallel} задач. Разрешение действует до{" "}
+                  {new Date(batch.expires_at).toLocaleString("ru-RU")}.
+                </p>
+              </div>
+            ) : (
+              current.organization_parallel && (
+                <p>
+                  Параллельное исполнение:{" "}
+                  {
+                    {
+                      running: "идёт",
+                      paused: "приостановлено",
+                      stopped: "остановлено",
+                      completed: "завершено"
+                    }[current.organization_parallel.status]
+                  }
+                  {current.organization_parallel.reason
+                    ? " · " + current.organization_parallel.reason
+                    : ""}
+                </p>
+              )
             )}
-            <label>
-              <span>
-                <input
-                  type="checkbox"
-                  checked={cost}
-                  disabled={disabled}
-                  onChange={(e) => setCost(e.target.checked)}
-                />{" "}
-                Подтверждаю расход модельных запросов
-              </span>
-            </label>
-            <button
-              type="button"
-              disabled={
-                disabled || stale || !cost || nodeIds.length !== 1 || current.mode !== "active"
-              }
-              onClick={() => act("dispatch")}
-            >
-              Запустить выбранную задачу
-            </button>
-            <label>
-              Одновременных задач
-              <select
-                value={parallel}
-                onChange={(e) => {
-                  setParallel(Number(e.target.value));
-                  resetConfirmations();
-                }}
-              >
-                {[1, 2, 3, 4].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Срок допуска
-              <select
-                value={minutes}
-                onChange={(e) => {
-                  setMinutes(Number(e.target.value));
-                  resetConfirmations();
-                }}
-              >
-                {[5, 15, 30, 60].map((n) => (
-                  <option key={n} value={n}>
-                    {n} мин.
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>
-                <input
-                  type="checkbox"
-                  checked={sharing}
-                  disabled={disabled}
-                  onChange={(e) => setSharing(e.target.checked)}
-                />{" "}
-                Разрешаю передачу проверенных результатов зависимостей
-              </span>
-            </label>
+            {(!batch || (resumable && !failed)) && (
+              <>
+                <label>
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={cost}
+                      disabled={disabled}
+                      onChange={(e) => setCost(e.target.checked)}
+                    />{" "}
+                    Подтверждаю расход модельных запросов
+                  </span>
+                </label>
+                {!batch && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={
+                        disabled ||
+                        stale ||
+                        !cost ||
+                        nodeIds.length !== 1 ||
+                        current.mode !== "active"
+                      }
+                      onClick={() => act("dispatch")}
+                    >
+                      Запустить выбранную задачу
+                    </button>
+                    <label>
+                      Одновременных задач
+                      <select
+                        value={parallel}
+                        onChange={(e) => {
+                          setParallel(Number(e.target.value));
+                          resetConfirmations();
+                        }}
+                      >
+                        {[1, 2, 3, 4].map((n) => (
+                          <option key={n}>{n}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Срок допуска
+                      <select
+                        value={minutes}
+                        onChange={(e) => {
+                          setMinutes(Number(e.target.value));
+                          resetConfirmations();
+                        }}
+                      >
+                        {[5, 15, 30, 60].map((n) => (
+                          <option key={n} value={n}>
+                            {n} мин.
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                <label>
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={sharing}
+                      disabled={disabled}
+                      onChange={(e) => setSharing(e.target.checked)}
+                    />{" "}
+                    Разрешаю передачу проверенных результатов зависимостей
+                  </span>
+                </label>
+              </>
+            )}
             <div className={styles.bar}>
-              <button
-                type="button"
-                disabled={
-                  disabled ||
-                  stale ||
-                  !cost ||
-                  !sharing ||
-                  !nodeIds.length ||
-                  nodeIds.length > 16 ||
-                  current.mode !== "active"
-                }
-                onClick={() => act("parallel")}
-              >
-                Разрешить параллельный запуск
-              </button>
+              {batch?.status === "running" && (
+                <button type="button" disabled={disabled || stale} onClick={() => act("pause")}>
+                  Приостановить очередь
+                </button>
+              )}
+              {resumable && !failed && (
+                <button
+                  type="button"
+                  disabled={disabled || stale || !cost || !sharing || current.mode !== "active"}
+                  onClick={() => act("resume")}
+                >
+                  Продолжить параллельное исполнение
+                </button>
+              )}
+              {!batch && (
+                <button
+                  type="button"
+                  disabled={
+                    disabled ||
+                    stale ||
+                    !cost ||
+                    !sharing ||
+                    !nodeIds.length ||
+                    nodeIds.length > 16 ||
+                    current.mode !== "active"
+                  }
+                  onClick={() => act("parallel")}
+                >
+                  Разрешить параллельный запуск
+                </button>
+              )}
               <button
                 type="button"
                 disabled={

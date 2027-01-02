@@ -1,3 +1,4 @@
+import { estimatePage } from "./site-estimate";
 import { describe, expect, it } from "vitest";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import {
@@ -17,6 +18,31 @@ const source = JSON.stringify({
 });
 
 describe("Sites release integrity", () => {
+  it("adds styles to pages without a head and restores older exports", () => {
+    const project = parseSiteProject(source);
+    const styled = JSON.stringify({ ...project, stylesheet: "body { color: red; }" });
+    const entries = unzipSync(createSiteProjectArchive(styled));
+    expect(new TextDecoder().decode(entries["index.html"])).toContain('href="styles.css"');
+    entries["index.html"] = strToU8(project.html);
+    expect(readSiteProjectArchive(zipSync(entries))).toBe(styled);
+  });
+  it("requires the local calculator runtime for projects with an estimate", () => {
+    const withForm = JSON.stringify({
+      ...parseSiteProject(source),
+      pages: [estimatePage("estimate")]
+    });
+    const zip = createSiteProjectArchive(withForm);
+    expect(readSiteProjectArchive(zip)).toBe(withForm);
+    const entries = unzipSync(zip);
+    expect(new TextDecoder().decode(entries["estimate.html"])).toContain('src="site-runtime.js"');
+    delete entries["site-runtime.js"];
+    entries["estimate.html"] = strToU8(
+      new TextDecoder()
+        .decode(entries["estimate.html"])
+        .replace('<script src="site-runtime.js" defer></script>', "")
+    );
+    expect(() => readSiteProjectArchive(zipSync(entries))).toThrow("INVALID_SITE_ARCHIVE");
+  });
   it("imports bounded image bytes, resolves preview path, and preserves original source", () => {
     const resource = siteResourceFromBytes(
       "logo.png",

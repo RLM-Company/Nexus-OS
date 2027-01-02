@@ -1,3 +1,4 @@
+import type { MirageRoute } from "./mirage.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { SpendMeter } from "./spend-policy.js";
 
@@ -424,7 +425,24 @@ export function planAllowsRoute(plan: Plan, route: Partial<Route>): boolean {
   );
 }
 
+export function mirageAllowed(
+  sqlite: DatabaseSync,
+  policy: EntitlementPolicy | null,
+  owner: string,
+  route: MirageRoute,
+  time = new Date().toISOString()
+) {
+  if (!policy) return false;
+  const { plan } = activePlan(sqlite, policy, owner, time);
+  return (
+    route.plans.includes(plan.code) &&
+    plan.routes !== undefined &&
+    planAllowsRoute(plan, { provider: route.provider, model: route.model, meter: "model_tokens" })
+  );
+}
+
 type Admission = {
+  profile?: "mirage";
   id: string;
   owner: string;
   runId: string;
@@ -501,7 +519,7 @@ export function admitEntitlement(
   const { plan, included, credit } = calculateEntitlement(sqlite, policy, input, time);
   sqlite
     .prepare(
-      "INSERT INTO kosmora_entitlement_admissions(id,owner_id,run_id,attempt,stage,meter,units,included_units,credit_units,plan_code,plan_version,day_utc,month_utc,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+      "INSERT INTO kosmora_entitlement_admissions(id,owner_id,run_id,attempt,stage,meter,units,included_units,credit_units,plan_code,plan_version,day_utc,month_utc,created_at,profile) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
     )
     .run(
       input.id,
@@ -517,7 +535,8 @@ export function admitEntitlement(
       plan.version,
       time.slice(0, 10),
       time.slice(0, 7),
-      time
+      time,
+      input.profile ?? null
     );
 }
 

@@ -519,6 +519,20 @@ export function OrganizationEditor({
                     />
                   </label>
                   <label>
+                    Индивидуальная цель
+                    <textarea
+                      maxLength={1000}
+                      rows={2}
+                      value={participant.agent_profile.goal ?? ""}
+                      onChange={(e) =>
+                        updateParticipant({
+                          ...participant,
+                          agent_profile: { ...participant.agent_profile!, goal: e.target.value }
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
                     Инструкции агента
                     <textarea
                       maxLength={8000}

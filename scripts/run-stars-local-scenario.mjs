@@ -5,8 +5,11 @@
 //
 //   node scripts/run-stars-local-scenario.mjs --out=<dedicated dir>
 
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { createHash } from "node:crypto";
+import process from "node:process";
+import console from "node:console";
+import { setImmediate } from "node:timers";
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +24,22 @@ if (arg && (!isAbsolute(out) || !basename(out).includes("kosmora-stars")))
 mkdirSync(out, { recursive: true });
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+function gitValue(...args) {
+  try {
+    return execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+const revision = {
+  branch: gitValue("branch", "--show-current") || null,
+  head: gitValue("rev-parse", "HEAD"),
+  dirty: gitValue("status", "--porcelain")?.length > 0
+};
 const ts = require("typescript");
 const generated = [];
 const loadTs = async (relative) => {
@@ -43,7 +62,9 @@ process.on("exit", () => {
   for (const file of generated) {
     try {
       rmSync(file);
-    } catch {}
+    } catch (error) {
+      console.warn("Temporary module cleanup failed", error.code);
+    }
   }
 });
 
@@ -69,7 +90,6 @@ const check = async (name, fn) => {
 const expect = (condition, message) => {
   if (!condition) throw Error(message);
 };
-const hash = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 
 async function main() {
   const runtimeMod = await loadTs("apps/api/src/stars-local-runtime.ts");
@@ -262,12 +282,11 @@ async function main() {
     passed,
     suite: "kosmora-stars-local-acceptance",
     at: new Date().toISOString(),
-    branch: "stars/04-local-runtime-20261208",
-    base: "79ef319c92896146699bbe93824149ef6d95f75b",
+    ...revision,
     checks,
     levels: {
-      real_desktop_primitives: "device-lease, tab-ownership, action-evidence (14/14 node:test)",
-      local_unit: "Stars adapter/runtime unit tests (12/12 vitest)",
+      real_desktop_primitives: "device-lease, tab-ownership, action-evidence",
+      local_unit: "Separate test suites are not run by this script",
       real_tool:
         "no packaged Kosmora.exe, approved HTTPS origin or assigned Windows device; not claimed"
     }

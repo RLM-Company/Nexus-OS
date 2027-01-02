@@ -38,6 +38,7 @@ import { collectWatches, workQuestion, workAnswer } from "./voice-followup";
 import { verifyVoiceFiles } from "./verified-work";
 import { terminalVoiceWork, useVoiceWork } from "./voice-work";
 import styles from "./voice-assistant.module.css";
+import { voiceControl, voiceVolume, saveVoiceVolume } from "./voice-output";
 import { briefReplies, recognitionLanguage, VoiceSettings } from "./voice-settings";
 
 const workProgress = {
@@ -257,6 +258,10 @@ export function VoiceAssistant({
   function speak(answer: string, unavailable = "Ответ доступен в чате.", localOnly = false) {
     if (machineRef.current.state === "link_lost") return;
     if (machineRef.current.state !== "idle" && machineRef.current.state !== "executing") stop();
+    if (voiceVolume(ownerScope) === 0) {
+      setNotice(answer);
+      return;
+    }
     transition({ type: "speak_started" });
     const generation = sendGeneration.current;
     const current = playBrowserSpeech(spokenText(answer), {
@@ -626,6 +631,28 @@ export function VoiceAssistant({
     }
     const alias = addressed ? "" : name;
     const phrase = stripAddress(content.trim(), alias);
+    const control = voiceControl(phrase, voiceVolume(ownerScope));
+    if (control?.kind === "sleep") {
+      finishCall();
+      stopVoicePlayback();
+      setNotice("Микрофон выключен. Для продолжения нажмите «Говорить».");
+      return;
+    }
+    if (control && !taskConfirmation) {
+      transition({ type: "local_handled" });
+      if (control.kind !== "volume") {
+        setNotice("Назовите громкость голоса от 0 до 100 процентов.");
+        return;
+      }
+      if (!saveVoiceVolume(ownerScope, control.percent)) {
+        setNotice("Не удалось сохранить громкость в браузере.");
+        return;
+      }
+      const result = "Громкость ответов — " + control.percent + " %.";
+      setNotice(result);
+      if (control.percent > 0) speak(result, result);
+      return;
+    }
     if (!taskConfirmation) {
       const question = workQuestion(phrase);
       if (question) {

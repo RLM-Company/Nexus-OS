@@ -172,13 +172,14 @@ export function recallCases(store: ManagerWorkStore, work: ManagerWork) {
   if (
     !b?.organization_dispatch ||
     !grant?.experience ||
-    b.organization_reassignment ||
+    (b.organization_reassignment && grant.experience !== "network") ||
     work.owner_id !== work.actor_id
   )
     return [];
   const graph = store.dag.get(b.graph_id, work.owner_id);
   const stage = graph?.organization_stage;
-  const target = stage?.assignments.find((a) => a.node_id === b.node_id);
+  const assigned = stage?.assignments.find((a) => a.node_id === b.node_id);
+  const target = b.organization_reassignment ?? assigned;
   if (!stage || !target || graph?.project_id !== work.project_id || graph.archived_at) return [];
   const sources = store.organizationCaseSources(
     work.owner_id,
@@ -196,7 +197,13 @@ export function recallCases(store: ManagerWorkStore, work: ManagerWork) {
       )
       .map((a) => a.assignment_id)
   );
-  if (!roles.has(target.assignment_id)) return [];
+  if (
+    !roles.has(target.assignment_id) ||
+    !org.configuration.assignments.some(
+      (a) => a.id === target.assignment_id && a.participant_id === target.participant_id
+    )
+  )
+    return [];
   const allowed = org.configuration.assignments.filter((a) => roles.has(a.id));
   const distances = networkDistances(
     target.participant_id,

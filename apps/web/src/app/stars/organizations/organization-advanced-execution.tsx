@@ -9,7 +9,8 @@ import type {
   StarsOrganization,
   WorkDag
 } from "@cosmora/contracts";
-import { membershipRequest } from "./organization-members";
+import { MemberRequestError, membershipRequest } from "./organization-members";
+import { statuses } from "./organization-task-status";
 import styles from "./organization.module.css";
 
 type Candidate = { assignment_id: string; name: string; title: string };
@@ -31,6 +32,7 @@ const operations = [
   ["arm-coordination", "Разрешить автоматическое делегирование"],
   ["cancel-coordination", "Отозвать допуск делегирования"],
   ["reassign", "Замена исполнителя"],
+  ["resume-replacement", "Проверить вложения и продолжить"],
   ["review-result", "Независимая проверка результата"],
   ["quality-result", "Прочитать проверенный отчёт"],
   ["revise-result", "Исправление по проверенному отчёту"]
@@ -62,12 +64,14 @@ export function OrganizationAdvancedExecution({
   const [sequence, setSequence] = useState("");
   const [journal, setJournal] = useState<OrganizationMessage[]>([]);
   const [candidate, setCandidate] = useState("");
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [reason, setReason] = useState("");
   const [minutes, setMinutes] = useState(15);
+  const [teamExperience, setTeamExperience] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [quality, setQuality] = useState<QualityResult | null>(null);
   const [qualityText, setQualityText] = useState("");
+  const [transferIssue, setTransferIssue] = useState("");
   const enc = encodeURIComponent;
   const base = "/api/v1/stars/organizations/" + enc(organization.team_scope);
   const endpoint = base + "/task-plans/" + enc(plan.id);
@@ -115,63 +119,70 @@ export function OrganizationAdvancedExecution({
       node?.depends_on.includes(m.author.node_id)
   );
   const allowed =
-    op === "communication"
-      ? freshNode && (selectedIds.length > 0 || inbox.length > 0)
-      : op === "wait"
-        ? freshNode && Boolean(request && requestOptions.includes(request))
-        : op === "cancel-wait"
-          ? Boolean(
-              node?.organization_wait &&
-              ["waiting", "paused"].includes(node.organization_wait.status)
-            )
-          : op === "delegate" || op === "creation"
-            ? freshNode && selectedIds.length > 0
-            : op === "apply-delegation"
-              ? node?.status === "completed" && Boolean(delegation && firstWork)
-              : op === "apply-task-creation"
-                ? node?.status === "completed" && Boolean(creation && firstWork)
-                : op === "arm-coordination"
-                  ? Boolean(firstWork && !["failed", "cancelled"].includes(node?.status ?? ""))
-                  : op === "cancel-coordination"
-                    ? Boolean(
-                        coordination &&
-                        !coordination.work_ids &&
-                        ["armed", "paused"].includes(coordination.status)
-                      )
-                    : op === "reassign"
-                      ? node?.status === "failed" &&
-                        Boolean(
-                          lastWork &&
-                          candidate &&
-                          candidates.some((c) => c.assignment_id === candidate) &&
-                          reason.trim()
+    op === "resume-replacement"
+      ? Boolean(
+          lastWork &&
+          node?.blocked_reason === "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE" &&
+          (!graph.organization_parallel || graph.organization_parallel.status === "running")
+        )
+      : op === "communication"
+        ? freshNode && (selectedIds.length > 0 || inbox.length > 0)
+        : op === "wait"
+          ? freshNode && Boolean(request && requestOptions.includes(request))
+          : op === "cancel-wait"
+            ? Boolean(
+                node?.organization_wait &&
+                ["waiting", "paused"].includes(node.organization_wait.status)
+              )
+            : op === "delegate" || op === "creation"
+              ? freshNode && selectedIds.length > 0
+              : op === "apply-delegation"
+                ? node?.status === "completed" && Boolean(delegation && firstWork)
+                : op === "apply-task-creation"
+                  ? node?.status === "completed" && Boolean(creation && firstWork)
+                  : op === "arm-coordination"
+                    ? Boolean(firstWork && !["failed", "cancelled"].includes(node?.status ?? ""))
+                    : op === "cancel-coordination"
+                      ? Boolean(
+                          coordination &&
+                          !coordination.work_ids &&
+                          ["armed", "paused"].includes(coordination.status)
                         )
-                      : op === "review-result"
-                        ? freshNode &&
-                          Boolean(
-                            sourceWork &&
-                            source?.status === "completed" &&
-                            node?.depends_on.includes(sourceId) &&
-                            selectedIds.length &&
+                      : op === "reassign"
+                        ? Boolean(
+                            lastWork &&
+                            candidate &&
+                            candidates?.some((c) => c.assignment_id === candidate) &&
                             reason.trim()
                           )
-                        : op === "quality-result"
-                          ? Boolean(node?.attempts[0]?.organization_quality)
-                          : freshNode &&
+                        : op === "review-result"
+                          ? freshNode &&
                             Boolean(
                               sourceWork &&
                               source?.status === "completed" &&
-                              report &&
-                              quality?.report?.verdict === "REVISE" &&
-                              quality.work_id === sourceWork &&
-                              quality.artifact_sha256 === report.sha256
-                            );
+                              node?.depends_on.includes(sourceId) &&
+                              selectedIds.length &&
+                              reason.trim()
+                            )
+                          : op === "quality-result"
+                            ? Boolean(node?.attempts[0]?.organization_quality)
+                            : freshNode &&
+                              Boolean(
+                                sourceWork &&
+                                source?.status === "completed" &&
+                                report &&
+                                quality?.report?.verdict === "REVISE" &&
+                                quality.work_id === sourceWork &&
+                                quality.artifact_sha256 === report.sha256
+                              );
   const reset = () => {
     setSelectedIds([]);
     setInbox([]);
     setSequence("");
     setCandidate("");
-    setCandidates([]);
+    setCandidates(null);
+    setTeamExperience(false);
+    setTransferIssue("");
     setSourceId("");
     setReason("");
     setQuality(null);
@@ -292,12 +303,17 @@ export function OrganizationAdvancedExecution({
       case "cancel-coordination":
         body = stop;
         break;
+      case "resume-replacement":
+        body = { ...common, node_id: nodeId, work_id: lastWork };
+        break;
       case "reassign":
         body = {
           ...common,
           node_id: nodeId,
           previous_work_id: lastWork,
           replacement_assignment_id: candidate,
+          ...(teamExperience ? { include_team_experience: true } : {}),
+          ...(inbox.length ? { inbox_sequences: inbox } : {}),
           reason: reason.trim()
         };
         break;
@@ -329,12 +345,48 @@ export function OrganizationAdvancedExecution({
     setConfirmed(false);
     void run(async (signal) => {
       await assertFresh(signal);
-      const result = await membershipRequest<Record<string, unknown>>(
-        endpoint + "/" + suffix,
-        signal,
-        "POST",
-        body
-      );
+      setTransferIssue("");
+      let result: Record<string, unknown>;
+      try {
+        result = await membershipRequest<Record<string, unknown>>(
+          endpoint + "/" + suffix,
+          signal,
+          "POST",
+          body
+        );
+      } catch (error) {
+        if (
+          op === "reassign" &&
+          error instanceof MemberRequestError &&
+          error.status === 409 &&
+          (error.code === "ORGANIZATION_ARTIFACT_UNAVAILABLE" ||
+            error.code === "ORGANIZATION_INBOX_UNAVAILABLE")
+        ) {
+          if (!signal.aborted) {
+            setJournal([]);
+            setInbox([]);
+            setTransferIssue(
+              error.code === "ORGANIZATION_ARTIFACT_UNAVAILABLE"
+                ? "Выбранное вложение недоступно или изменилось. Загрузите журнал и выберите материалы заново."
+                : "Выбранное сообщение недоступно этому исполнителю. Загрузите журнал и проверьте адресата."
+            );
+          }
+          return;
+        }
+        if (
+          op === "resume-replacement" &&
+          error instanceof MemberRequestError &&
+          error.status === 409 &&
+          error.code === "ORGANIZATION_ARTIFACT_UNAVAILABLE"
+        ) {
+          if (!signal.aborted)
+            setTransferIssue(
+              "Исходные вложения по-прежнему недоступны. После их восстановления подтвердите запуск заново."
+            );
+          return;
+        }
+        throw error;
+      }
       await refresh(signal);
       if (!signal.aborted)
         notify(
@@ -361,6 +413,37 @@ export function OrganizationAdvancedExecution({
         </span>
       </label>
     ));
+  const journalButton = (
+    <button
+      type="button"
+      onClick={() =>
+        void run(async (signal) => {
+          await assertFresh(signal);
+          const page = await membershipRequest<OrganizationMessagePage>(base + "/messages", signal);
+          if (!signal.aborted) {
+            setJournal(
+              page.items.filter(
+                (m) =>
+                  m.team_scope === organization.team_scope &&
+                  m.organization_version === organization.version
+              )
+            );
+            setInbox([]);
+            setTransferIssue("");
+            setSequence("");
+            setConfirmed(false);
+          }
+        })
+      }
+    >
+      Загрузить журнал сообщений
+    </button>
+  );
+  const replacementInbox = journal.filter(
+    (message) =>
+      message.recipients.some((recipient) => recipient.assignment_id === candidate) &&
+      (message.artifacts ?? []).every((file) => file.project_id === graph.project_id)
+  );
   return (
     <details className={styles.panel}>
       <summary>Расширенное управление задачами и качеством</summary>
@@ -395,7 +478,7 @@ export function OrganizationAdvancedExecution({
               <option value="">Выберите задачу</option>
               {graph.nodes.map((n) => (
                 <option key={n.id} value={n.id}>
-                  {n.title} · {n.status}
+                  {n.title}
                 </option>
               ))}
             </select>
@@ -403,32 +486,7 @@ export function OrganizationAdvancedExecution({
         )}
         {(op === "communication" || op === "wait") && (
           <>
-            <button
-              type="button"
-              onClick={() =>
-                void run(async (signal) => {
-                  await assertFresh(signal);
-                  const page = await membershipRequest<OrganizationMessagePage>(
-                    base + "/messages",
-                    signal
-                  );
-                  if (!signal.aborted) {
-                    setJournal(
-                      page.items.filter(
-                        (m) =>
-                          m.team_scope === organization.team_scope &&
-                          m.organization_version === organization.version
-                      )
-                    );
-                    setInbox([]);
-                    setSequence("");
-                    setConfirmed(false);
-                  }
-                })
-              }
-            >
-              Загрузить журнал сообщений
-            </button>
+            {journalButton}
             {op === "communication" ? (
               <>
                 <p>Разрешённые получатели (до 4)</p>
@@ -498,8 +556,30 @@ export function OrganizationAdvancedExecution({
               .map((a) => ({ id: a.id, label: a.title })),
             8
           )}
+        {op === "resume-replacement" && (
+          <>
+            <p className={styles.muted}>
+              Сервер сверит исходные вложения и вернёт поручение в очередь. Для приостановленного
+              параллельного плана сначала подтвердите его продолжение.
+            </p>
+            {transferIssue && <p role="alert">{transferIssue}</p>}
+          </>
+        )}
         {op === "reassign" && (
           <>
+            {node && (
+              <p className={styles.muted}>
+                {node.title} ·{" "}
+                {graph.organization_parallel?.status === "paused" &&
+                graph.organization_parallel.node_ids.includes(node.id) &&
+                node.blocked_reason === "EXECUTOR_QUEUE"
+                  ? "Ожидает подтверждения"
+                  : statuses[node.status]}
+              </p>
+            )}
+            {candidates?.length === 0 && (
+              <p role="status">Для этой задачи сейчас нет доступных исполнителей на замену.</p>
+            )}
             <button
               type="button"
               disabled={!nodeId}
@@ -527,16 +607,59 @@ export function OrganizationAdvancedExecution({
                 value={candidate}
                 onChange={(e) => {
                   setCandidate(e.target.value);
+                  setInbox([]);
                   setConfirmed(false);
                 }}
               >
                 <option value="">Выберите исполнителя</option>
-                {candidates.map((c) => (
+                {candidates?.map((c) => (
                   <option key={c.assignment_id} value={c.assignment_id}>
                     {c.name} · {c.title}
                   </option>
                 ))}
               </select>
+            </label>
+            {candidate && (
+              <div>
+                {transferIssue && <p role="alert">{transferIssue}</p>}
+                {journalButton}
+                {replacementInbox.map((message) => (
+                  <label key={message.sequence}>
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={inbox.includes(message.sequence)}
+                        disabled={!inbox.includes(message.sequence) && inbox.length >= 8}
+                        onChange={(e) => {
+                          setInbox((current) =>
+                            e.target.checked
+                              ? [...current, message.sequence]
+                              : current.filter((id) => id !== message.sequence)
+                          );
+                          setConfirmed(false);
+                        }}
+                      />{" "}
+                      №{message.sequence}: {message.text.slice(0, 160)}
+                      {message.artifacts?.length
+                        ? " · " + message.artifacts.map((file) => file.name).join(", ")
+                        : ""}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <label>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={teamExperience}
+                  onChange={(e) => {
+                    setTeamExperience(e.target.checked);
+                    setConfirmed(false);
+                  }}
+                />
+                Разрешаю использовать опубликованный опыт связанной команды
+              </span>
             </label>
           </>
         )}

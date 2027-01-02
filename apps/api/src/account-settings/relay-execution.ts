@@ -13,6 +13,7 @@ import type { AccountStore } from "./account-store.js";
 import { ownerIdentityPrompt } from "./owner-identity.js";
 import { decomposeChatTask } from "./chat-task-decomposition.js";
 import { adaptReasoningRequest } from "./adaptive-reasoning.js";
+import { prepareMirage } from "./mirage.js";
 import { MODEL_PROFILES } from "./execution-profile.js";
 
 export { RelayProtectionError, QuotaExceededError };
@@ -158,7 +159,7 @@ export class RelayExecution {
         : supportsReasoning && execution.model_profile === "jupiter"
           ? "high"
           : null);
-    const adjusted = {
+    let adjusted: ModelRequest = {
       ...request,
       constraints: {
         ...request.constraints,
@@ -211,6 +212,10 @@ export class RelayExecution {
         ...adjusted.messages.slice(1)
       ];
     adjusted.routing.estimated_input_tokens = estimateInputTokensUpperBound(adjusted.messages);
+    if (execution.model_profile === "mirage") {
+      adjusted = prepareMirage(adjusted, this.store.mirageRoute(owner), this.gateway);
+      if (!relay) return { request: adjusted, relay: false };
+    }
     if (!relay) {
       const manualEffort = savedEffort ?? request.constraints.reasoning_effort ?? null;
       const allowAutoRoute =

@@ -64,6 +64,14 @@ type WorkPrivacySnapshot = Readonly<{
   affected_ids: readonly string[];
 }>;
 
+const parallelQueueHold = `(json_extract(w.state_json, '$.dag_binding.organization_parallel') IS NOT NULL
+  AND EXISTS (SELECT 1 FROM work_dags g
+    WHERE g.id=json_extract(w.state_json, '$.dag_binding.graph_id')
+      AND g.owner_id=w.owner_id AND g.project_id=w.project_id
+      AND json_extract(g.state_json,'$.organization_parallel.status')='paused'
+      AND json_extract(g.state_json,'$.organization_parallel.reason') IN ('RESTART_REQUIRES_RESUME','OWNER_PAUSED','PARALLEL_TASK_FAILED')
+      AND json_extract(g.state_json,'$.organization_parallel.expires_at') > strftime('%Y-%m-%dT%H:%M:%fZ','now')))`;
+
 export class ManagerWorkStore {
   private readonly privacySnapshots = new Map<string, WorkPrivacySnapshot>();
   readonly dag: WorkDagStore;
@@ -266,6 +274,14 @@ export class ManagerWorkStore {
           !binding.bound ||
           !graph ||
           graph.project_id !== latest.project_id ||
+          // A pause is a hold, not a revocation. A stale queue read must not
+          // fail an untouched assignment before its owner can confirm it.
+          (binding.organization_parallel &&
+            graph.organization_parallel?.status === "paused" &&
+            ["RESTART_REQUIRES_RESUME", "OWNER_PAUSED", "PARALLEL_TASK_FAILED"].includes(
+              graph.organization_parallel.reason ?? ""
+            ) &&
+            Date.parse(graph.organization_parallel.expires_at) > Date.now()) ||
           graph.mode !== "active" ||
           graph.archived_at
         )
@@ -279,8 +295,19 @@ export class ManagerWorkStore {
         !this.ownerHasWorkCapacity(latest.owner_id)
       )
         return null;
-      if (!this.organizationWorkAllowed(latest)) {
-        this.persist({ ...latest, status: "failed", error_code: "ORGANIZATION_DISPATCH_REVOKED" });
+      let inboxUnavailable = false;
+      if (
+        !this.organizationWorkAllowed(latest, () => {
+          inboxUnavailable = true;
+        })
+      ) {
+        this.persist({
+          ...latest,
+          status: inboxUnavailable ? "blocked" : "failed",
+          error_code: inboxUnavailable
+            ? "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
+            : "ORGANIZATION_DISPATCH_REVOKED"
+        });
         return null;
       }
       if (
@@ -547,7 +574,9 @@ export class ManagerWorkStore {
     return (
       this.sqlite
         .prepare(
-          "SELECT COUNT(*) AS count FROM manager_work WHERE json_extract(state_json, '$.status') IN ('queued','running','awaiting_approval')"
+          `SELECT COUNT(*) AS count FROM manager_work w
+           WHERE json_extract(w.state_json, '$.status') IN ('queued','running','awaiting_approval')
+           AND NOT (json_extract(w.state_json, '$.status') = 'queued' AND ${parallelQueueHold})`
         )
         .get() as { count: number }
     ).count;
@@ -558,7 +587,7 @@ export class ManagerWorkStore {
     // window of tasks claim() must reject can hide all eligible work forever.
     const query = this.sqlite.prepare(
       `SELECT w.rowid AS queue_rowid, w.state_json FROM manager_work w
-           WHERE w.rowid>? AND json_extract(w.state_json, '$.status') = 'queued'
+           WHERE w.rowid>? AND json_extract(w.state_json, '$.status') = 'queued' AND NOT ${parallelQueueHold}
            AND (SELECT COUNT(*) FROM manager_work r WHERE r.project_id = w.project_id
              AND json_extract(r.state_json, '$.status') = 'running') < ?
            AND NOT EXISTS (SELECT 1 FROM work_owner_fences f WHERE f.owner_id = w.owner_id AND f.fenced = 1)
@@ -856,7 +885,7 @@ export class ManagerWorkStore {
   }
 
   /** Recheck the durable assignment fence at every execution boundary. */
-  organizationWorkAllowed(work: ManagerWork): boolean {
+  organizationWorkAllowed(work: ManagerWork, onUnavailableInbox?: () => void): boolean {
     const binding = work.dag_binding;
     const graph = binding && this.dag.get(binding.graph_id, work.owner_id);
     if (!binding?.organization_dispatch)
@@ -965,7 +994,24 @@ export class ManagerWorkStore {
       const policy = new PolicyStore(this.sqlite).getProfile(work.project_id);
       if (
         !grant ||
-        grant.status !== "running" ||
+        // A queue pause lets only already claimed tasks finish. All normal
+        // policy, expiry and evidence checks still apply to every stage.
+        (grant.status !== "running" &&
+          !(
+            grant.status === "paused" &&
+            ((["OWNER_PAUSED", "PARALLEL_TASK_FAILED"].includes(grant.reason ?? "") &&
+              work.status === "running") ||
+              // A replacement may enter the held queue, never claim a slot
+              // until the owner confirms the graph again.
+              (binding.attempt === 2 &&
+                binding.organization_reassignment &&
+                work.status === "paused" &&
+                !work.model_requests &&
+                !work.inflight_run_id &&
+                ["OWNER_PAUSED", "PARALLEL_TASK_FAILED", "RESTART_REQUIRES_RESUME"].includes(
+                  grant.reason ?? ""
+                )))
+          )) ||
         !grant.node_ids.includes(node.id) ||
         grant.policy_version !== batch.policy_version ||
         policy?.version !== batch.policy_version ||
@@ -974,13 +1020,13 @@ export class ManagerWorkStore {
           (g) => g.capability_id === "agent.manage" && ["AUTONOMOUS", "FULL"].includes(g.mode)
         ) ||
         Date.parse(grant.expires_at) <= Date.now() ||
-        binding.attempt !== 1 ||
-        binding.organization_reassignment ||
+        (binding.attempt === 2 && !binding.organization_reassignment) ||
         binding.organization_management ||
         binding.organization_delegated_by ||
-        binding.organization_communication?.inbox_sequences.length ||
+        (!binding.organization_reassignment &&
+          binding.organization_communication?.inbox_sequences.length) ||
         binding.organization_communication?.recipient_assignment_ids.length ||
-        JSON.stringify(node.attempts[0]?.source_artifact_ids) !==
+        JSON.stringify(node.attempts.at(-1)?.source_artifact_ids) !==
           JSON.stringify(batch.dependency_artifact_ids)
       )
         return false;
@@ -1016,7 +1062,6 @@ export class ManagerWorkStore {
         node.organization_wait ||
         binding.organization_management ||
         binding.organization_delegated_by ||
-        binding.organization_communication?.inbox_sequences.length ||
         binding.organization_communication?.recipient_assignment_ids.length
       )
         return false;
@@ -1033,6 +1078,7 @@ export class ManagerWorkStore {
         (p) => p.id === reassignment.participant_id
       );
       if (
+        !snapshot ||
         !from ||
         !to ||
         !person ||
@@ -1047,6 +1093,34 @@ export class ManagerWorkStore {
         (person.status ?? "active") !== "active"
       )
         return false;
+      const sequences = binding.organization_communication?.inbox_sequences ?? [];
+      if (sequences.length) {
+        try {
+          const inbox = this.organizationInbox(
+            work.owner_id,
+            snapshot,
+            to.id,
+            person.id,
+            sequences
+          );
+          const evidence = this.organizationInboxArtifacts(work.owner_id, work.project_id, inbox);
+          const frozen = JSON.parse(work.materials?.instructions ?? "{}") as {
+            communication?: { verified_artifacts?: unknown };
+          };
+          if (
+            JSON.stringify(frozen.communication?.verified_artifacts) !== JSON.stringify(evidence)
+          ) {
+            onUnavailableInbox?.();
+            return false;
+          }
+        } catch (error) {
+          if (error instanceof ManagerWorkConflict || error instanceof SyntaxError) {
+            onUnavailableInbox?.();
+            return false;
+          }
+          throw error;
+        }
+      }
     } else if (reassignment || node.attempts[0]?.organization_reassignment) return false;
     const delegated = binding.organization_delegated_by;
     if (delegated?.policy_version !== undefined) {
@@ -1550,6 +1624,32 @@ export class ManagerWorkStore {
     });
   }
 
+  organizationParallelCompleted(graph: WorkDag, nodeId: string): boolean {
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    if (node?.attempts.length !== 2) return this.organizationSourceCompleted(graph, nodeId);
+    const attempt = node.attempts[1]!;
+    const work = this.get(attempt.work_id, graph.owner_id);
+    const binding = work?.dag_binding;
+    return Boolean(
+      graph.organization_parallel?.node_ids.includes(nodeId) &&
+      attempt.number === 2 &&
+      attempt.organization_reassignment?.previous_work_id === node.attempts[0]?.work_id &&
+      work?.status === "completed" &&
+      work.stage === "done" &&
+      work.review?.verdict === "PASS" &&
+      work.project_id === graph.project_id &&
+      binding?.organization_dispatch &&
+      binding.bound &&
+      binding.graph_id === graph.id &&
+      binding.node_id === nodeId &&
+      binding.attempt === 2 &&
+      binding.organization_parallel?.policy_version ===
+        graph.organization_parallel.policy_version &&
+      JSON.stringify(binding.organization_reassignment) ===
+        JSON.stringify(attempt.organization_reassignment)
+    );
+  }
+
   organizationSourceCompleted(graph: WorkDag, nodeId: string): boolean {
     const node = graph.nodes.find((n) => n.id === nodeId);
     const attempt = node?.attempts[0];
@@ -1819,8 +1919,12 @@ export class ManagerWorkStore {
       throw new ManagerWorkConflict("ORGANIZATION_PARALLEL_INVALID");
     const evidence = node.depends_on.flatMap((id) => {
       const source = graph.nodes.find((n) => n.id === id);
-      const attempt = source?.attempts[0];
-      if (!grant.node_ids.includes(id) || !attempt || !this.organizationSourceCompleted(graph, id))
+      const attempt = source?.attempts.at(-1);
+      if (
+        !grant.node_ids.includes(id) ||
+        !attempt ||
+        !this.organizationParallelCompleted(graph, id)
+      )
         throw new ManagerWorkConflict("DEPENDENCIES_INCOMPLETE");
       const sourceWork = this.get(attempt.work_id, graph.owner_id);
       if (sourceWork?.dag_binding?.organization_parallel?.policy_version !== grant.policy_version)

@@ -100,3 +100,26 @@ it("does not send native shortcut answers to a remote speech service", () => {
   playBrowserSpeech("Сейчас полдень", opts);
   expect(speak).toHaveBeenCalledWith(expect.objectContaining({ voice: voices[2] }));
 });
+
+it("honors owner volume across chunks and never submits muted text for synthesis", () => {
+  const spoken: Array<UtteranceFixture & { volume: number }> = [];
+  vi.stubGlobal("window", {
+    SpeechSynthesisUtterance: UtteranceFixture,
+    speechSynthesis: {
+      cancel() {},
+      speak(utterance: UtteranceFixture & { volume: number }) {
+        spoken.push(utterance);
+      }
+    }
+  });
+  vi.stubGlobal("SpeechSynthesisUtterance", UtteranceFixture);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) =>
+      key.startsWith("kosmora:voice-volume.") ? (key.endsWith(":muted") ? "0" : "35") : null
+  });
+  expect(playBrowserSpeech("private", { owner: "muted", onFinish: vi.fn() })).toBeNull();
+  expect(spoken).toHaveLength(0);
+  playBrowserSpeech("long answer ".repeat(200), { owner: "enabled", onFinish: vi.fn() });
+  spoken[0]?.onend?.();
+  expect(spoken.map((u) => u.volume)).toEqual([0.35, 0.35]);
+});

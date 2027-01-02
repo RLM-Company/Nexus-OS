@@ -5,6 +5,8 @@ import { Stardust } from "./stardust";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type {
+  OrganizationOpenTask,
+  OrganizationHandover,
   ManagementProposal,
   ManagementProposalInput,
   StarsOrganization,
@@ -30,7 +32,8 @@ type Directory = { items: DirectoryItem[]; next_cursor: string | null };
 class RequestError extends Error {
   constructor(
     readonly status: number,
-    readonly code?: string
+    readonly code?: string,
+    readonly tasks?: OrganizationOpenTask[]
   ) {
     super("ORGANIZATION_REQUEST_FAILED");
   }
@@ -50,10 +53,14 @@ async function request<T>(
       : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    const body = (await response.json().catch(() => null)) as {
+      error?: unknown;
+      tasks?: OrganizationOpenTask[];
+    } | null;
     throw new RequestError(
       response.status,
-      typeof body?.error === "string" ? body.error : undefined
+      typeof body?.error === "string" ? body.error : undefined,
+      body?.tasks
     );
   }
   return response.json() as Promise<T>;
@@ -77,6 +84,8 @@ export default function OrganizationsPage({
   const [draft, setDraft] = useState<StarsOrganizationInput | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(true);
+  const previousDraft = useRef<StarsOrganizationInput | null>(null);
+  const [review, setReview] = useState<OrganizationOpenTask[] | null>(null);
   const [issue, setIssue] = useState("");
   const [receipt, setReceipt] = useState("");
   const [mustRefresh, setMustRefresh] = useState(false);
@@ -86,6 +95,8 @@ export default function OrganizationsPage({
   const dirty = Boolean(record && draft && !same(record.configuration, draft));
 
   const open = (next: RecordView) => {
+    previousDraft.current = null;
+    setReview(null);
     setManagement(null);
     setRecord(next);
     setDraft(structuredClone(next.configuration));
@@ -95,6 +106,8 @@ export default function OrganizationsPage({
     window.history.replaceState(window.history.state, "", url.pathname + url.search);
   };
   const clear = () => {
+    previousDraft.current = null;
+    setReview(null);
     setManagement(null);
     setRecord(null);
     setDraft(null);
@@ -234,7 +247,10 @@ export default function OrganizationsPage({
       () => setIssue("Создание не подтверждено. Повторите с тем же ключом запроса.")
     );
   };
-  const saveConfiguration = (configuration: StarsOrganizationInput | null) => {
+  const saveConfiguration = (
+    configuration: StarsOrganizationInput | null,
+    handover?: OrganizationHandover
+  ) => {
     if (!record || !configuration || same(record.configuration, configuration) || mustRefresh)
       return;
     const id = record.team_scope;
@@ -245,7 +261,7 @@ export default function OrganizationsPage({
           endpoint + "/" + encodeURIComponent(id),
           signal,
           "PUT",
-          { expected_version: expected, configuration }
+          { expected_version: expected, configuration, handover }
         );
         if (signal.aborted) return;
         if (
@@ -268,12 +284,26 @@ export default function OrganizationsPage({
               : item
           )
         }));
-        setReceipt("Структура сохранена. Версия " + next.version + ".");
+        setReceipt(
+          handover
+            ? "Поручения переданы. Состав команды обновлён."
+            : "Структура сохранена. Версия " + next.version + "."
+        );
       },
       (error) => {
         if (error instanceof RequestError && error.code === "AGENT_HAS_OPEN_TASKS") {
+          if (error.tasks?.length && error.tasks.length <= 500) setReview(error.tasks);
+          else
+            setIssue(
+              "Передайте поручения в разделе «Задачи». За один раз можно передать до 500 поручений."
+            );
+        } else if (error instanceof RequestError && error.code === "TASK_PLAN_ALREADY_STAGED") {
           setIssue(
-            "Операция заблокирована: передайте, завершите или отмените незавершённые задачи агента."
+            "План уже передан на исполнение. Используйте замену исполнителя в разделе «Задачи». Состав команды не изменён."
+          );
+        } else if (handover && error instanceof RequestError && error.status === 422) {
+          setIssue(
+            "Передача отменена. Проверьте доступность исполнителя и версии планов. Автоматические планы требуют отдельного решения."
           );
         } else if (error instanceof RequestError && error.code === "AGENT_HAS_ACTIVE_WORK") {
           setIssue("Агент ещё выполняет работу. Сначала остановите её и дождитесь завершения.");
@@ -389,6 +419,7 @@ export default function OrganizationsPage({
         draft={draft}
         onChange={setDraft}
         onSave={(configuration) => {
+          previousDraft.current = draft;
           setDraft(configuration);
           saveConfiguration(configuration);
         }}
@@ -521,7 +552,23 @@ export default function OrganizationsPage({
             </div>
           )
         }}
-      />
+      >
+        {review && (
+          <HandoverDialog
+            tasks={review}
+            record={record}
+            draft={draft}
+            cancel={() => {
+              setReview(null);
+              setDraft(previousDraft.current ?? structuredClone(record.configuration));
+            }}
+            submit={(handover) => {
+              setReview(null);
+              saveConfiguration(draft, handover);
+            }}
+          />
+        )}
+      </TeamConsole>
     );
   }
   if (!directory.items.length && !issue)
@@ -700,5 +747,116 @@ export default function OrganizationsPage({
         )}
       </section>
     </Container>
+  );
+}
+
+function HandoverDialog({
+  tasks,
+  record,
+  draft,
+  cancel,
+  submit
+}: {
+  tasks: OrganizationOpenTask[];
+  record: RecordView;
+  draft: StarsOrganizationInput;
+  cancel: () => void;
+  submit: (value: OrganizationHandover) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  const [target, setTarget] = useState("");
+  const choices = draft.assignments.flatMap((a) => {
+    const person = draft.participants.find((p) => p.id === a.participant_id);
+    if (
+      !person ||
+      person.kind !== "agent" ||
+      person.archived ||
+      (person.status ?? "active") !== "active" ||
+      (a.status ?? "active") !== "active" ||
+      !record.assignments.some((x) => x.assignment_id === a.id && x.available_for_future_execution)
+    )
+      return [];
+    return [
+      {
+        id: a.id,
+        label:
+          person.name +
+          " · " +
+          a.title +
+          " · " +
+          draft.departments.find((d) => d.id === a.department_id)?.name
+      }
+    ];
+  });
+  return (
+    <dialog ref={ref} aria-labelledby="handover-heading" onCancel={cancel}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (target)
+            submit({
+              assignment_id: target,
+              confirm: true,
+              tasks: tasks.map(({ plan_id, plan_version, node_id }) => ({
+                plan_id,
+                plan_version,
+                node_id
+              }))
+            });
+        }}
+      >
+        <div className="dialog-header">
+          <h2 id="handover-heading">Передача поручений</h2>
+        </div>
+        <div className="dialog-body">
+          <p>
+            Открытые поручения перейдут выбранному агенту. Ручные планы обновятся вместе с составом
+            команды. Завершённые работы сохранят авторство.
+          </p>
+          <ol style={{ maxHeight: "28vh", overflowY: "auto", overflowWrap: "anywhere" }}>
+            {tasks.map((t) => (
+              <li key={t.plan_id + ":" + t.node_id}>
+                {t.plan_title} · {t.title}
+              </li>
+            ))}
+          </ol>
+          {choices.length ? (
+            <label className="form-label">
+              Новый исполнитель
+              <select
+                className="form-input"
+                required
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              >
+                <option value="">Выберите агента</option>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p role="alert">
+              Нет доступных исполнителей. Сначала добавьте или возобновите другого агента.
+            </p>
+          )}
+        </div>
+        <div className="dialog-footer">
+          <button type="button" className="button" onClick={cancel}>
+            Отмена
+          </button>
+          <button type="submit" className="button primary" disabled={!target}>
+            Передать и сохранить
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }

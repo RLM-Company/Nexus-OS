@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { siteLink } from "./site-link";
 import { staticSiteDocument } from "./site-preview";
 import styles from "./sites.module.css";
 
@@ -8,7 +9,13 @@ import styles from "./sites.module.css";
  * Trusted, bounded DOM controller only. User HTML is inert and sanitized.
  * Never grant same-origin or evaluate user JavaScript in this frame.
  */
-export function interactiveSiteDocument(html: string, nonce: string, pages: string[]): string {
+export function interactiveSiteDocument(
+  html: string,
+  nonce: string,
+  pages: string[],
+  current = "index.html",
+  fragment = ""
+): string {
   if (!/^[a-z0-9-]{20,80}$/iu.test(nonce)) throw Error("INVALID_NONCE");
   const source = document.createElement("template");
   source.innerHTML = html;
@@ -55,8 +62,17 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
       }
     }
     const href = element.getAttribute("href") ?? "";
-    if (node.localName === "a" && allowed.has(href)) {
-      node.setAttribute("data-site-page", href);
+    const link = siteLink(href, current);
+    if (
+      node.localName === "a" &&
+      link &&
+      allowed.has(link.path) &&
+      !node.hasAttribute("data-site-action")
+    ) {
+      node.setAttribute(
+        "data-site-page",
+        link.path + (link.fragment ? "#" + encodeURIComponent(link.fragment) : "")
+      );
       node.setAttribute("role", "link");
       node.setAttribute("tabindex", "0");
     }
@@ -67,6 +83,8 @@ export function interactiveSiteDocument(html: string, nonce: string, pages: stri
     "'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'";
   const js = `(()=>{"use strict";const send=(kind,value)=>parent.postMessage({channel:"kosmora-site-runtime",token:${JSON.stringify(nonce)},kind,value},"*");
   const act=(event)=>{const node=event.target.closest?.("[data-site-action],[data-site-page]");if(!node)return;event.preventDefault();try{const page=node.getAttribute("data-site-page");if(page){send("navigate",page);return;}const [action,id]=node.getAttribute("data-site-action").split(":");const el=document.getElementById(id);if(!el)throw Error("Target not found");el.hidden=action==="hide"||(action==="toggle"&&!el.hidden);send("log",action+":"+id);}catch(e){send("error",String(e.message).slice(0,240));}};
+  const fragment=decodeURIComponent("${encodeURIComponent(fragment)}");
+  if(fragment)requestAnimationFrame(()=>document.getElementById(fragment)?.scrollIntoView());
   document.addEventListener("click",act);document.addEventListener("keydown",event=>{if(event.key==="Enter"&&event.target.matches("a[data-site-action],a[data-site-page]"))act(event);});send("log","Runtime ready");})();`;
   // staticSiteDocument is already a complete document. Parsing as a template
   // flattens head/body; preserve only its sanitized elements, not the old CSP.
@@ -132,17 +150,18 @@ export function SiteInteractivePreview({
       )
         return;
       const value = data.value;
-      if (data.kind === "navigate" && pages.includes(value)) {
+      const link = siteLink(value, pagePath);
+      if (data.kind === "navigate" && link && pages.includes(link.path)) {
         try {
-          const next = onNavigate(value);
+          const next = onNavigate(link.path);
           if (next === null) throw Error("PAGE_NOT_FOUND");
           const nonce = crypto.randomUUID();
           setSession({
             source: next,
             projectSource,
-            path: value,
+            path: link.path,
             nonce,
-            html: interactiveSiteDocument(next, nonce, pages)
+            html: interactiveSiteDocument(next, nonce, pages, link.path, link.fragment)
           });
           setLogs((old) => [...old.slice(-29), "Страница: " + value]);
           setError("");
@@ -157,7 +176,7 @@ export function SiteInteractivePreview({
     };
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [active, pages, onNavigate, projectSource]);
+  }, [active, pages, onNavigate, projectSource, pagePath]);
   const start = () => {
     try {
       const nonce = crypto.randomUUID();
@@ -166,7 +185,7 @@ export function SiteInteractivePreview({
         projectSource,
         path: pagePath,
         nonce,
-        html: interactiveSiteDocument(content, nonce, pages)
+        html: interactiveSiteDocument(content, nonce, pages, pagePath)
       });
       setLogs([]);
       setError("");

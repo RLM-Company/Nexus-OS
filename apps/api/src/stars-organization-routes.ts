@@ -48,6 +48,8 @@ import {
   validateOrganizationMeetingRound
 } from "@cosmora/core";
 import {
+  OrganizationHandoverSchema,
+  type OrganizationHandover,
   OrganizationTaskPlanInputSchema,
   OrganizationTaskUpdateSchema,
   OrganizationTaskTransferSchema,
@@ -59,7 +61,6 @@ import {
 } from "@cosmora/contracts";
 import {
   organizationTaskPlanView,
-  organizationReassignmentCandidates,
   validateOrganizationTaskPlan,
   validateOrganizationTaskUpdate,
   validateOrganizationTaskTransfer,
@@ -107,7 +108,11 @@ const create = Type.Object(
   { additionalProperties: false }
 );
 const update = Type.Object(
-  { expected_version: Version, configuration: StarsOrganizationInputSchema },
+  {
+    expected_version: Version,
+    configuration: StarsOrganizationInputSchema,
+    handover: Type.Optional(OrganizationHandoverSchema)
+  },
   { additionalProperties: false }
 );
 const managementRequest = {
@@ -353,7 +358,11 @@ export function registerStarsOrganizationRoutes(
   );
   app.put<{
     Params: { teamScope: string };
-    Body: { expected_version: number; configuration: StarsOrganizationInput };
+    Body: {
+      expected_version: number;
+      configuration: StarsOrganizationInput;
+      handover?: OrganizationHandover;
+    };
   }>(
     base + "/:teamScope",
     { validatorCompiler: TypeBoxValidatorCompiler, schema: { params, body: update } },
@@ -371,7 +380,15 @@ export function registerStarsOrganizationRoutes(
             identity.owner_id,
             identity.actor_id,
             request.body.expected_version,
-            request.body.configuration
+            request.body.configuration,
+            undefined,
+            request.body.handover
+              ? {
+                  input: request.body.handover,
+                  transfer: validateOrganizationTaskTransfer,
+                  rebase: validateOrganizationTaskRebase
+                }
+              : undefined
           )
         );
       })
@@ -986,6 +1003,8 @@ export function registerStarsOrganizationRoutes(
       previous_work_id: string;
       replacement_assignment_id: string;
       reason: string;
+      include_team_experience?: true;
+      inbox_sequences?: number[];
       confirm: true;
       acknowledge_cost: true;
     };
@@ -1009,6 +1028,8 @@ export function registerStarsOrganizationRoutes(
             previous_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
             replacement_assignment_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }),
             reason: Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }),
+            include_team_experience: Type.Optional(Type.Literal(true)),
+            inbox_sequences: Type.Optional(Type.Array(Version, { maxItems: 8, uniqueItems: true })),
             confirm: Type.Literal(true),
             acknowledge_cost: Type.Literal(true)
           },
@@ -1036,6 +1057,72 @@ export function registerStarsOrganizationRoutes(
               body.previous_work_id,
               body.replacement_assignment_id,
               body.reason,
+              plan,
+              org,
+              body.include_team_experience,
+              body.inbox_sequences
+            );
+            return { graph_id: body.graph_id, work_id: work.id, status: work.status };
+          }
+        );
+      })
+  );
+  app.post<{
+    Params: { teamScope: string; planId: string };
+    Body: {
+      project_id: string;
+      graph_id: string;
+      expected_graph_version: number;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      node_id: string;
+      work_id: string;
+      confirm: true;
+      acknowledge_cost: true;
+    };
+  }>(
+    base + "/:teamScope/task-plans/:planId/resume-replacement",
+    {
+      validatorCompiler: TypeBoxValidatorCompiler,
+      schema: {
+        params: Type.Object({
+          teamScope: Scope,
+          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+        }),
+        body: Type.Object(
+          {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
+            graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            expected_graph_version: Version,
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            node_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,60}$" }),
+            work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+            confirm: Type.Literal(true),
+            acknowledge_cost: Type.Literal(true)
+          },
+          { additionalProperties: false }
+        )
+      }
+    },
+    (request, reply) =>
+      ownerOnly(request, reply, (identity) => {
+        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+        const body = request.body;
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
+          identity.owner_id,
+          request.params.planId,
+          body.expected_organization_version,
+          body.expected_plan_version,
+          (plan, org) => {
+            const work = dag.resumeOrganizationReplacement(
+              body.project_id,
+              identity.owner_id,
+              body.graph_id,
+              body.expected_graph_version,
+              body.node_id,
+              body.work_id,
               plan,
               org
             );
@@ -1090,14 +1177,7 @@ export function registerStarsOrganizationRoutes(
           request.query.expected_plan_version,
           (plan, org) => ({
             graph_version: graph.version,
-            candidates:
-              graph.organization_stage?.plan_version === plan.version &&
-              graph.nodes.some(
-                (n) =>
-                  n.id === request.query.node_id && n.status === "failed" && n.attempts.length === 1
-              )
-                ? organizationReassignmentCandidates(org, graph, request.query.node_id)
-                : [],
+            candidates: dag.replacementCandidates(graph, plan, org, request.query.node_id),
             authorized: false
           })
         );
@@ -1182,9 +1262,18 @@ export function registerStarsOrganizationRoutes(
   );
   app.post<{
     Params: { teamScope: string; planId: string };
-    Body: { graph_id: string; expected_graph_version: number };
+    Body: {
+      project_id: string;
+      graph_id: string;
+      expected_graph_version: number;
+      expected_plan_version: number;
+      expected_organization_version: number;
+      confirm: true;
+      acknowledge_cost: true;
+      acknowledge_dependency_sharing: true;
+    };
   }>(
-    base + "/:teamScope/task-plans/:planId/stop-parallel",
+    base + "/:teamScope/task-plans/:planId/resume-parallel",
     {
       validatorCompiler: TypeBoxValidatorCompiler,
       schema: {
@@ -1194,8 +1283,14 @@ export function registerStarsOrganizationRoutes(
         }),
         body: Type.Object(
           {
+            project_id: Type.String({ minLength: 1, maxLength: 160 }),
             graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
-            expected_graph_version: Version
+            expected_graph_version: Version,
+            expected_plan_version: Version,
+            expected_organization_version: Version,
+            confirm: Type.Literal(true),
+            acknowledge_cost: Type.Literal(true),
+            acknowledge_dependency_sharing: Type.Literal(true)
           },
           { additionalProperties: false }
         )
@@ -1204,25 +1299,83 @@ export function registerStarsOrganizationRoutes(
     (request, reply) =>
       ownerOnly(request, reply, (identity) => {
         if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-        const graph = dag.get(request.body.graph_id, identity.owner_id);
-        if (
-          !graph?.organization_stage ||
-          graph.organization_stage.team_scope !== request.params.teamScope ||
-          graph.organization_stage.plan_id !== request.params.planId
-        )
-          return reply.code(404).send({ error: "DAG_NOT_FOUND" });
-        const saved = dag.stopOrganizationParallel(
-          graph.id,
+        const body = request.body;
+        return store.withOrganizationTaskPlan(
+          request.params.teamScope,
           identity.owner_id,
-          request.body.expected_graph_version
+          request.params.planId,
+          body.expected_organization_version,
+          body.expected_plan_version,
+          (plan, org) => {
+            const graph = dag.resumeOrganizationParallel(
+              body.project_id,
+              identity.owner_id,
+              body.graph_id,
+              body.expected_graph_version,
+              plan,
+              org
+            );
+            return {
+              graph_id: graph.id,
+              graph_version: graph.version,
+              parallel: graph.organization_parallel
+            };
+          }
         );
-        return {
-          graph_id: saved.id,
-          graph_version: saved.version,
-          parallel: saved.organization_parallel
-        };
       })
   );
+  for (const action of ["pause", "stop"] as const) {
+    app.post<{
+      Params: { teamScope: string; planId: string };
+      Body: { graph_id: string; expected_graph_version: number };
+    }>(
+      base + "/:teamScope/task-plans/:planId/" + action + "-parallel",
+      {
+        validatorCompiler: TypeBoxValidatorCompiler,
+        schema: {
+          params: Type.Object({
+            teamScope: Scope,
+            planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+          }),
+          body: Type.Object(
+            {
+              graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+              expected_graph_version: Version
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (request, reply) =>
+        ownerOnly(request, reply, (identity) => {
+          if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+          const graph = dag.get(request.body.graph_id, identity.owner_id);
+          if (
+            !graph?.organization_stage ||
+            graph.organization_stage.team_scope !== request.params.teamScope ||
+            graph.organization_stage.plan_id !== request.params.planId
+          )
+            return reply.code(404).send({ error: "DAG_NOT_FOUND" });
+          const saved =
+            action === "pause"
+              ? dag.pauseOrganizationParallel(
+                  graph.id,
+                  identity.owner_id,
+                  request.body.expected_graph_version
+                )
+              : dag.stopOrganizationParallel(
+                  graph.id,
+                  identity.owner_id,
+                  request.body.expected_graph_version
+                );
+          return {
+            graph_id: saved.id,
+            graph_version: saved.version,
+            parallel: saved.organization_parallel
+          };
+        })
+    );
+  }
   app.post<{
     Params: { teamScope: string; planId: string };
     Body: {

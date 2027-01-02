@@ -2,6 +2,12 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { expect, test, type APIRequestContext } from "@playwright/test";
+const readProject = (source: string) =>
+  JSON.parse(source) as {
+    html: string;
+    stylesheet: string;
+    resources: [{ media_type: string; data_base64: string }];
+  };
 async function project(request: APIRequestContext) {
   const response = await request.post("/api/v1/projects", {
     data: { initial_message: "Sites final acceptance", client_message_id: randomUUID() }
@@ -18,7 +24,7 @@ async function project(request: APIRequestContext) {
   return id;
 }
 const html =
-  '<html lang="ru"><head><title>Студия</title></head><body><main><h1>Студия</h1><button data-site-action="toggle:menu">Меню</button><section id="menu" hidden>Открыто</section><a href="about.html">О нас</a><img src="resources/logo.png" alt="Логотип"><form action="https://invalid.example/submit"><label>Email<input name="email" type="email" required></label><label>Количество<input name="quantity" type="number" min="2" max="10" required></label><label>Тариф<select name="plan" required><option value="basic">Базовый</option></select></label></form></main></body></html>';
+  '<html lang="ru"><head><title>Студия</title></head><body><main><h1>Студия</h1><button data-site-action="toggle:menu">Меню</button><section id="menu" hidden>Открыто</section><a href="./about.html#studio">О нас</a><img src="resources/logo.png" alt="Логотип"><form action="https://invalid.example/submit"><label>Email<input name="email" type="email" required></label><label>Количество<input name="quantity" type="number" min="2" max="10" required></label><label>Тариф<select name="plan" required><option value="basic">Базовый</option></select></label></form></main></body></html>';
 const source = JSON.stringify({
   format: "kosmora.site-project.v1",
   title: "Приёмка",
@@ -28,7 +34,7 @@ const source = JSON.stringify({
     {
       slug: "about",
       title: "О нас",
-      html: '<html><head><title>О нас</title></head><body><h1>О студии</h1><a href="index.html">На главную</a></body></html>'
+      html: '<html><head><title>О нас</title></head><body><h1 id="studio">О студии</h1><a href="index.html">На главную</a></body></html>'
     }
   ],
   resources: [],
@@ -53,13 +59,26 @@ test("S08–S13: bounded runtime, resource upload, form test, audit and verified
       "base64"
     )
   });
-  await expect.poll(async () => JSON.parse(await input.inputValue()).resources.length).toBe(1);
+  await expect
+    .poll(
+      async () =>
+        (JSON.parse(await input.inputValue()) as { resources: unknown[] }).resources.length
+    )
+    .toBe(1);
+  await canvas.getByText("Дополнительные страницы", { exact: true }).click();
+  await canvas.getByRole("button", { name: "Добавить калькулятор" }).click();
+  await expect(canvas.getByRole("textbox", { name: "HTML страницы", exact: true })).toHaveValue(
+    /data-site-form/
+  );
+  await canvas.getByText("Дополнительные страницы", { exact: true }).click();
   await canvas.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(
-    canvas.frameLocator('iframe[title="Статический предпросмотр сайта"]').getByRole("heading", {
-      name: "Студия",
-      exact: true
-    })
+    canvas
+      .frameLocator('iframe[title="Статический предпросмотр сайта"]:visible')
+      .getByRole("heading", {
+        name: "Студия",
+        exact: true
+      })
   ).toBeVisible();
   const runtime = canvas.getByRole("region", { name: "Интерактивный просмотр сайта" });
   await runtime.getByRole("button", { name: "Запустить интерактивный просмотр" }).click();
@@ -113,7 +132,30 @@ test("S08–S13: bounded runtime, resource upload, form test, audit and verified
   expect(hostedFiles["project.json"]).toBeUndefined();
   expect(hostedFiles["README.txt"]).toBeUndefined();
   expect(hostedFiles["index.html"]).toBeDefined();
+  expect(hostedFiles["estimate.html"]).toBeDefined();
   expect(hostedFiles["resources/logo.png"]).toBeDefined();
+  const deployed = await page.context().newPage();
+  await deployed.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const name = url.pathname.slice(1);
+    const data = hostedFiles[name];
+    if (url.origin !== "http://localhost:5000" || !data || route.request().method() !== "GET")
+      return route.abort();
+    return route.fulfill({
+      body: Buffer.from(data),
+      contentType: name.endsWith(".js")
+        ? "text/javascript"
+        : name.endsWith(".css")
+          ? "text/css"
+          : "text/html; charset=utf-8"
+    });
+  });
+  await deployed.goto("http://localhost:5000/estimate.html");
+  await deployed.locator("select").selectOption("1500");
+  await deployed.locator("input").fill("3");
+  await deployed.getByRole("button", { name: "Рассчитать" }).click();
+  await expect(deployed.locator("output")).toHaveText(/4\s?500/);
+  await deployed.close();
   await canvas.getByRole("button", { name: "Сохранить версию", exact: true }).click();
   await expect(canvas.getByRole("status").filter({ hasText: "Артефакт создан" })).toBeVisible();
 });
@@ -136,12 +178,12 @@ test("S10: Work proposes one CSS edit, displays diff, and applies only after exp
   await expect(canvas.getByRole("button", { name: "Применить предложение ИИ" })).toBeVisible({
     timeout: 25000
   });
-  expect(JSON.parse(await input.inputValue()).stylesheet).toBe("h1 { color: red; }");
+  expect(readProject(await input.inputValue()).stylesheet).toBe("h1 { color: red; }");
   await canvas.getByRole("button", { name: "Применить предложение ИИ" }).click();
   await expect
-    .poll(async () => JSON.parse(await input.inputValue()).stylesheet)
+    .poll(async () => readProject(await input.inputValue()).stylesheet)
     .toBe("h1 { color: blue; }");
-  expect(JSON.parse(await input.inputValue()).html).toBe(html);
+  expect(readProject(await input.inputValue()).html).toBe(html);
 });
 
 test("B01: gallery import optimizes a large raster locally without a new generation", async ({
@@ -202,9 +244,14 @@ test("B01: gallery import optimizes a large raster locally without a new generat
   await picker.getByRole("button", { name: "Загрузить галерею" }).click();
   await picker.getByRole("combobox").selectOption(job);
   await picker.getByRole("button", { name: "Оптимизировать и добавить", exact: true }).click();
-  await expect.poll(async () => JSON.parse(await input.inputValue()).resources.length).toBe(1);
-  const asset = JSON.parse(await input.inputValue()).resources[0];
+  await expect
+    .poll(
+      async () =>
+        (JSON.parse(await input.inputValue()) as { resources: unknown[] }).resources.length
+    )
+    .toBe(1);
+  const asset = readProject(await input.inputValue()).resources[0];
   expect(asset.media_type).toBe("image/webp");
   expect(Buffer.from(asset.data_base64, "base64").length).toBeLessThanOrEqual(65536);
-  expect(JSON.parse(await input.inputValue()).html).toBe(html);
+  expect(readProject(await input.inputValue()).html).toBe(html);
 });

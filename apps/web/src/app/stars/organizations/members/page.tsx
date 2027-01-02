@@ -1,17 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   OrganizationMembership,
   OrganizationMemberPage,
   OrganizationMemberWorkspace,
   SharedOrganizationMemoryPage
 } from "@cosmora/contracts";
-import { membershipRequest } from "../organization-members";
+import { MemberRequestError, membershipRequest } from "../organization-members";
 import styles from "../organization.module.css";
 
 const endpoint = "/api/v1/stars/organization-memberships";
+const membershipUrl = (id: string) => endpoint + "/" + encodeURIComponent(id);
+
+async function readWorkspace(id: string, signal: AbortSignal, before?: number) {
+  const view = await membershipRequest<OrganizationMemberWorkspace>(
+    membershipUrl(id) + "/workspace" + (before ? "?before=" + before : ""),
+    signal
+  );
+  if (
+    view.membership.id !== id ||
+    view.membership.status !== "active" ||
+    view.execution_enabled !== false
+  )
+    throw Error("SCOPE_MISMATCH");
+  return view;
+}
+
 export default function MyMembershipsPage() {
   const [page, setPage] = useState<OrganizationMemberPage>({ items: [], next_cursor: null });
   const [workspace, setWorkspace] = useState<OrganizationMemberWorkspace | null>(null);
@@ -20,12 +36,13 @@ export default function MyMembershipsPage() {
   const [issue, setIssue] = useState("");
   const controller = useRef<AbortController | null>(null);
   const lock = useRef(false);
+  const refreshPending = useRef(false);
   useEffect(() => {
     const c = new AbortController();
     controller.current = c;
     return () => c.abort();
   }, []);
-  const run = async (fn: (signal: AbortSignal) => Promise<void>) => {
+  const run = useCallback(async (fn: (signal: AbortSignal) => Promise<void>) => {
     const signal = controller.current?.signal;
     if (!signal || signal.aborted || lock.current) return;
     lock.current = true;
@@ -33,12 +50,16 @@ export default function MyMembershipsPage() {
     setIssue("");
     try {
       await fn(signal);
-    } catch {
+    } catch (error) {
       if (!signal.aborted) {
         setWorkspace(null);
         setMemory(null);
         setPage({ items: [], next_cursor: null });
-        setIssue("Доступ или операция не подтверждены. Обновите список приглашений.");
+        setIssue(
+          error instanceof MemberRequestError && [401, 403, 404, 410, 423].includes(error.status)
+            ? "Доступ к должности больше недоступен. Обновите приглашения."
+            : "Доступ или операция не подтверждены. Обновите список приглашений."
+        );
       }
     } finally {
       if (!signal.aborted) {
@@ -46,7 +67,45 @@ export default function MyMembershipsPage() {
         setBusy(false);
       }
     }
-  };
+  }, []);
+  const memberId = workspace?.membership.id;
+  const memoryOpen = memory !== null;
+  useEffect(() => {
+    if (!memberId) return;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      if (lock.current) {
+        refreshPending.current = true;
+        return;
+      }
+      refreshPending.current = false;
+      void run(async (signal) => {
+        // Hide previously granted data while the server rechecks the membership.
+        const view = await readWorkspace(memberId, signal);
+        const shared = memoryOpen
+          ? await membershipRequest<SharedOrganizationMemoryPage>(
+              membershipUrl(memberId) + "/memory",
+              signal
+            )
+          : null;
+        if (!signal.aborted) {
+          setWorkspace(view);
+          setMemory(shared);
+        }
+      });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    // A focus change during a user's request still schedules a fresh check.
+    if (!busy && refreshPending.current) refresh();
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [memberId, memoryOpen, run, busy]);
   const load = (after?: string) =>
     void run(async (signal) => {
       setWorkspace(null);
@@ -66,21 +125,8 @@ export default function MyMembershipsPage() {
   const open = (m: OrganizationMembership, before?: number) =>
     void run(async (signal) => {
       setMemory(null);
-      const next = await membershipRequest<OrganizationMemberWorkspace>(
-        endpoint +
-          "/" +
-          encodeURIComponent(m.id) +
-          "/workspace" +
-          (before ? "?before=" + before : ""),
-        signal
-      );
+      const next = await readWorkspace(m.id, signal, before);
       if (signal.aborted) return;
-      if (
-        next.membership.id !== m.id ||
-        next.membership.status !== "active" ||
-        next.execution_enabled !== false
-      )
-        throw Error("SCOPE_MISMATCH");
       setWorkspace((old) => ({
         ...next,
         messages:
@@ -113,8 +159,8 @@ export default function MyMembershipsPage() {
       <Link href="/stars/organizations">← Организации</Link>
       <h1>Мои приглашения и должности</h1>
       <p>
-        Принятие приглашения открывает только собственную должность и её новые входящие сообщения.
-        Доступ к чужим проектам и инструментам не выдаётся.
+        Принятие приглашения открывает только собственную должность и её новые входящие сообщения. В
+        рабочей области также видны корпоративные знания, которыми поделился владелец.
       </p>
       <button type="button" disabled={busy} onClick={() => load()}>
         Обновить приглашения
@@ -193,7 +239,7 @@ export default function MyMembershipsPage() {
           Ещё приглашения
         </button>
       )}
-      {workspace && (
+      {workspace && !busy && (
         <section className={styles.panel}>
           <h2>
             {workspace.organization_name} · {workspace.assignment_title}

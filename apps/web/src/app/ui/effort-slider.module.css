@@ -311,3 +311,8 @@ details[data-model-picker] .panel.panel.panel {
     }
   }
 }
+
+.mirage {
+  padding: 0 10px 6px;
+  overflow-wrap: anywhere;
+}

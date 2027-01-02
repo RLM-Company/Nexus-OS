@@ -543,6 +543,7 @@ it.each([
           agent_profile: {
             function: "Research",
             behavior: "Check facts",
+            goal: "Keep release estimates evidence based",
             instructions: "Use the supplied task only",
             lifetime: "permanent"
           }
@@ -780,6 +781,7 @@ it.each([
           /^cosmora-org-/
         );
         expect(JSON.stringify(f.calls)).toContain("Cite evidence");
+        expect(JSON.stringify(f.calls)).toContain("Keep release estimates evidence based");
         expect(f.dag.get(graph.id, owner)?.nodes[0]?.status).toBe("completed");
       } else {
         expect(work.status).toBe("failed");
@@ -1509,14 +1511,83 @@ it.each([
   }
 });
 
-it.each(["replace", "failed replacement", "roster revoked", "reject live task"] as const)(
+it.each([
+  "replace",
+  "failed replacement",
+  "roster revoked",
+  "reject live task",
+  "shared experience",
+  "experience declined",
+  "experience link removed",
+  "selected attachment",
+  "corrupt selected attachment",
+  "parallel corrupt selected attachment"
+] as const)(
   "reassigns only a failed independent task to a permitted fallback: %s",
   async (scenario) => {
+    const testExperience = scenario.startsWith("experience") || scenario === "shared experience";
+    const includeExperience = testExperience && scenario !== "experience declined";
+    const mentorLesson = "Verify currency before totaling";
+    const learnedResult = "Adapted currency verification";
+    const parallelRestore = scenario === "parallel corrupt selected attachment";
+    const testAttachment = scenario.includes("selected attachment");
+    const attachmentContent = "Verified supplier exports 81279.";
+    let sequence: number | undefined;
+    let attachmentId: string | undefined;
     let reviews = 0;
     const f = await fixture({
       output: (request) => {
         if (
+          request.task_type === "manager_work_draft" &&
+          String(request.messages[1]?.content).includes("Attachment seed")
+        ) {
+          return {
+            files: [
+              { name: "totals.md", content: attachmentContent },
+              { name: "unselected.md", content: "Unselected private ledger 38126" },
+              {
+                name: "organization_messages.json",
+                content: JSON.stringify([
+                  {
+                    assignment_id: "b",
+                    text: "Use reconciled exports",
+                    artifact_names: ["totals.md"]
+                  }
+                ])
+              }
+            ]
+          };
+        }
+        if (request.task_type === "manager_work_draft" && testExperience) {
+          const input = String(request.messages[1]?.content);
+          for (const [marker, lesson] of [
+            ["Mentor seed", mentorLesson],
+            ["Personal seed", "Private rounding workflow"],
+            ["Other team seed", "Foreign currency workflow"]
+          ]) {
+            if (input.includes(marker!))
+              return {
+                files: [
+                  { name: "result.md", content: "Restricted source file 82461" },
+                  {
+                    name: "stars-case.json",
+                    content: JSON.stringify({
+                      situation: "Verify supplier currency",
+                      action: "Audit supplier currency",
+                      outcome: "Totals reconciled",
+                      lesson,
+                      result: "worked"
+                    })
+                  }
+                ]
+              };
+          }
+          if (input.includes(mentorLesson))
+            return { files: [{ name: "result.md", content: learnedResult }] };
+        }
+        if (
           request.task_type === "manager_work_review" &&
+          !String(request.messages[1]?.content).includes(" seed") &&
           (++reviews === 1 || scenario === "failed replacement")
         )
           return { verdict: "FAIL", reason: "Result does not satisfy the task" };
@@ -1558,6 +1629,99 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
       ]
     };
     const org = orgStore.createOrganization(owner, owner, "recovery", configuration);
+    if (testAttachment) {
+      const sourcePlan = orgStore.createOrganizationTaskPlan(
+        org.team_scope,
+        owner,
+        owner,
+        {
+          client_request_id: "attachment-source",
+          expected_version: org.version,
+          title: "Source",
+          nodes: [
+            {
+              id: "seed",
+              title: "Attachment seed",
+              goal: "Attachment seed for a new report",
+              depends_on: [],
+              assignment_id: "c"
+            }
+          ]
+        },
+        validateOrganizationTaskPlan
+      );
+      const sourceGraph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, sourcePlan, org);
+      const source = f.dag.dispatchOrganizationNode(
+        f.project.id,
+        owner,
+        owner,
+        sourceGraph.id,
+        sourceGraph.version,
+        "seed",
+        sourcePlan,
+        org,
+        { inbox_sequences: [], recipient_assignment_ids: ["b"] }
+      );
+      await f.coordinator.execute(source.id, owner);
+      expect(f.store.get(source.id, owner)?.status).toBe("completed");
+      const message = orgStore.organizationMessages(org.team_scope, owner).items[0]!;
+      sequence = message.sequence;
+      attachmentId = message.artifacts![0]!.artifact_id;
+      f.calls.length = 0;
+    }
+    if (testExperience) {
+      orgStore.saveOrganizationCanvas(org.team_scope, owner, {
+        expected_organization_version: org.version,
+        expected_version: 0,
+        canvas: {
+          nodes: [],
+          viewport: { zoom: 1, x: 0, y: 0 },
+          edges: [{ id: "peer", from: "b", to: "c", kind: "collaboration", label: "" }]
+        }
+      });
+      const other = orgStore.createOrganization(owner, owner, "unrelated", configuration);
+      for (const [team, marker, experience] of [
+        [org, "Mentor seed", "network"],
+        [org, "Personal seed", "personal"],
+        [other, "Other team seed", "network"]
+      ] as const) {
+        const plan = orgStore.createOrganizationTaskPlan(
+          team.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: marker.replaceAll(" ", "-"),
+            expected_version: team.version,
+            title: marker,
+            nodes: [
+              {
+                id: "seed",
+                title: marker,
+                goal: marker + " for supplier currency",
+                depends_on: [],
+                assignment_id: "c"
+              }
+            ]
+          },
+          validateOrganizationTaskPlan
+        );
+        const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, team);
+        const work = f.dag.dispatchOrganizationNode(
+          f.project.id,
+          owner,
+          owner,
+          graph.id,
+          graph.version,
+          "seed",
+          plan,
+          team,
+          { experience, inbox_sequences: [], recipient_assignment_ids: [] }
+        );
+        await f.coordinator.execute(work.id, owner);
+        expect(f.store.get(work.id, owner)?.status).toBe("completed");
+      }
+      f.calls.length = 0;
+    }
     const plan = orgStore.createOrganizationTaskPlan(
       org.team_scope,
       owner,
@@ -1570,7 +1734,9 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
           {
             id: "brief",
             title: "Brief",
-            goal: "Create a verified report",
+            goal: testExperience
+              ? "Verify supplier currency for a new report"
+              : "Create a verified report",
             depends_on: [],
             assignment_id: "a"
           }
@@ -1611,13 +1777,36 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
         confirm: true,
         acknowledge_cost: true
       };
-      const dispatched = await app.inject({
-        method: "POST",
-        url: base + "/dispatch",
-        payload: common
-      });
-      expect(dispatched.statusCode).toBe(200);
-      const first = dispatched.json<{ work_id: string }>().work_id;
+      let first: string;
+      if (parallelRestore) {
+        f.policy.updateProfile({
+          projectId: f.project.id,
+          baseLevel: "A4",
+          overrides: [],
+          expectedVersion: f.policy.getProfile(f.project.id)!.version
+        });
+        f.dag.armOrganizationParallel(
+          f.project.id,
+          owner,
+          graph.id,
+          graph.version,
+          ["brief"],
+          1,
+          5,
+          plan,
+          org
+        );
+        f.dag.advance();
+        first = f.dag.get(graph.id, owner)!.nodes[0]!.attempts[0]!.work_id;
+      } else {
+        const dispatched = await app.inject({
+          method: "POST",
+          url: base + "/dispatch",
+          payload: common
+        });
+        expect(dispatched.statusCode).toBe(200);
+        first = dispatched.json<{ work_id: string }>().work_id;
+      }
       const replace = (payload: Record<string, unknown>) =>
         app.inject({ method: "POST", url: base + "/reassign", payload });
       const request = () => ({
@@ -1625,7 +1814,9 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
         expected_graph_version: f.dag.get(graph.id, owner)!.version,
         previous_work_id: first,
         replacement_assignment_id: "b",
-        reason: "Independent second review"
+        reason: "Independent second review",
+        ...(includeExperience ? { include_team_experience: true } : {}),
+        ...(sequence ? { inbox_sequences: [sequence] } : {})
       });
       expect((await replace(request())).statusCode).toBe(409);
       if (scenario === "reject live task") {
@@ -1633,6 +1824,7 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
         return;
       }
       await f.coordinator.execute(first, owner);
+      if (parallelRestore) f.dag.advance();
       expect(f.store.get(first, owner)?.status).toBe("failed");
       const failed = f.dag.get(graph.id, owner)!;
       expect(failed.nodes[0]?.status).toBe("failed");
@@ -1672,19 +1864,157 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
         expect(f.store.list(f.project.id, owner)).toHaveLength(1);
         return;
       }
+      expect((await replace({ ...payload, include_team_experience: "personal" })).statusCode).toBe(
+        400
+      );
+      if (sequence) {
+        expect((await replace({ ...payload, inbox_sequences: [sequence + 1] })).statusCode).toBe(
+          409
+        );
+        const other = orgStore.createOrganization(
+          owner,
+          owner,
+          "unrelated-attachment",
+          configuration
+        );
+        const foreign = orgStore.recordOrganizationMessage(
+          other.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: "other-attachment",
+            expected_version: other.version,
+            target: { kind: "direct", assignment_id: "b" },
+            text: "Foreign team note"
+          },
+          () => [
+            {
+              assignment_id: "b",
+              participant_id: "b",
+              department_id: "d",
+              name: "Fallback",
+              title: "Investigator"
+            }
+          ]
+        );
+        const wrongRecipient = orgStore.recordOrganizationMessage(
+          org.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: "wrong-recipient",
+            expected_version: org.version,
+            target: { kind: "direct", assignment_id: "a" },
+            text: "Original executor only"
+          },
+          () => [
+            {
+              assignment_id: "a",
+              participant_id: "a",
+              department_id: "d",
+              name: "Primary",
+              title: "Investigator"
+            }
+          ]
+        );
+        for (const message of [foreign, wrongRecipient]) {
+          expect(
+            (await replace({ ...payload, inbox_sequences: [message.sequence] })).statusCode
+          ).toBe(409);
+        }
+      }
       const accepted = await replace(payload);
       expect(accepted.statusCode).toBe(200);
       const receipt = accepted.json<{ work_id: string; status: string }>();
       expect(receipt.status).toBe("queued");
       expect((await replace(payload)).json()).toEqual(accepted.json());
+      const withoutConsent = { ...payload, include_team_experience: undefined };
+      expect(
+        (
+          await replace(
+            includeExperience ? withoutConsent : { ...payload, include_team_experience: true }
+          )
+        ).statusCode
+      ).toBe(409);
       expect((await replace({ ...payload, reason: "different" })).statusCode).toBe(409);
       expect(f.store.organizationWorkAllowed(f.store.get(first, owner)!)).toBe(false);
       const queued = f.store.get(receipt.work_id, owner)!;
       expect(queued.dag_binding?.organization_reassignment?.assignment_id).toBe("b");
       expect(JSON.stringify(queued.materials)).toContain("Replacement investigator");
-      expect(queued.dag_binding?.organization_communication?.inbox_sequences).toEqual([]);
+      expect(queued.dag_binding?.organization_communication?.inbox_sequences).toEqual(
+        sequence ? [sequence] : []
+      );
       expect(f.dag.get(graph.id, owner)?.nodes[0]?.attempts[0]).toEqual(snapshot);
+      if (scenario === "experience link removed") {
+        orgStore.saveOrganizationCanvas(org.team_scope, owner, {
+          expected_organization_version: org.version,
+          expected_version: 1,
+          canvas: { nodes: [], viewport: { zoom: 1, x: 0, y: 0 }, edges: [] }
+        });
+      }
+      if (scenario === "corrupt selected attachment" || parallelRestore) {
+        const resumePlan = () =>
+          f.dag.resumeOrganizationParallel(
+            f.project.id,
+            owner,
+            graph.id,
+            f.dag.get(graph.id, owner)!.version,
+            plan,
+            org
+          );
+        if (parallelRestore) resumePlan();
+        if (!attachmentId) throw Error("Missing fixture attachment");
+        f.db.sqlite
+          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+          .run("Corrupted bytes", attachmentId);
+        await f.coordinator.execute(receipt.work_id, owner);
+        expect(f.store.get(receipt.work_id, owner)).toMatchObject({
+          status: "blocked",
+          error_code: "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
+        });
+        expect(f.dag.get(graph.id, owner)?.nodes[0]?.blocked_reason).toBe(
+          "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
+        );
+        expect(f.calls).toHaveLength(3);
+        if (parallelRestore) {
+          f.dag.advance();
+          const blocked = f.dag.get(graph.id, owner)!;
+          expect(blocked.organization_parallel?.status).toBe("running");
+          f.dag.pauseOrganizationParallel(graph.id, owner, blocked.version);
+          resumePlan();
+          expect(f.store.pending()).toHaveLength(0);
+        }
+        const held = f.dag.get(graph.id, owner)!;
+        const resume = (extra: Record<string, unknown> = {}) =>
+          app.inject({
+            method: "POST",
+            url: base + "/resume-replacement",
+            payload: {
+              ...common,
+              expected_graph_version: held.version,
+              work_id: receipt.work_id,
+              ...extra
+            }
+          });
+        expect((await resume({ confirm: false })).statusCode).toBe(400);
+        expect((await resume({ work_id: first })).statusCode).toBe(409);
+        expect((await resume()).json()).toEqual({ error: "ORGANIZATION_ARTIFACT_UNAVAILABLE" });
+        expect(f.calls).toHaveLength(3);
+        expect(f.store.pending()).toHaveLength(0);
+        f.db.sqlite
+          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+          .run(attachmentContent, attachmentId);
+        const resumed = await resume();
+        expect(resumed.statusCode, resumed.body).toBe(200);
+        expect(resumed.json()).toMatchObject({ work_id: receipt.work_id, status: "queued" });
+        expect((await resume()).statusCode).toBe(409);
+        expect(f.calls).toHaveLength(3);
+      }
       await f.coordinator.execute(receipt.work_id, owner);
+      if (parallelRestore) {
+        f.dag.advance();
+        expect(f.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("completed");
+      }
       const current = f.dag.get(graph.id, owner)!;
       expect(current.nodes[0]?.attempts).toHaveLength(2);
       expect(current.nodes[0]?.status).toBe(
@@ -1693,21 +2023,113 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
       expect(f.store.get(first, owner)?.status).toBe("failed");
       const drafts = f.calls.filter((call) => call.task_type === "manager_work_draft");
       expect(drafts).toHaveLength(2);
+      if (testAttachment) {
+        expect(agentMaterials(f.calls, 1)).toMatchObject({
+          communication: {
+            inbox: [{ sequence, author: { kind: "agent", assignment_id: "c", relation: "peer" } }],
+            verified_artifacts: [
+              { artifact_id: attachmentId, name: "totals.md", content: attachmentContent }
+            ],
+            permitted_recipients: []
+          }
+        });
+        expect(JSON.stringify(drafts)).not.toContain("Unselected private ledger");
+      }
+      if (testExperience) {
+        expect(JSON.stringify(drafts[0])).not.toContain(mentorLesson);
+        const input = String(drafts[1]?.messages[1]?.content);
+        expect(input.includes(mentorLesson)).toBe(scenario === "shared experience");
+        expect(input).not.toMatch(
+          /Private rounding workflow|Foreign currency workflow|Restricted source file/
+        );
+        expect(f.store.file(receipt.work_id, owner, "result.md") === learnedResult).toBe(
+          scenario === "shared experience"
+        );
+        expect(f.store.file(receipt.work_id, owner, "stars-case.json")).toBeNull();
+      }
       expect(drafts[0]?.agent_id).not.toBe(drafts[1]?.agent_id);
       expect((await replace({ ...payload, previous_work_id: receipt.work_id })).statusCode).toBe(
         409
       );
-      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(
+        testExperience ? 5 : testAttachment ? 3 : 2
+      );
     } finally {
       await app.close();
     }
   }
 );
 
-it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as const)(
-  "runs bounded organization dependency waves: %s",
+const parallelScenarios = [
+  "complete",
+  "corrupt evidence",
+  "stop",
+  "restart",
+  "revoke policy",
+  "partial restart",
+  "stop after restart",
+  "restart changed policy",
+  "interrupted attempt",
+  "simultaneous",
+  "two organizations",
+  "pause during execution",
+  "suspended agent",
+  "parallel replacement",
+  "queued handoff",
+  "restart with replacement",
+  "replacement rejected"
+] as const;
+it.each(parallelScenarios)(
+  "runs bounded organization dependency waves with durable assignments: %s",
   async (scenario) => {
-    const f = await fixture({ maxConcurrentWork: 2 });
+    const directory = mkdtempSync(join(tmpdir(), "stars-parallel-"));
+    cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+    const path = join(directory, "parallel.db");
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let entered = 0;
+    let unlock!: () => void;
+    const together = new Promise<void>((resolve) => {
+      unlock = resolve;
+    });
+    const repair = [
+      "parallel replacement",
+      "queued handoff",
+      "restart with replacement",
+      "replacement rejected"
+    ].includes(scenario);
+    const queuedHandoff = scenario === "queued handoff";
+    let reviews = 0;
+    const f = await fixture({
+      path,
+      maxConcurrentWork: 2,
+      output: (request) => {
+        if (
+          repair &&
+          !queuedHandoff &&
+          request.task_type === "manager_work_review" &&
+          (++reviews === 2 || (reviews === 3 && scenario === "replacement rejected"))
+        )
+          return { verdict: "FAIL", reason: "Check missing evidence" };
+        return undefined;
+      },
+      onCall: async (request) => {
+        if (scenario === "pause during execution" && request.task_type === "manager_work_plan") {
+          started();
+          await together;
+        }
+        if (
+          ["simultaneous", "two organizations"].includes(scenario) &&
+          request.task_type === "manager_work_plan" &&
+          ++entered <= 2
+        ) {
+          if (entered === 2) unlock();
+          await together;
+        }
+      }
+    });
     f.policy.updateProfile({
       projectId: f.project.id,
       baseLevel: "A4",
@@ -1744,6 +2166,35 @@ it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as 
         }
       ]
     };
+    if (repair) {
+      configuration.participants.push(
+        { id: "m", name: "Manager", kind: "agent", autonomy: "A3" },
+        { id: "c", name: "Fallback", kind: "agent", autonomy: "A2" }
+      );
+      configuration.assignments.forEach((a) => {
+        a.manager_assignment_id = "m";
+      });
+      configuration.assignments.push(
+        {
+          id: "m",
+          participant_id: "m",
+          department_id: "d",
+          manager_assignment_id: null,
+          role: "manager",
+          title: "Manager",
+          autonomy: "A3"
+        },
+        {
+          id: "c",
+          participant_id: "c",
+          department_id: "d",
+          manager_assignment_id: "m",
+          role: "executor",
+          title: "Fallback",
+          autonomy: "A2"
+        }
+      );
+    }
     const org = orgStore.createOrganization(owner, owner, "parallel", configuration);
     const plan = orgStore.createOrganizationTaskPlan(
       org.team_scope,
@@ -1823,6 +2274,64 @@ it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as 
         });
       expect((await arm({ ...body, node_ids: ["join"] })).statusCode).toBe(409);
       expect((await arm({ ...body, acknowledge_dependency_sharing: false })).statusCode).toBe(400);
+      if (scenario === "two organizations") {
+        const other = orgStore.createOrganization(owner, owner, "second-team", {
+          ...configuration,
+          name: "Second team"
+        });
+        const secondPlan = orgStore.createOrganizationTaskPlan(
+          other.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: "second-plan",
+            expected_version: other.version,
+            title: "Second research",
+            nodes: [
+              {
+                id: "left",
+                title: "Other left",
+                goal: "Distinct second finding",
+                depends_on: [],
+                assignment_id: "a"
+              }
+            ]
+          },
+          validateOrganizationTaskPlan
+        );
+        const second = f.dag.stageOrganizationPlan(f.project.id, owner, owner, secondPlan, other);
+        expect((await arm({ ...body, node_ids: ["left"], max_parallel: 1 })).statusCode).toBe(200);
+        f.dag.armOrganizationParallel(
+          f.project.id,
+          owner,
+          second.id,
+          second.version,
+          ["left"],
+          1,
+          5,
+          secondPlan,
+          other
+        );
+        f.dag.advance();
+        const ids = [graph, second].map(
+          (g) => f.dag.get(g.id, owner)!.nodes.find((n) => n.id === "left")!.attempts[0]!.work_id
+        );
+        expect(new Set(ids).size).toBe(2);
+        expect(f.store.organizationActiveSlots(owner, org).get("a")).toBe(1);
+        expect(f.store.organizationActiveSlots(owner, other).get("a")).toBe(1);
+        await Promise.all(ids.map((id) => f.coordinator.execute(id, owner)));
+        f.dag.advance();
+        expect(entered).toBe(2);
+        expect(f.calls.filter((call) => call.task_type === "manager_work_review")).toHaveLength(2);
+        for (const [index, g] of [graph, second].entries()) {
+          const updated = f.dag.get(g.id, owner)!;
+          expect(updated.organization_parallel?.status).toBe("completed");
+          const artifacts = updated.nodes.find((n) => n.id === "left")!.artifacts;
+          expect(artifacts.map((file) => file.work_id)).toEqual([ids[index]]);
+          expect(f.store.get(ids[index]!, owner)?.review?.verdict).toBe("PASS");
+        }
+        return;
+      }
       expect((await arm(body)).statusCode).toBe(200);
       expect(f.store.list(f.project.id, owner)).toHaveLength(0);
       f.dag.advance();
@@ -1833,6 +2342,352 @@ it.each(["complete", "corrupt evidence", "stop", "restart", "revoke policy"] as 
       expect(wave.nodes.find((n) => n.id === "join")?.attempts).toHaveLength(0);
       expect(f.store.list(f.project.id, owner)).toHaveLength(2);
       expect(f.calls).toHaveLength(0);
+      if (repair) {
+        await f.coordinator.execute(left, owner);
+        if (queuedHandoff) {
+          const fresh = f.dag.get(graph.id, owner)!;
+          f.dag.pauseOrganizationParallel(graph.id, owner, fresh.version);
+        } else await f.coordinator.execute(right, owner);
+        f.dag.advance();
+        const paused = f.dag.get(graph.id, owner)!;
+        expect(paused.organization_parallel).toMatchObject({
+          status: "paused",
+          reason: queuedHandoff ? "OWNER_PAUSED" : "PARALLEL_TASK_FAILED"
+        });
+        const common = {
+          project_id: f.project.id,
+          graph_id: graph.id,
+          expected_graph_version: paused.version,
+          expected_plan_version: plan.version,
+          expected_organization_version: org.version,
+          confirm: true,
+          acknowledge_cost: true
+        };
+        const replace = (candidate: string) =>
+          app.inject({
+            method: "POST",
+            url: base + "/reassign",
+            payload: {
+              ...common,
+              node_id: "right",
+              previous_work_id: right,
+              replacement_assignment_id: candidate,
+              reason: "Verify sources independently"
+            }
+          });
+        const resume = () =>
+          app.inject({
+            method: "POST",
+            url: base + "/resume-parallel",
+            payload: {
+              ...common,
+              expected_graph_version: f.dag.get(graph.id, owner)!.version,
+              acknowledge_dependency_sharing: true
+            }
+          });
+        if (!queuedHandoff) expect((await resume()).statusCode).toBe(409);
+        const candidates = () =>
+          app.inject({
+            method: "GET",
+            url:
+              base +
+              "/reassignment-candidates?" +
+              new URLSearchParams({
+                graph_id: graph.id,
+                node_id: "right",
+                expected_organization_version: String(org.version),
+                expected_plan_version: String(plan.version)
+              }).toString()
+          });
+        expect(
+          (await candidates())
+            .json<{ candidates: { assignment_id: string }[] }>()
+            .candidates.map((c) => c.assignment_id)
+        ).toEqual(["a", "c"]);
+        expect((await replace("m")).statusCode).toBe(409);
+        const receipt = await replace("c");
+        expect(receipt.statusCode, receipt.body).toBe(200);
+        const replacement = receipt.json<{ work_id: string }>().work_id;
+        expect((await replace("c")).json()).toEqual(receipt.json());
+        expect((await candidates()).json<{ candidates: unknown[] }>().candidates).toEqual([]);
+        expect((await replace("a")).statusCode).toBe(409);
+        await f.coordinator.execute(replacement, owner);
+        expect(f.calls).toHaveLength(queuedHandoff ? 3 : 6);
+        if (queuedHandoff) {
+          expect(f.store.get(right, owner)).toMatchObject({
+            status: "failed",
+            error_code: "REPLACED_BEFORE_START",
+            model_requests: 0
+          });
+          await f.coordinator.execute(right, owner);
+          expect(f.calls).toHaveLength(3);
+        }
+        expect(f.store.pending()).toEqual([]);
+        if (scenario === "restart with replacement") {
+          const original = f.store.runtime
+            .artifacts(f.project.id, owner, left)
+            .find((a) => a.published)!;
+          f.close();
+          const restored = await fixture({ path, maxConcurrentWork: 2 });
+          restored.store.recover();
+          restored.dag.recoverAutomation();
+          restored.dag.reconcileAll();
+          restored.dag.advance();
+          const held = restored.dag.get(graph.id, owner)!;
+          expect(held.organization_parallel?.status).toBe("paused");
+          expect(restored.store.pending()).toEqual([]);
+          expect(restored.calls).toHaveLength(0);
+          restored.dag.resumeOrganizationParallel(
+            f.project.id,
+            owner,
+            graph.id,
+            held.version,
+            plan,
+            org
+          );
+          expect(restored.store.pending().map((w) => w.id)).toEqual([replacement]);
+          await restored.coordinator.execute(replacement, owner);
+          restored.dag.advance();
+          const merged = restored.dag.get(graph.id, owner)!.nodes.find((n) => n.id === "join")!
+            .attempts[0]!;
+          const corrected = restored.store.runtime
+            .artifacts(f.project.id, owner, replacement)
+            .find((a) => a.published)!;
+          expect(merged.source_artifact_ids.sort()).toEqual([original.id, corrected.id].sort());
+          await restored.coordinator.execute(merged.work_id, owner);
+          restored.dag.advance();
+          expect(restored.dag.get(graph.id, owner)?.organization_parallel?.status).toBe(
+            "completed"
+          );
+          expect(restored.calls).toHaveLength(6);
+          expect(restored.store.list(f.project.id, owner)).toHaveLength(4);
+          return;
+        }
+        const resumed = await resume();
+        expect(resumed.statusCode, resumed.body).toBe(200);
+        expect(f.store.pending().map((w) => w.id)).toEqual([replacement]);
+        await f.coordinator.execute(replacement, owner);
+        f.dag.advance();
+        const next = f.dag.get(graph.id, owner)!;
+        expect(next.nodes.find((n) => n.id === "left")?.attempts).toEqual(
+          paused.nodes.find((n) => n.id === "left")?.attempts
+        );
+        expect(next.nodes.find((n) => n.id === "right")?.attempts.map((a) => a.work_id)).toEqual([
+          right,
+          replacement
+        ]);
+        const joined = next.nodes.find((n) => n.id === "join")!;
+        if (scenario === "replacement rejected") {
+          expect(next.organization_parallel?.status).toBe("stopped");
+          expect((await resume()).statusCode).toBe(409);
+          expect(joined.attempts).toHaveLength(0);
+          expect(f.calls).toHaveLength(9);
+          return;
+        }
+        const refs = [left, replacement].map(
+          (id) => f.store.runtime.artifacts(f.project.id, owner, id).find((a) => a.published)!.id
+        );
+        expect(joined.attempts[0]?.source_artifact_ids.sort()).toEqual(refs.sort());
+        await f.coordinator.execute(joined.attempts[0]!.work_id, owner);
+        f.dag.advance();
+        expect(f.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("completed");
+        expect(f.calls).toHaveLength(queuedHandoff ? 9 : 12);
+        return;
+      }
+      if (scenario === "pause during execution") {
+        const execution = f.coordinator.execute(left, owner);
+        await running;
+        try {
+          const version = f.dag.get(graph.id, owner)!.version;
+          const response = await app.inject({
+            method: "POST",
+            url: base + "/pause-parallel",
+            payload: { graph_id: graph.id, expected_graph_version: version }
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          expect(f.store.pending()).toEqual([]);
+          await f.coordinator.execute(right, owner);
+          expect(f.store.get(right, owner)?.status).toBe("queued");
+          expect(f.calls).toHaveLength(1);
+        } finally {
+          unlock();
+          await execution;
+        }
+        f.dag.advance();
+        expect(f.store.get(left, owner)?.status).toBe("completed");
+        expect(f.calls).toHaveLength(3);
+        const paused = f.dag.get(graph.id, owner)!;
+        expect(paused.organization_parallel?.reason).toBe("OWNER_PAUSED");
+        f.dag.resumeOrganizationParallel(f.project.id, owner, graph.id, paused.version, plan, org);
+        expect(f.store.pending().map((w) => w.id)).toEqual([right]);
+        await f.coordinator.execute(right, owner);
+        f.dag.advance();
+        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+        return;
+      }
+      if (scenario === "simultaneous") {
+        await Promise.all([
+          f.coordinator.execute(left, owner),
+          f.coordinator.execute(right, owner)
+        ]);
+        expect(entered).toBe(2);
+        expect(f.calls).toHaveLength(6);
+        f.dag.advance();
+        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+        return;
+      }
+      if (
+        [
+          "partial restart",
+          "stop after restart",
+          "restart changed policy",
+          "interrupted attempt",
+          "suspended agent"
+        ].includes(scenario)
+      ) {
+        await f.coordinator.execute(left, owner);
+        const artifact = f.store.runtime
+          .artifacts(f.project.id, owner, left)
+          .find((a) => a.published)!;
+        expect(f.calls).toHaveLength(3);
+        if (scenario === "interrupted attempt")
+          expect(f.store.claim(f.store.get(right, owner)!)).toBeTruthy();
+        const other = orgStore.createOrganization(owner, owner, "separate", {
+          ...configuration,
+          name: "Other"
+        });
+        f.close();
+        const r = await fixture({ path, maxConcurrentWork: 2 });
+        r.store.recover();
+        r.dag.recoverAutomation();
+        r.dag.reconcileAll();
+        r.dag.advance();
+        const paused = r.dag.get(graph.id, owner)!;
+        expect(paused.organization_parallel).toMatchObject({
+          status: "paused",
+          reason: "RESTART_REQUIRES_RESUME"
+        });
+        expect(r.store.pending()).toEqual([]);
+        expect(r.store.liveWorkCount()).toBe(0);
+        await r.coordinator.execute(right, owner);
+        expect(r.calls).toHaveLength(0);
+        const api = Fastify();
+        try {
+          registerStarsMissionRoutes({
+            app: api,
+            store: new StarsMissionStore(r.db.sqlite),
+            orgStore: new StarsOrgStore(r.db.sqlite),
+            dag: r.dag,
+            identityFor: () => ({
+              owner_id: owner,
+              actor_id: owner,
+              actor_kind: "owner",
+              assurance: "local",
+              session_id: owner,
+              authenticated_at: new Date().toISOString(),
+              expires_at: new Date(Date.now() + 60000).toISOString()
+            })
+          });
+          const resume = {
+            project_id: f.project.id,
+            graph_id: graph.id,
+            expected_graph_version: paused.version,
+            expected_plan_version: plan.version,
+            expected_organization_version: org.version,
+            confirm: true,
+            acknowledge_cost: true,
+            acknowledge_dependency_sharing: true
+          };
+          const send = (change: Record<string, unknown> = {}, url = base) =>
+            api.inject({
+              method: "POST",
+              url: url + "/resume-parallel",
+              payload: { ...resume, ...change }
+            });
+          expect((await send({ acknowledge_cost: false })).statusCode).toBe(400);
+          expect((await send({ max_parallel: 4 })).statusCode).toBe(400);
+          expect((await send({ expected_graph_version: wave.version })).statusCode).toBe(409);
+          expect(
+            (
+              await send(
+                {},
+                base.replace(
+                  encodeURIComponent(org.team_scope),
+                  encodeURIComponent(other.team_scope)
+                )
+              )
+            ).statusCode
+          ).toBe(404);
+          const clock = vi
+            .spyOn(Date, "now")
+            .mockReturnValue(Date.parse(paused.organization_parallel!.expires_at));
+          try {
+            expect((await send()).statusCode).toBe(409);
+            expect(r.dag.get(graph.id, owner)?.version).toBe(paused.version);
+          } finally {
+            clock.mockRestore();
+          }
+          if (scenario === "stop after restart") {
+            const stopped = await api.inject({
+              method: "POST",
+              url: base + "/stop-parallel",
+              payload: { graph_id: graph.id, expected_graph_version: paused.version }
+            });
+            expect(stopped.statusCode).toBe(200);
+            expect(
+              (await send({ expected_graph_version: r.dag.get(graph.id, owner)!.version }))
+                .statusCode
+            ).toBe(409);
+            return;
+          }
+          if (scenario === "restart changed policy")
+            r.policy.updateProfile({
+              projectId: f.project.id,
+              baseLevel: "A2",
+              overrides: [],
+              expectedVersion: r.policy.getProfile(f.project.id)!.version
+            });
+          if (scenario === "suspended agent") {
+            new StarsOrgStore(r.db.sqlite).replaceOrganization(
+              org.team_scope,
+              owner,
+              owner,
+              org.version,
+              {
+                ...configuration,
+                participants: configuration.participants.map((p) =>
+                  p.id === "b" ? { ...p, status: "paused" } : p
+                )
+              }
+            );
+          }
+          const result = await send();
+          if (scenario !== "partial restart") {
+            expect(result.statusCode, result.body).toBe(409);
+            expect(r.calls).toHaveLength(0);
+            return;
+          }
+          expect(result.statusCode, result.body).toBe(200);
+          expect((await send()).statusCode).toBe(409);
+          expect(r.dag.get(graph.id, owner)?.organization_parallel).toEqual(
+            wave.organization_parallel
+          );
+          expect(r.store.pending().map((w) => w.id)).toEqual([right]);
+          await r.coordinator.execute(right, owner);
+          r.dag.advance();
+          const joinWork = r.dag.get(graph.id, owner)!.nodes.find((n) => n.id === "join")!
+            .attempts[0]!;
+          expect(joinWork.source_artifact_ids).toContain(artifact.id);
+          await r.coordinator.execute(joinWork.work_id, owner);
+          r.dag.advance();
+          expect(r.calls).toHaveLength(6);
+          expect(r.store.list(f.project.id, owner)).toHaveLength(3);
+          expect(r.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("completed");
+        } finally {
+          await api.close();
+        }
+        return;
+      }
       if (scenario === "stop") {
         const stopped = await app.inject({
           method: "POST",
@@ -6395,7 +7250,14 @@ describe("executable durable Work DAG", () => {
 
   it("refuses to resume a Stars mission after recovery finds an unknown dispatch", async () => {
     const f = await fixture();
-    let graph = arm(f, f.create());
+    let graph = arm(
+      f,
+      f.dag.create(f.project.id, owner, owner, {
+        client_request_id: "stars:" + "1".repeat(64),
+        title: "Recovery",
+        nodes
+      })
+    );
     f.dag.advance();
     graph = f.dag.get(graph.id, owner)!;
     const queued = f.store.get(graph.nodes[0]!.attempts[0]!.work_id, owner)!;
@@ -6406,6 +7268,18 @@ describe("executable durable Work DAG", () => {
     expect(graph.nodes[0]!.blocked_reason).toBe("RECOVERY_REQUIRED");
     expect(() =>
       f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "resume")
+    ).toThrow("RECOVERY_REQUIRED");
+    expect(() =>
+      f.dag.control(graph.id, owner, { version: graph.version, action: "stop_plan" })
+    ).not.toThrow();
+    graph = f.dag.get(graph.id, owner)!;
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "retry",
+        node_id: graph.nodes[0]!.id,
+        acknowledge_cost: true
+      })
     ).toThrow("RECOVERY_REQUIRED");
     f.dag.advance();
     expect(f.calls).toHaveLength(0);

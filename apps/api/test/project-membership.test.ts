@@ -186,7 +186,13 @@ describe("project membership API", () => {
     expect(
       (await viewer.inject({ method: "POST", url: base + "/members/accept" })).statusCode
     ).toBe(200);
-    expect((await viewer.inject(base + "/materials")).statusCode).toBe(200);
+    const viewerMaterials = await viewer.inject(base + "/materials");
+    expect(viewerMaterials.statusCode).toBe(200);
+    expect(viewerMaterials.json()).toMatchObject({
+      can_edit: false,
+      attachments: materials.attachments
+    });
+    expect((await memberApp.inject(base + "/materials")).json()).toMatchObject({ can_edit: true });
     expect(
       (
         await viewer.inject({
@@ -208,6 +214,23 @@ describe("project membership API", () => {
     expect((await ownerApp.inject(base + "/materials")).json()).toMatchObject({
       version: 2,
       instructions: "Правка редактора"
+    });
+    const updates = await Promise.all(
+      [ownerApp, memberApp].map((app, index) =>
+        app.inject({
+          method: "PUT",
+          url: base + "/materials",
+          payload: { ...materials, version: 2, instructions: "Совместная правка " + index }
+        })
+      )
+    );
+    expect(updates.map((update) => update.statusCode).sort()).toEqual([200, 409]);
+    const winner = updates.findIndex((update) => update.statusCode === 200);
+    expect((await ownerApp.inject(base + "/materials")).json()).toMatchObject({
+      version: 3,
+      instructions: "Совместная правка " + winner,
+      updated_by: winner === 0 ? "owner-a" : "owner-b",
+      can_edit: true
     });
     expect(
       (await ownerApp.inject({ method: "DELETE", url: base + "/members/owner-b" })).statusCode

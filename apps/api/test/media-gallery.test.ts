@@ -177,3 +177,52 @@ describe("owner image gallery, without a provider", () => {
     }
   });
 });
+
+it("persists owner titles and favorites without changing assets or overwriting newer edits", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "gallery-edit-"));
+  const app = Fastify();
+  try {
+    const store = new MediaFileStore(directory);
+    const { id } = store.create("alice", "image");
+    store.transition(id, "alice", "running");
+    store.complete(id, "alice", { bytes: png, mime: "image/png", extension: "png" }, "reconciled");
+    const service = new MediaService({ directory, paidEnabled: false });
+    registerMediaRoutes(
+      app,
+      service,
+      (r) =>
+        ({
+          owner_id: r.headers.user,
+          actor_id: r.headers.user,
+          actor_kind: r.headers.kind ?? "owner"
+        }) as never
+    );
+    const put = (user: string, kind = "owner", title = "  Маяк  ") =>
+      app.inject({
+        method: "PUT",
+        url: "/api/v1/media/gallery/" + id,
+        headers: { user, kind },
+        payload: { title, expected_version: 0, favorite: true }
+      });
+    expect((await put("bob")).statusCode).toBe(404);
+    expect((await put("alice", "agent")).statusCode).toBe(403);
+    expect((await put("alice", "owner", "x".repeat(121))).statusCode).toBe(400);
+    expect((await put("alice")).json()).toEqual({
+      gallery_title: "Маяк",
+      gallery_version: 1,
+      gallery_favorite: true
+    });
+    expect((await put("alice")).statusCode).toBe(409);
+    const reopened = new MediaFileStore(directory);
+    expect(reopened.get(id, "alice")).toMatchObject({
+      gallery_title: "Маяк",
+      gallery_version: 1,
+      gallery_favorite: true
+    });
+    expect(reopened.asset(id, "alice")?.bytes).toEqual(png);
+    expect(reopened.get(id, "bob")).toBeNull();
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

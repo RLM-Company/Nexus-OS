@@ -384,3 +384,30 @@
   font-size: 0.82rem;
   unicode-bidi: plaintext;
 }
+
+.materialConflict {
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 1rem;
+  margin: 1rem 0;
+}
+
+.materialConflict h3 {
+  margin: 0;
+}
+
+.materialConflict textarea {
+  width: 100%;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  color: var(--text);
+  background: var(--bg);
+  font: inherit;
+}
+
+.materialConflict .modalActions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 0.5rem;
+}

@@ -6,6 +6,7 @@ import type { DocumentSourceScope } from "@cosmora/db";
 import { createDocumentGenerationTransport } from "./documents-v2-generation-transport.js";
 import { configuredDocumentsV2 } from "./documents-v2-runtime.js";
 import { meetingPrivacy } from "./meeting-privacy.js";
+import { parseMirageRoute } from "./account-settings/mirage.js";
 import { EnvironmentSecretResolver, loadServerConfig } from "@cosmora/config";
 import { configuredMcpDiscovery } from "./mcp-discovery.js";
 import { configuredServiceConnections } from "./service-integrations.js";
@@ -209,7 +210,8 @@ try {
     database.sqlite,
     operatorTokenCeiling === undefined ? null : Number(operatorTokenCeiling),
     parseSpendPolicy(process.env.KOSMORA_SPEND_POLICY_JSON),
-    entitlementPolicy
+    entitlementPolicy,
+    parseMirageRoute(process.env.KOSMORA_MIRAGE_ROUTE_JSON, config)
   );
   const scheduledDispatchStore = new ScheduledDispatchStore(database.sqlite);
   const automationStore = new AutomationStore(database.sqlite);

@@ -1,0 +1,138 @@
+{
+  "format": "kosmora.game-project.v2",
+  "title": "Полярный маяк",
+  "world": {
+    "player": {
+      "x": -7.9,
+      "z": 7.8
+    },
+    "goal": {
+      "x": 8,
+      "z": -8
+    },
+    "speed": 4.5,
+    "floor": "#132445",
+    "obstacles": [
+      {
+        "id": "pillar0",
+        "x": -5.7,
+        "z": 6,
+        "width": 0.82,
+        "depth": 6,
+        "height": 0.65,
+        "color": "#398ec4"
+      },
+      {
+        "id": "pillar1",
+        "x": -5.7,
+        "z": -3.3,
+        "width": 0.82,
+        "depth": 6,
+        "height": 1.11,
+        "color": "#426baa"
+      },
+      {
+        "id": "pillar2",
+        "x": -5.7,
+        "z": -7.7,
+        "width": 0.82,
+        "depth": 2.4,
+        "height": 1.57,
+        "color": "#645ec7"
+      },
+      {
+        "id": "pillar3",
+        "x": -2.2,
+        "z": -2.8,
+        "width": 5.9,
+        "depth": 0.85,
+        "height": 0.65,
+        "color": "#398ec4"
+      },
+      {
+        "id": "pillar4",
+        "x": -1.2,
+        "z": 3.8,
+        "width": 0.85,
+        "depth": 5.8,
+        "height": 1.11,
+        "color": "#426baa"
+      },
+      {
+        "id": "pillar5",
+        "x": -1.2,
+        "z": 8,
+        "width": 0.85,
+        "depth": 2,
+        "height": 1.57,
+        "color": "#645ec7"
+      },
+      {
+        "id": "pillar6",
+        "x": 3.4,
+        "z": 1.3,
+        "width": 5.5,
+        "depth": 0.82,
+        "height": 0.65,
+        "color": "#398ec4"
+      },
+      {
+        "id": "pillar7",
+        "x": 2.5,
+        "z": -5.7,
+        "width": 0.82,
+        "depth": 6,
+        "height": 1.11,
+        "color": "#426baa"
+      },
+      {
+        "id": "pillar8",
+        "x": 6.4,
+        "z": -3.2,
+        "width": 0.85,
+        "depth": 5,
+        "height": 1.57,
+        "color": "#645ec7"
+      },
+      {
+        "id": "pillar9",
+        "x": 6.1,
+        "z": 6.1,
+        "width": 5.2,
+        "depth": 0.84,
+        "height": 0.65,
+        "color": "#398ec4"
+      },
+      {
+        "id": "pillar10",
+        "x": 2.7,
+        "z": 4.7,
+        "width": 0.82,
+        "depth": 3.6,
+        "height": 1.11,
+        "color": "#426baa"
+      },
+      {
+        "id": "pillar11",
+        "x": -3.4,
+        "z": -6,
+        "width": 1.1,
+        "depth": 1.1,
+        "height": 1.57,
+        "color": "#645ec7"
+      }
+    ]
+  },
+  "files": {
+    "scene_html": "<h1>Полярный маяк</h1>",
+    "styles_css": "main{}",
+    "game_js": "// Flight to the beacon"
+  },
+  "launch": {
+    "runtime": "web3d_sandbox",
+    "auto_start": false
+  },
+  "model": null,
+  "scenes": [],
+  "assets": []
+}

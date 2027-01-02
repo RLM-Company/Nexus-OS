@@ -1565,7 +1565,8 @@ export const buildApp = (dependencies: AppDependencies): FastifyInstance => {
       dependencies.projectStore,
       identityFor
     );
-  if (dependencies.mediaService) registerMediaRoutes(app, dependencies.mediaService, identityFor);
+  if (dependencies.mediaService)
+    registerMediaRoutes(app, dependencies.mediaService, identityFor, dependencies.generalChatStore);
   registerVoiceRoutes(app, {
     media: dependencies.mediaService,
     identityFor,
