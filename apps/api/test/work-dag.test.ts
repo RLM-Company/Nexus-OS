@@ -1518,7 +1518,9 @@ it.each([
   "reject live task",
   "shared experience",
   "experience declined",
-  "experience link removed"
+  "experience link removed",
+  "selected attachment",
+  "corrupt selected attachment"
 ] as const)(
   "reassigns only a failed independent task to a permitted fallback: %s",
   async (scenario) => {
@@ -1526,9 +1528,34 @@ it.each([
     const includeExperience = testExperience && scenario !== "experience declined";
     const mentorLesson = "Verify currency before totaling";
     const learnedResult = "Adapted currency verification";
+    const testAttachment = scenario.includes("selected attachment");
+    const attachmentContent = "Verified supplier exports 81279.";
+    let sequence: number | undefined;
+    let attachmentId: string | undefined;
     let reviews = 0;
     const f = await fixture({
       output: (request) => {
+        if (
+          request.task_type === "manager_work_draft" &&
+          String(request.messages[1]?.content).includes("Attachment seed")
+        ) {
+          return {
+            files: [
+              { name: "totals.md", content: attachmentContent },
+              { name: "unselected.md", content: "Unselected private ledger 38126" },
+              {
+                name: "organization_messages.json",
+                content: JSON.stringify([
+                  {
+                    assignment_id: "b",
+                    text: "Use reconciled exports",
+                    artifact_names: ["totals.md"]
+                  }
+                ])
+              }
+            ]
+          };
+        }
         if (request.task_type === "manager_work_draft" && testExperience) {
           const input = String(request.messages[1]?.content);
           for (const [marker, lesson] of [
@@ -1600,6 +1627,46 @@ it.each([
       ]
     };
     const org = orgStore.createOrganization(owner, owner, "recovery", configuration);
+    if (testAttachment) {
+      const sourcePlan = orgStore.createOrganizationTaskPlan(
+        org.team_scope,
+        owner,
+        owner,
+        {
+          client_request_id: "attachment-source",
+          expected_version: org.version,
+          title: "Source",
+          nodes: [
+            {
+              id: "seed",
+              title: "Attachment seed",
+              goal: "Attachment seed for a new report",
+              depends_on: [],
+              assignment_id: "c"
+            }
+          ]
+        },
+        validateOrganizationTaskPlan
+      );
+      const sourceGraph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, sourcePlan, org);
+      const source = f.dag.dispatchOrganizationNode(
+        f.project.id,
+        owner,
+        owner,
+        sourceGraph.id,
+        sourceGraph.version,
+        "seed",
+        sourcePlan,
+        org,
+        { inbox_sequences: [], recipient_assignment_ids: ["b"] }
+      );
+      await f.coordinator.execute(source.id, owner);
+      expect(f.store.get(source.id, owner)?.status).toBe("completed");
+      const message = orgStore.organizationMessages(org.team_scope, owner).items[0]!;
+      sequence = message.sequence;
+      attachmentId = message.artifacts![0]!.artifact_id;
+      f.calls.length = 0;
+    }
     if (testExperience) {
       orgStore.saveOrganizationCanvas(org.team_scope, owner, {
         expected_organization_version: org.version,
@@ -1723,7 +1790,8 @@ it.each([
         previous_work_id: first,
         replacement_assignment_id: "b",
         reason: "Independent second review",
-        ...(includeExperience ? { include_team_experience: true } : {})
+        ...(includeExperience ? { include_team_experience: true } : {}),
+        ...(sequence ? { inbox_sequences: [sequence] } : {})
       });
       expect((await replace(request())).statusCode).toBe(409);
       if (scenario === "reject live task") {
@@ -1773,6 +1841,62 @@ it.each([
       expect((await replace({ ...payload, include_team_experience: "personal" })).statusCode).toBe(
         400
       );
+      if (sequence) {
+        expect((await replace({ ...payload, inbox_sequences: [sequence + 1] })).statusCode).toBe(
+          409
+        );
+        const other = orgStore.createOrganization(
+          owner,
+          owner,
+          "unrelated-attachment",
+          configuration
+        );
+        const foreign = orgStore.recordOrganizationMessage(
+          other.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: "other-attachment",
+            expected_version: other.version,
+            target: { kind: "direct", assignment_id: "b" },
+            text: "Foreign team note"
+          },
+          () => [
+            {
+              assignment_id: "b",
+              participant_id: "b",
+              department_id: "d",
+              name: "Fallback",
+              title: "Investigator"
+            }
+          ]
+        );
+        const wrongRecipient = orgStore.recordOrganizationMessage(
+          org.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: "wrong-recipient",
+            expected_version: org.version,
+            target: { kind: "direct", assignment_id: "a" },
+            text: "Original executor only"
+          },
+          () => [
+            {
+              assignment_id: "a",
+              participant_id: "a",
+              department_id: "d",
+              name: "Primary",
+              title: "Investigator"
+            }
+          ]
+        );
+        for (const message of [foreign, wrongRecipient]) {
+          expect(
+            (await replace({ ...payload, inbox_sequences: [message.sequence] })).statusCode
+          ).toBe(409);
+        }
+      }
       const accepted = await replace(payload);
       expect(accepted.statusCode).toBe(200);
       const receipt = accepted.json<{ work_id: string; status: string }>();
@@ -1791,7 +1915,9 @@ it.each([
       const queued = f.store.get(receipt.work_id, owner)!;
       expect(queued.dag_binding?.organization_reassignment?.assignment_id).toBe("b");
       expect(JSON.stringify(queued.materials)).toContain("Replacement investigator");
-      expect(queued.dag_binding?.organization_communication?.inbox_sequences).toEqual([]);
+      expect(queued.dag_binding?.organization_communication?.inbox_sequences).toEqual(
+        sequence ? [sequence] : []
+      );
       expect(f.dag.get(graph.id, owner)?.nodes[0]?.attempts[0]).toEqual(snapshot);
       if (scenario === "experience link removed") {
         orgStore.saveOrganizationCanvas(org.team_scope, owner, {
@@ -1799,6 +1925,19 @@ it.each([
           expected_version: 1,
           canvas: { nodes: [], viewport: { zoom: 1, x: 0, y: 0 }, edges: [] }
         });
+      }
+      if (scenario === "corrupt selected attachment") {
+        if (!attachmentId) throw Error("Missing fixture attachment");
+        f.db.sqlite
+          .prepare("UPDATE work_artifact_versions SET content=? WHERE id=?")
+          .run("Corrupted bytes", attachmentId);
+        await f.coordinator.execute(receipt.work_id, owner);
+        expect(f.store.get(receipt.work_id, owner)).toMatchObject({
+          status: "failed",
+          error_code: "ORGANIZATION_DISPATCH_REVOKED"
+        });
+        expect(f.calls).toHaveLength(3);
+        return;
       }
       await f.coordinator.execute(receipt.work_id, owner);
       const current = f.dag.get(graph.id, owner)!;
@@ -1809,6 +1948,18 @@ it.each([
       expect(f.store.get(first, owner)?.status).toBe("failed");
       const drafts = f.calls.filter((call) => call.task_type === "manager_work_draft");
       expect(drafts).toHaveLength(2);
+      if (testAttachment) {
+        expect(agentMaterials(f.calls, 1)).toMatchObject({
+          communication: {
+            inbox: [{ sequence, author: { kind: "agent", assignment_id: "c", relation: "peer" } }],
+            verified_artifacts: [
+              { artifact_id: attachmentId, name: "totals.md", content: attachmentContent }
+            ],
+            permitted_recipients: []
+          }
+        });
+        expect(JSON.stringify(drafts)).not.toContain("Unselected private ledger");
+      }
       if (testExperience) {
         expect(JSON.stringify(drafts[0])).not.toContain(mentorLesson);
         const input = String(drafts[1]?.messages[1]?.content);
@@ -1825,7 +1976,9 @@ it.each([
       expect((await replace({ ...payload, previous_work_id: receipt.work_id })).statusCode).toBe(
         409
       );
-      expect(f.store.list(f.project.id, owner)).toHaveLength(testExperience ? 5 : 2);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(
+        testExperience ? 5 : testAttachment ? 3 : 2
+      );
     } finally {
       await app.close();
     }

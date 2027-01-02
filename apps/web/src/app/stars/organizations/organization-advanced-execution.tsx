@@ -301,6 +301,7 @@ export function OrganizationAdvancedExecution({
           previous_work_id: lastWork,
           replacement_assignment_id: candidate,
           ...(teamExperience ? { include_team_experience: true } : {}),
+          ...(inbox.length ? { inbox_sequences: inbox } : {}),
           reason: reason.trim()
         };
         break;
@@ -364,6 +365,36 @@ export function OrganizationAdvancedExecution({
         </span>
       </label>
     ));
+  const journalButton = (
+    <button
+      type="button"
+      onClick={() =>
+        void run(async (signal) => {
+          await assertFresh(signal);
+          const page = await membershipRequest<OrganizationMessagePage>(base + "/messages", signal);
+          if (!signal.aborted) {
+            setJournal(
+              page.items.filter(
+                (m) =>
+                  m.team_scope === organization.team_scope &&
+                  m.organization_version === organization.version
+              )
+            );
+            setInbox([]);
+            setSequence("");
+            setConfirmed(false);
+          }
+        })
+      }
+    >
+      Загрузить журнал сообщений
+    </button>
+  );
+  const replacementInbox = journal.filter(
+    (message) =>
+      message.recipients.some((recipient) => recipient.assignment_id === candidate) &&
+      (message.artifacts ?? []).every((file) => file.project_id === graph.project_id)
+  );
   return (
     <details className={styles.panel}>
       <summary>Расширенное управление задачами и качеством</summary>
@@ -406,32 +437,7 @@ export function OrganizationAdvancedExecution({
         )}
         {(op === "communication" || op === "wait") && (
           <>
-            <button
-              type="button"
-              onClick={() =>
-                void run(async (signal) => {
-                  await assertFresh(signal);
-                  const page = await membershipRequest<OrganizationMessagePage>(
-                    base + "/messages",
-                    signal
-                  );
-                  if (!signal.aborted) {
-                    setJournal(
-                      page.items.filter(
-                        (m) =>
-                          m.team_scope === organization.team_scope &&
-                          m.organization_version === organization.version
-                      )
-                    );
-                    setInbox([]);
-                    setSequence("");
-                    setConfirmed(false);
-                  }
-                })
-              }
-            >
-              Загрузить журнал сообщений
-            </button>
+            {journalButton}
             {op === "communication" ? (
               <>
                 <p>Разрешённые получатели (до 4)</p>
@@ -543,6 +549,7 @@ export function OrganizationAdvancedExecution({
                 value={candidate}
                 onChange={(e) => {
                   setCandidate(e.target.value);
+                  setInbox([]);
                   setConfirmed(false);
                 }}
               >
@@ -554,6 +561,34 @@ export function OrganizationAdvancedExecution({
                 ))}
               </select>
             </label>
+            {candidate && (
+              <div>
+                {journalButton}
+                {replacementInbox.map((message) => (
+                  <label key={message.sequence}>
+                    <span>
+                      <input
+                        type="checkbox"
+                        checked={inbox.includes(message.sequence)}
+                        disabled={!inbox.includes(message.sequence) && inbox.length >= 8}
+                        onChange={(e) => {
+                          setInbox((current) =>
+                            e.target.checked
+                              ? [...current, message.sequence]
+                              : current.filter((id) => id !== message.sequence)
+                          );
+                          setConfirmed(false);
+                        }}
+                      />{" "}
+                      №{message.sequence}: {message.text.slice(0, 160)}
+                      {message.artifacts?.length
+                        ? " · " + message.artifacts.map((file) => file.name).join(", ")
+                        : ""}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
             <label>
               <span>
                 <input

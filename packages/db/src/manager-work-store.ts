@@ -1012,7 +1012,8 @@ export class ManagerWorkStore {
         (binding.attempt === 2 && !binding.organization_reassignment) ||
         binding.organization_management ||
         binding.organization_delegated_by ||
-        binding.organization_communication?.inbox_sequences.length ||
+        (!binding.organization_reassignment &&
+          binding.organization_communication?.inbox_sequences.length) ||
         binding.organization_communication?.recipient_assignment_ids.length ||
         JSON.stringify(node.attempts.at(-1)?.source_artifact_ids) !==
           JSON.stringify(batch.dependency_artifact_ids)
@@ -1050,7 +1051,6 @@ export class ManagerWorkStore {
         node.organization_wait ||
         binding.organization_management ||
         binding.organization_delegated_by ||
-        binding.organization_communication?.inbox_sequences.length ||
         binding.organization_communication?.recipient_assignment_ids.length
       )
         return false;
@@ -1067,6 +1067,7 @@ export class ManagerWorkStore {
         (p) => p.id === reassignment.participant_id
       );
       if (
+        !snapshot ||
         !from ||
         !to ||
         !person ||
@@ -1081,6 +1082,27 @@ export class ManagerWorkStore {
         (person.status ?? "active") !== "active"
       )
         return false;
+      const sequences = binding.organization_communication?.inbox_sequences ?? [];
+      if (sequences.length) {
+        try {
+          const inbox = this.organizationInbox(
+            work.owner_id,
+            snapshot,
+            to.id,
+            person.id,
+            sequences
+          );
+          const evidence = this.organizationInboxArtifacts(work.owner_id, work.project_id, inbox);
+          const frozen = JSON.parse(work.materials?.instructions ?? "{}") as {
+            communication?: { verified_artifacts?: unknown };
+          };
+          if (JSON.stringify(frozen.communication?.verified_artifacts) !== JSON.stringify(evidence))
+            return false;
+        } catch (error) {
+          if (error instanceof ManagerWorkConflict || error instanceof SyntaxError) return false;
+          throw error;
+        }
+      }
     } else if (reassignment || node.attempts[0]?.organization_reassignment) return false;
     const delegated = binding.organization_delegated_by;
     if (delegated?.policy_version !== undefined) {

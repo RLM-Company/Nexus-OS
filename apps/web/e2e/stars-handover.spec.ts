@@ -254,6 +254,42 @@ for (const width of [1440, 390])
       await expect(page.getByText(/сейчас нет доступных исполнителей на замену/)).toBeVisible();
       await loadCandidates.click();
       await page.getByRole("combobox", { name: "Новый исполнитель" }).selectOption("a1");
+      const journalMessage = {
+        team_scope: decodeURIComponent(scope),
+        organization_version: 1,
+        sequence: 42,
+        text: "Проверенные расходы",
+        recipients: [{ assignment_id: "a1", participant_id: "p1" }],
+        artifacts: [{ project_id: "project", name: "totals.md" }]
+      };
+      await page.route("**/api/v1/stars/organizations/" + scope + "/messages", (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              journalMessage,
+              {
+                ...journalMessage,
+                sequence: 43,
+                text: "Чужой проект",
+                artifacts: [{ project_id: "other", name: "hidden.md" }]
+              },
+              {
+                ...journalMessage,
+                sequence: 44,
+                text: "Другой получатель",
+                recipients: [{ assignment_id: "a0", participant_id: "p0" }]
+              }
+            ],
+            next_cursor: null
+          }
+        })
+      );
+      await page.getByRole("button", { name: "Загрузить журнал сообщений", exact: true }).click();
+      const attachment = page.getByLabel(/Проверенные расходы.*totals.md/);
+      await expect(attachment).not.toBeChecked();
+      await expect(page.getByLabel(/Чужой проект/)).toHaveCount(0);
+      await expect(page.getByLabel(/Другой получатель/)).toHaveCount(0);
+      if (width === 1440) await attachment.check();
       await page.getByLabel("Причина замены").fill("Проверьте источники");
       const confirm = page.getByLabel(
         "Подтверждаю выбранное действие и возможный расход модельных запросов"
@@ -281,8 +317,11 @@ for (const width of [1440, 390])
         previous_work_id: old,
         replacement_assignment_id: "a1",
         expected_graph_version: 8,
-        ...(width === 1440 ? { include_team_experience: true } : {})
+        ...(width === 1440 ? { include_team_experience: true, inbox_sequences: [42] } : {})
       });
-      if (width === 390) expect(receipts[2]).not.toHaveProperty("include_team_experience");
+      if (width === 390) {
+        expect(receipts[2]).not.toHaveProperty("include_team_experience");
+        expect(receipts[2]).not.toHaveProperty("inbox_sequences");
+      }
     }
   );

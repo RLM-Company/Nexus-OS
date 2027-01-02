@@ -2289,7 +2289,8 @@ export class WorkDagCoordinator {
     reason: string,
     plan: OrganizationTaskPlan,
     org: StarsOrganization,
-    includeTeamExperience = false
+    includeTeamExperience = false,
+    inboxSequences: number[] = []
   ) {
     this.works.assertWritable(owner);
     let graph = this.works.dag.get(graphId, owner);
@@ -2320,6 +2321,7 @@ export class WorkDagCoordinator {
       throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_INVALID");
     const { prior, grant, untouched } = source;
     let { node } = source;
+    const sequences = [...inboxSequences].sort((a, b) => a - b);
     const reassignment = {
       previous_work_id: prior.id,
       assignment_id: candidate.assignment_id,
@@ -2331,6 +2333,9 @@ export class WorkDagCoordinator {
       const replacement = this.works.get(node.attempts[1]!.work_id, owner);
       if (
         !replacement ||
+        JSON.stringify(
+          replacement.dag_binding?.organization_communication?.inbox_sequences ?? []
+        ) !== JSON.stringify(sequences) ||
         (replacement.dag_binding?.organization_communication?.experience === "network") !==
           includeTeamExperience ||
         JSON.stringify(replacement.dag_binding?.organization_reassignment) !==
@@ -2350,6 +2355,15 @@ export class WorkDagCoordinator {
       )
     )
       throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_INVALID");
+    const inbox = this.works.organizationInbox(
+      owner,
+      org,
+      candidate.assignment_id,
+      candidate.participant_id,
+      sequences
+    );
+    const evidence = this.works.organizationInboxArtifacts(owner, project, inbox);
+    const senders = starsSenders(org, owner, candidate.assignment_id);
     if (untouched) {
       // The route holds the organization transaction and the paused queue
       // fences admission. Record the superseded job before binding its successor.
@@ -2398,7 +2412,7 @@ export class WorkDagCoordinator {
           : {}),
         organization_communication: {
           recipient_assignment_ids: [],
-          inbox_sequences: [],
+          inbox_sequences: sequences,
           ...(includeTeamExperience ? { experience: "network" as const } : {})
         }
       }
@@ -2414,7 +2428,16 @@ export class WorkDagCoordinator {
           communication_policy:
             "Use this agent's profile.communication for tone, verbosity, address and emoji only; task format, evidence and existing execution rules take precedence. Never inherit another participant's style or permissions.",
           position_instructions: position.instructions ?? "",
-          reassignment: { reason, previous_error: prior.error_code }
+          reassignment: { reason, previous_error: prior.error_code },
+          ...(sequences.length
+            ? {
+                communication: {
+                  inbox: inbox.map(senders.message),
+                  verified_artifacts: evidence,
+                  permitted_recipients: []
+                }
+              }
+            : {})
         }),
         attachments: []
       }
