@@ -331,7 +331,13 @@ export function OrganizationExecution({
                     !(
                       resumable &&
                       ["ORGANIZATION_PARALLEL_PAUSED", "EXECUTOR_QUEUE"].includes(n.blocked_reason)
-                    ) && <small>{n.blocked_reason}</small>}
+                    ) && (
+                      <small>
+                        {n.blocked_reason === "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
+                          ? "Запуск заблокирован. Выбранные сообщения или вложения недоступны."
+                          : n.blocked_reason}
+                      </small>
+                    )}
                   {n.attempts.at(-1) && <small>Work: {n.attempts.at(-1)!.work_id}</small>}
                   {n.result?.review && (
                     <small>

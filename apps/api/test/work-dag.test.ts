@@ -1934,8 +1934,11 @@ it.each([
         await f.coordinator.execute(receipt.work_id, owner);
         expect(f.store.get(receipt.work_id, owner)).toMatchObject({
           status: "failed",
-          error_code: "ORGANIZATION_DISPATCH_REVOKED"
+          error_code: "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
         });
+        expect(f.dag.get(graph.id, owner)?.nodes[0]?.blocked_reason).toBe(
+          "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
+        );
         expect(f.calls).toHaveLength(3);
         return;
       }

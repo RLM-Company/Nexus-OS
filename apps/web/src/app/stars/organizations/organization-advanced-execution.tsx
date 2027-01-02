@@ -9,7 +9,7 @@ import type {
   StarsOrganization,
   WorkDag
 } from "@cosmora/contracts";
-import { membershipRequest } from "./organization-members";
+import { MemberRequestError, membershipRequest } from "./organization-members";
 import { statuses } from "./organization-task-status";
 import styles from "./organization.module.css";
 
@@ -70,6 +70,7 @@ export function OrganizationAdvancedExecution({
   const [confirmed, setConfirmed] = useState(false);
   const [quality, setQuality] = useState<QualityResult | null>(null);
   const [qualityText, setQualityText] = useState("");
+  const [transferIssue, setTransferIssue] = useState("");
   const enc = encodeURIComponent;
   const base = "/api/v1/stars/organizations/" + enc(organization.team_scope);
   const endpoint = base + "/task-plans/" + enc(plan.id);
@@ -174,6 +175,7 @@ export function OrganizationAdvancedExecution({
     setCandidate("");
     setCandidates(null);
     setTeamExperience(false);
+    setTransferIssue("");
     setSourceId("");
     setReason("");
     setQuality(null);
@@ -333,12 +335,36 @@ export function OrganizationAdvancedExecution({
     setConfirmed(false);
     void run(async (signal) => {
       await assertFresh(signal);
-      const result = await membershipRequest<Record<string, unknown>>(
-        endpoint + "/" + suffix,
-        signal,
-        "POST",
-        body
-      );
+      setTransferIssue("");
+      let result: Record<string, unknown>;
+      try {
+        result = await membershipRequest<Record<string, unknown>>(
+          endpoint + "/" + suffix,
+          signal,
+          "POST",
+          body
+        );
+      } catch (error) {
+        if (
+          op === "reassign" &&
+          error instanceof MemberRequestError &&
+          error.status === 409 &&
+          (error.code === "ORGANIZATION_ARTIFACT_UNAVAILABLE" ||
+            error.code === "ORGANIZATION_INBOX_UNAVAILABLE")
+        ) {
+          if (!signal.aborted) {
+            setJournal([]);
+            setInbox([]);
+            setTransferIssue(
+              error.code === "ORGANIZATION_ARTIFACT_UNAVAILABLE"
+                ? "Выбранное вложение недоступно или изменилось. Загрузите журнал и выберите материалы заново."
+                : "Выбранное сообщение недоступно этому исполнителю. Загрузите журнал и проверьте адресата."
+            );
+          }
+          return;
+        }
+        throw error;
+      }
       await refresh(signal);
       if (!signal.aborted)
         notify(
@@ -381,6 +407,7 @@ export function OrganizationAdvancedExecution({
               )
             );
             setInbox([]);
+            setTransferIssue("");
             setSequence("");
             setConfirmed(false);
           }
@@ -563,6 +590,7 @@ export function OrganizationAdvancedExecution({
             </label>
             {candidate && (
               <div>
+                {transferIssue && <p role="alert">{transferIssue}</p>}
                 {journalButton}
                 {replacementInbox.map((message) => (
                   <label key={message.sequence}>

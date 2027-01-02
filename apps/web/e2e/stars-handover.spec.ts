@@ -227,7 +227,13 @@ for (const width of [1440, 390])
         })
       );
       await page.route("**" + url + "/" + planId + "/reassign", (route) => {
-        receipts.push(route.request().postDataJSON());
+        const input = route.request().postDataJSON() as { inbox_sequences?: number[] };
+        if (width === 390 && input.inbox_sequences?.includes(42))
+          return route.fulfill({
+            status: 409,
+            json: { error: "ORGANIZATION_ARTIFACT_UNAVAILABLE" }
+          });
+        receipts.push(input);
         const id = crypto.randomUUID();
         graph.nodes[0]!.attempts.push({ work_id: id });
         graph.nodes[0]!.status = "running";
@@ -303,6 +309,25 @@ for (const width of [1440, 390])
       if (width === 1440) {
         await experience.check();
         await expect(submit).toBeDisabled();
+        await confirm.check();
+      }
+      if (width === 390) {
+        await attachment.check();
+        await expect(submit).toBeDisabled();
+        await confirm.check();
+        await submit.click();
+        const alert = page.getByRole("alert").filter({ hasText: "Выбранное вложение недоступно" });
+        await expect(alert).toBeVisible();
+        await expect(page.getByLabel("Причина замены")).toHaveValue("Проверьте источники");
+        await expect(page.getByRole("combobox", { name: "Новый исполнитель" })).toHaveValue("a1");
+        await expect(submit).toBeDisabled();
+        await alert.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: info.outputPath("attachment-error.png"),
+          animations: "disabled"
+        });
+        await page.getByRole("button", { name: "Загрузить журнал сообщений", exact: true }).click();
+        await expect(attachment).not.toBeChecked();
         await confirm.check();
       }
       await submit.evaluate((el) => el.scrollIntoView({ block: "end" }));

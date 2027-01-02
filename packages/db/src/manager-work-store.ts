@@ -295,8 +295,19 @@ export class ManagerWorkStore {
         !this.ownerHasWorkCapacity(latest.owner_id)
       )
         return null;
-      if (!this.organizationWorkAllowed(latest)) {
-        this.persist({ ...latest, status: "failed", error_code: "ORGANIZATION_DISPATCH_REVOKED" });
+      let inboxUnavailable = false;
+      if (
+        !this.organizationWorkAllowed(latest, () => {
+          inboxUnavailable = true;
+        })
+      ) {
+        this.persist({
+          ...latest,
+          status: "failed",
+          error_code: inboxUnavailable
+            ? "ORGANIZATION_REPLACEMENT_MATERIALS_UNAVAILABLE"
+            : "ORGANIZATION_DISPATCH_REVOKED"
+        });
         return null;
       }
       if (
@@ -874,7 +885,7 @@ export class ManagerWorkStore {
   }
 
   /** Recheck the durable assignment fence at every execution boundary. */
-  organizationWorkAllowed(work: ManagerWork): boolean {
+  organizationWorkAllowed(work: ManagerWork, onUnavailableInbox?: () => void): boolean {
     const binding = work.dag_binding;
     const graph = binding && this.dag.get(binding.graph_id, work.owner_id);
     if (!binding?.organization_dispatch)
@@ -1096,10 +1107,17 @@ export class ManagerWorkStore {
           const frozen = JSON.parse(work.materials?.instructions ?? "{}") as {
             communication?: { verified_artifacts?: unknown };
           };
-          if (JSON.stringify(frozen.communication?.verified_artifacts) !== JSON.stringify(evidence))
+          if (
+            JSON.stringify(frozen.communication?.verified_artifacts) !== JSON.stringify(evidence)
+          ) {
+            onUnavailableInbox?.();
             return false;
+          }
         } catch (error) {
-          if (error instanceof ManagerWorkConflict || error instanceof SyntaxError) return false;
+          if (error instanceof ManagerWorkConflict || error instanceof SyntaxError) {
+            onUnavailableInbox?.();
+            return false;
+          }
           throw error;
         }
       }

@@ -10,7 +10,10 @@ import type { AssignmentView } from "./organization-editor";
 import styles from "./organization.module.css";
 
 export class MemberRequestError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string
+  ) {
     super("MEMBERSHIP_REQUEST_FAILED");
   }
 }
@@ -28,7 +31,15 @@ export async function membershipRequest<T>(
       ? {}
       : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
   });
-  if (!response.ok) throw new MemberRequestError(response.status);
+  if (!response.ok) {
+    const data: unknown =
+      response.status === 409 ? await response.json().catch(() => undefined) : undefined;
+    const code =
+      data && typeof data === "object" && "error" in data && typeof data.error === "string"
+        ? data.error
+        : undefined;
+    throw new MemberRequestError(response.status, code);
+  }
   return response.json() as Promise<T>;
 }
 export function OrganizationMembers({
