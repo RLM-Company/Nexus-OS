@@ -34,10 +34,10 @@ export function registerProjectMaterialsRoutes(
       request.params.projectId,
       identityFor(request).owner_id
     );
-    return (
-      (access && store.getMaterials(access.projectId, access.ownerId)) ??
-      reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } })
-    );
+    const materials = access && store.getMaterials(access.projectId, access.ownerId);
+    return materials
+      ? { ...materials, can_edit: access.role !== "viewer" }
+      : reply.code(404).send({ error: { code: "PROJECT_NOT_FOUND" } });
   });
   app.get<{ Params: Params & { index: string } }>(
     path + "/files/:index",

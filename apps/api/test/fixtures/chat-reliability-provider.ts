@@ -5,7 +5,16 @@ export function installChatReliabilityFixture(): void {
   const original = MockProviderAdapter.prototype.stream;
   MockProviderAdapter.prototype.stream = async function* (request, signal) {
     const prompt = request.messages.findLast((message) => message.role === "user")?.content;
-    if (prompt === "Надёжность: длинный Markdown") {
+    if (prompt === "Уточни условия поставки") {
+      const expected = "Маркер условий поставки 80427";
+      const inContext = request.messages.some(
+        (message) => message.role !== "assistant" && message.content.includes(expected)
+      );
+      yield {
+        type: "text.delta",
+        delta: inContext ? expected : "Требования проекта отсутствуют в запросе."
+      };
+    } else if (prompt === "Надёжность: длинный Markdown") {
       yield {
         type: "text.delta",
         delta:
