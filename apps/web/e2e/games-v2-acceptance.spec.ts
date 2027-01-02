@@ -97,21 +97,6 @@ test("generated 3D world can be played to goal and restarted", async ({
   const downloading = page.waitForEvent("download");
   await canvas.getByRole("button", { name: "Скачать проект ZIP", exact: true }).click();
   const files = unzipSync(await readFile(await (await downloading).path()));
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    const godot = canvas.getByRole("button", { name: "Скачать мир Godot 4" });
-    await godot.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: info.outputPath("godot-" + width + ".png") });
-    const pending = page.waitForEvent("download");
-    await godot.click();
-    const result = await pending;
-    expect(result.suggestedFilename()).toBe("kosmora-world-godot.zip");
-    const archive = unzipSync(await readFile(await result.path()));
-    expect(archive["world.gd"]).toBeDefined();
-    expect(JSON.parse(new TextDecoder().decode(archive["world.json"]))).toMatchObject({
-      world: { goal: { x: 2, z: 0 } }
-    });
-  }
   const localPath = info.outputPath("world-offline.html");
   await writeFile(localPath, files["index.html"]!);
   const offline = await browser.newContext({ offline: true });
@@ -160,4 +145,23 @@ test("pinned game source proposal is explicit and preserves other files", async 
   await expect(code).toHaveValue(old);
   await canvas.getByRole("button", { name: "Применить предложение ИИ", exact: true }).click();
   await expect(code).toHaveValue(/fillRect\(0,0,20,20\)/);
+});
+
+test("exports a Godot world on desktop and mobile", async ({ page, request }, info) => {
+  const canvas = await open(page, request, "web3d_sandbox", "E2E_GAME_SOURCE_WORLD");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const godot = canvas.getByRole("button", { name: "Скачать мир Godot 4" });
+    await godot.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("godot-" + width + ".png") });
+    const pending = page.waitForEvent("download");
+    await godot.click();
+    const result = await pending;
+    expect(result.suggestedFilename()).toBe("kosmora-world-godot.zip");
+    const archive = unzipSync(await readFile(await result.path()));
+    expect(archive["world.gd"]).toBeDefined();
+    expect(JSON.parse(new TextDecoder().decode(archive["world.json"]))).toMatchObject({
+      world: { goal: { x: 2, z: 0 } }
+    });
+  }
 });
