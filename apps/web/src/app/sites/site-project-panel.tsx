@@ -11,6 +11,7 @@ import {
 import { createSiteProjectArchive, readSiteProjectArchive } from "./site-project-archive";
 import { SiteMediaPicker } from "./site-media-picker";
 import { siteResourceFromBytes } from "./site-resource-upload";
+import { estimatePage } from "./site-estimate";
 import { SitePreview } from "./site-preview";
 import styles from "./sites.module.css";
 
@@ -232,6 +233,21 @@ export function SiteProjectPanel({
         >
           Добавить страницу
         </button>
+        <button
+          type="button"
+          disabled={disabled || pages.length >= 8}
+          onClick={() => {
+            let slug = "estimate";
+            for (let i = 2; pages.some((page) => page.slug === slug); i++) slug = "estimate-" + i;
+            if (savePages([...pages, estimatePage(slug)])) setPageSlug(slug);
+          }}
+        >
+          Добавить калькулятор
+        </button>
+        <p>
+          Калькулятор работает в экспортированном сайте без отправки данных. Перед публикацией
+          замените примерные цены в атрибутах value и в подписях вариантов.
+        </p>
         {pages.length > 0 && (
           <label>
             Дополнительная страница

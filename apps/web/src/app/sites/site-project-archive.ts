@@ -17,6 +17,29 @@ document.addEventListener("click", event => {
   if (!target) return;
   target.hidden = match[1] === "hide" || (match[1] === "toggle" && !target.hidden);
 });`;
+// Optional local estimate. The form must also use method=dialog to stay
+// offline in the absence of JS. No user-defined formula is evaluated.
+const ESTIMATE_SOURCE = `
+for (const form of document.querySelectorAll('form[data-site-form="estimate"][method="dialog" i]')) {
+  const result = form.querySelector("output");
+  const price = form.querySelector('select[name="price"]');
+  const quantity = form.querySelector('input[type="number"][name="quantity"]');
+  form.addEventListener("input", () => { if (result) result.value = ""; });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!result || !price || !quantity || !form.reportValidity()) return;
+    const rate = Number(price.value);
+    const count = quantity.valueAsNumber;
+    if (!Number.isSafeInteger(rate) || rate < 1 || rate > 10000000 ||
+        !Number.isSafeInteger(count) || count < 1 || count > 10000) {
+      result.value = "Проверьте цену и количество";
+      return;
+    }
+    result.value = "Итого " + (rate * count).toLocaleString("ru-RU") + " ₽";
+  });
+}`;
+const hasEstimate = (html: string) =>
+  /<form\b[^>]*\bdata-site-form\s*=\s*["']estimate["']/iu.test(html);
 const hasRuntime = (html: string) =>
   /\bdata-site-action\s*=\s*["'](?:toggle|show|hide):[A-Za-z][A-Za-z0-9_-]{0,59}["']/u.test(html);
 
@@ -27,19 +50,30 @@ const hasRuntime = (html: string) =>
  * static host serves them unchanged.
  */
 export function createSiteProjectArchive(source: string): Uint8Array {
+  return buildArchive(source, false);
+}
+
+function buildArchive(source: string, legacy: boolean) {
   const project = parseSiteProject(source);
+  const documents = [project.html, ...(project.pages ?? []).map((page) => page.html)];
+  const estimate = !legacy && documents.some(hasEstimate);
   const escape = (text: string) =>
     text.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
   const links = project.pages?.length
     ? [{ slug: "index", title: project.title || "Главная" }, ...project.pages]
     : [];
   const pageHtml = (html: string, slug: string) => {
-    if (hasRuntime(html))
+    if (hasRuntime(html) || (estimate && hasEstimate(html)))
       html = html.replace(
         /<\/body\s*>/iu,
         (close) => '<script src="site-runtime.js" defer></script>' + close
       );
-    if (project.stylesheet)
+    if (project.stylesheet && !legacy && !/<\/head\s*>/iu.test(html)) {
+      html = html.replace(
+        /<body(?:\s[^>]*)?>/iu,
+        (opening) => '<link rel="stylesheet" href="styles.css">' + opening
+      );
+    } else if (project.stylesheet)
       html = html.replace(
         /<\/head\s*>/iu,
         (close) => '<link rel="stylesheet" href="styles.css">' + close
@@ -66,8 +100,8 @@ export function createSiteProjectArchive(source: string): Uint8Array {
         "Статический хост не обрабатывает заявки. Для записи данных формы требуется настроенный обработчик.\n"
     )
   };
-  if ([project.html, ...(project.pages ?? []).map((page) => page.html)].some(hasRuntime))
-    entries[RUNTIME_ENTRY] = strToU8(RUNTIME_SOURCE);
+  if (estimate || documents.some(hasRuntime))
+    entries[RUNTIME_ENTRY] = strToU8(RUNTIME_SOURCE + (estimate ? ESTIMATE_SOURCE : ""));
   for (const file of siteProjectFiles(project)) {
     entries[file.path] =
       file.kind === "page"
@@ -116,18 +150,26 @@ export function readSiteProjectArchive(archive: Uint8Array): string {
     const bytes = entries[PROJECT_ENTRY];
     if (!bytes) return invalid();
     const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    parseSiteProject(source);
-    const expected = unzipSync(createSiteProjectArchive(source));
-    const actualNames = Object.keys(entries).sort();
-    const expectedNames = Object.keys(expected).sort();
-    if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) return invalid();
-    for (const name of expectedNames) {
-      // README may vary between versions. It is documentation, not executable source.
-      if (name === "README.txt") continue;
-      const a = entries[name],
-        b = expected[name];
-      if (!a || !b || a.length !== b.length || a.some((byte, i) => byte !== b[i])) return invalid();
-    }
+    const project = parseSiteProject(source);
+    const matches = (canonical: Uint8Array) => {
+      const expected = unzipSync(canonical);
+      if (
+        JSON.stringify(Object.keys(entries).sort()) !== JSON.stringify(Object.keys(expected).sort())
+      )
+        return false;
+      return Object.entries(expected).every(([name, b]) => {
+        if (name === "README.txt") return true;
+        const a = entries[name];
+        return a && a.length === b.length && a.every((byte, i) => byte === b[i]);
+      });
+    };
+    if (
+      !matches(createSiteProjectArchive(source)) &&
+      (hasEstimate(project.html) ||
+        project.pages?.some((page) => hasEstimate(page.html)) ||
+        !matches(buildArchive(source, true)))
+    )
+      return invalid();
     return source;
   } catch {
     return invalid();

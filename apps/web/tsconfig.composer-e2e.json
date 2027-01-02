@@ -6,6 +6,7 @@
     "e2e/composer-controls.spec.ts",
     "e2e/mirage.spec.ts",
     "e2e/image-gallery.spec.ts",
+    "e2e/sites-release.spec.ts",
     "e2e/games-v2-acceptance.spec.ts",
     "e2e/personal-tools.spec.ts",
     "e2e/b7-project-continuity.spec.ts",

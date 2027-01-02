@@ -1,4 +1,5 @@
 "use client";
+import { siteLink } from "./site-link";
 import { useState } from "react";
 import { parseSiteProject, siteProjectFiles } from "./site-project";
 import { inspectSiteSource } from "./site-source-diagnostics";
@@ -16,6 +17,16 @@ export function auditSiteProject(content: string, format: string): SiteQualityFi
       ? [{ path: "index.html", kind: "page", content }]
       : siteProjectFiles(parseSiteProject(content));
   const names = new Set(files.map((file) => file.path));
+  const anchors = new Map<string, Set<string>>();
+  for (const file of files) {
+    if (file.kind !== "page") continue;
+    const template = document.createElement("template");
+    template.innerHTML = file.content;
+    anchors.set(
+      file.path,
+      new Set([...template.content.querySelectorAll("[id]")].map((node) => node.id))
+    );
+  }
   const findings: SiteQualityFinding[] = [];
   for (const file of files.filter((item) => item.kind === "page")) {
     const html = file.content;
@@ -37,9 +48,15 @@ export function auditSiteProject(content: string, format: string): SiteQualityFi
     if (!nodes.querySelector("main")) add("main", "Нет семантической области main.");
     for (const link of [...nodes.querySelectorAll("a[href],img[src]")].slice(0, 3000)) {
       const target = link.getAttribute("href") ?? link.getAttribute("src") ?? "";
-      const local = target.split(/[?#]/u)[0]!;
-      if (local && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/iu.test(local) && !names.has(local))
-        add("missing-file", "Не найден локальный файл: " + local.slice(0, 120), "error");
+      const local = siteLink(target, file.path);
+      if (local && !names.has(local.path))
+        add("missing-file", "Не найден локальный файл " + local.path.slice(0, 120), "error");
+      else if (
+        local?.fragment &&
+        local.path !== file.path &&
+        anchors.get(local.path)?.has(local.fragment) === false
+      )
+        add("missing-anchor", "На целевой странице нет раздела " + target.slice(0, 120), "error");
       if (/^(?:javascript:|vbscript:)/iu.test(target.trim()))
         add("active-link", "Исполняемая ссылка запрещена в preview.", "error");
     }
