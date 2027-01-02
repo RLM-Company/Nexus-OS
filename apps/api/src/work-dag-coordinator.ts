@@ -3876,7 +3876,12 @@ export class WorkDagCoordinator {
       if (isStarsWorkDag(graph)) {
         const previous = node.attempts.at(-1);
         const child = previous && this.works.get(previous.work_id, owner);
-        if (!child || child.inflight_run_id || child.error_code === "RECOVERY_REQUIRED")
+        // An invalid result may leave the in-flight marker on the failed
+        // checkpoint. A receipt for that exact run establishes its outcome.
+        const unsettled =
+          child?.inflight_run_id &&
+          !child.result_sources?.some((source) => source.run_id === child.inflight_run_id);
+        if (!child || unsettled || child.error_code === "RECOVERY_REQUIRED")
           throw new WorkDagConflict("RECOVERY_REQUIRED");
       }
       if (node.attempts.length >= 10) throw new WorkDagConflict("STEP_ATTEMPT_LIMIT");
