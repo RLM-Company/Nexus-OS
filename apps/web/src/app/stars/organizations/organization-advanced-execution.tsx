@@ -10,6 +10,7 @@ import type {
   WorkDag
 } from "@cosmora/contracts";
 import { membershipRequest } from "./organization-members";
+import { statuses } from "./organization-task-status";
 import styles from "./organization.module.css";
 
 type Candidate = { assignment_id: string; name: string; title: string };
@@ -62,7 +63,7 @@ export function OrganizationAdvancedExecution({
   const [sequence, setSequence] = useState("");
   const [journal, setJournal] = useState<OrganizationMessage[]>([]);
   const [candidate, setCandidate] = useState("");
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [reason, setReason] = useState("");
   const [minutes, setMinutes] = useState(15);
   const [confirmed, setConfirmed] = useState(false);
@@ -143,7 +144,7 @@ export function OrganizationAdvancedExecution({
                         Boolean(
                           lastWork &&
                           candidate &&
-                          candidates.some((c) => c.assignment_id === candidate) &&
+                          candidates?.some((c) => c.assignment_id === candidate) &&
                           reason.trim()
                         )
                       : op === "review-result"
@@ -171,7 +172,7 @@ export function OrganizationAdvancedExecution({
     setInbox([]);
     setSequence("");
     setCandidate("");
-    setCandidates([]);
+    setCandidates(null);
     setSourceId("");
     setReason("");
     setQuality(null);
@@ -395,7 +396,7 @@ export function OrganizationAdvancedExecution({
               <option value="">Выберите задачу</option>
               {graph.nodes.map((n) => (
                 <option key={n.id} value={n.id}>
-                  {n.title} · {n.status}
+                  {n.title}
                 </option>
               ))}
             </select>
@@ -500,6 +501,14 @@ export function OrganizationAdvancedExecution({
           )}
         {op === "reassign" && (
           <>
+            {node && (
+              <p className={styles.muted}>
+                {node.title} · {statuses[node.status]}
+              </p>
+            )}
+            {candidates?.length === 0 && (
+              <p role="status">Для этой задачи сейчас нет доступных исполнителей на замену.</p>
+            )}
             <button
               type="button"
               disabled={!nodeId}
@@ -531,7 +540,7 @@ export function OrganizationAdvancedExecution({
                 }}
               >
                 <option value="">Выберите исполнителя</option>
-                {candidates.map((c) => (
+                {candidates?.map((c) => (
                   <option key={c.assignment_id} value={c.assignment_id}>
                     {c.name} · {c.title}
                   </option>

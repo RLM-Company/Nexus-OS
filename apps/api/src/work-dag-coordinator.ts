@@ -66,6 +66,8 @@ import { buildWorkResultsArchive } from "./work-results-archive.js";
 
 // One process, one Manager executor. DAG transitions are synchronous CAS writes;
 // nodes use the existing policy-checked, bounded file-producing Manager pipeline.
+const replaceableFailures = ["CRITIC_REJECTED", "INVALID_MODEL_OUTPUT", "INVALID_ARTIFACT_CONTENT"];
+
 export function isStarsWorkDag(graph: Pick<WorkDag, "client_request_id">): boolean {
   return (
     /^stars:[a-f0-9]{64}$/.test(graph.client_request_id) ||
@@ -1964,7 +1966,9 @@ export class WorkDagCoordinator {
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
     if (
       grant.status !== "paused" ||
-      !["RESTART_REQUIRES_RESUME", "OWNER_PAUSED"].includes(grant.reason ?? "") ||
+      !["RESTART_REQUIRES_RESUME", "OWNER_PAUSED", "PARALLEL_TASK_FAILED"].includes(
+        grant.reason ?? ""
+      ) ||
       !(Date.parse(grant.expires_at) > Date.now()) ||
       graph.mode !== "active" ||
       graph.archived_at ||
@@ -1977,9 +1981,14 @@ export class WorkDagCoordinator {
       throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
     for (const id of grant.node_ids) {
       const node = graph.nodes.find((n) => n.id === id);
-      if (!node || node.status === "cancelled" || node.attempts.length > 1)
+      if (
+        !node ||
+        node.status === "cancelled" ||
+        node.attempts.length > 2 ||
+        (node.attempts.length === 2 && !node.attempts[1]?.organization_reassignment)
+      )
         throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
-      const attempt = node.attempts[0];
+      const attempt = node.attempts.at(-1);
       if (!attempt) continue;
       const work = this.works.get(attempt.work_id, owner);
       const binding = work?.dag_binding;
@@ -1989,9 +1998,10 @@ export class WorkDagCoordinator {
         !binding?.bound ||
         binding.graph_id !== graph.id ||
         binding.node_id !== id ||
+        binding.attempt !== attempt.number ||
         binding.organization_parallel?.policy_version !== grant.policy_version ||
         work.inflight_run_id ||
-        (!this.works.organizationSourceCompleted(graph, id) &&
+        (!this.works.organizationParallelCompleted(graph, id) &&
           !(
             work.status === "queued" &&
             work.stage === "plan" &&
@@ -2078,20 +2088,40 @@ export class WorkDagCoordinator {
     };
     try {
       const nodes = record.nodes.filter((n) => grant.node_ids.includes(n.id));
-      if (nodes.every((n) => this.works.organizationSourceCompleted(record, n.id))) {
+      if (nodes.every((n) => this.works.organizationParallelCompleted(record, n.id))) {
         stop("completed", "ALL_TASKS_COMPLETED");
         return;
       }
-      if (
-        nodes.some(
-          (n) =>
-            n.attempts.length &&
-            ["failed", "cancelled"].includes(
-              this.works.get(n.attempts[0]!.work_id, record.owner_id)?.status ?? "failed"
-            )
-        )
-      ) {
-        stop("stopped", "PARALLEL_TASK_FAILED");
+      const failed = nodes
+        .filter((n) => n.attempts.length)
+        .map((node) => ({
+          node,
+          work: this.works.get(node.attempts.at(-1)!.work_id, record.owner_id)
+        }))
+        .filter(({ work }) => !work || work.status === "failed" || work.status === "cancelled");
+      if (failed.length) {
+        // Only a definitive rejection on a first independent step is eligible.
+        // Never retry on its own or discard a sibling that is still finishing.
+        const recoverable =
+          Date.parse(grant.expires_at) > Date.now() &&
+          this.works.withOrganizationPlan(
+            record,
+            (plan, org) =>
+              !plan.manager_origin &&
+              !plan.meeting_turn_origin &&
+              !plan.initiative_origin &&
+              !plan.reports.length &&
+              failed.every(
+                ({ node, work }) =>
+                  node.attempts.length === 1 &&
+                  !node.depends_on.length &&
+                  work?.status === "failed" &&
+                  !work.inflight_run_id &&
+                  replaceableFailures.includes(work.error_code ?? "") &&
+                  organizationReassignmentCandidates(org, record, node.id).length > 0
+              )
+          );
+        stop(recoverable ? "paused" : "stopped", "PARALLEL_TASK_FAILED");
         return;
       }
       if (Date.parse(grant.expires_at) <= Date.now()) {
@@ -2117,7 +2147,7 @@ export class WorkDagCoordinator {
           .filter(
             (n) =>
               !n.attempts.length &&
-              n.depends_on.every((id) => this.works.organizationSourceCompleted(record, id))
+              n.depends_on.every((id) => this.works.organizationParallelCompleted(record, id))
           )
           .map((node) => node.id);
         const wave = selectOrganizationParallelWave(
@@ -2157,6 +2187,82 @@ export class WorkDagCoordinator {
     }
   }
 
+  private replacementSource(
+    graph: WorkDag,
+    plan: OrganizationTaskPlan,
+    nodeId: string,
+    previousWorkId: string
+  ) {
+    const { owner_id: owner, project_id: project } = graph;
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const prior = this.works.get(previousWorkId, owner);
+    const binding = prior?.dag_binding;
+    const grant = graph.organization_parallel;
+    if (
+      (grant &&
+        (grant.status !== "paused" ||
+          !["PARALLEL_TASK_FAILED", "OWNER_PAUSED", "RESTART_REQUIRES_RESUME"].includes(
+            grant.reason ?? ""
+          ) ||
+          !grant.node_ids.includes(nodeId) ||
+          !binding?.organization_parallel ||
+          binding.organization_parallel.policy_version !== grant.policy_version ||
+          this.manager.organizationCoordinationPolicyVersion(project, owner) !==
+            grant.policy_version ||
+          !(Date.parse(grant.expires_at) > Date.now()) ||
+          plan.manager_origin ||
+          plan.initiative_origin ||
+          plan.meeting_turn_origin)) ||
+      !node ||
+      !prior ||
+      !binding?.organization_dispatch ||
+      binding.organization_meeting_turn ||
+      binding.organization_initiative?.manager_review ||
+      !binding.bound ||
+      binding.graph_id !== graph.id ||
+      binding.node_id !== nodeId ||
+      binding.attempt !== 1 ||
+      node.attempts[0]?.work_id !== prior.id ||
+      prior.project_id !== project ||
+      prior.status !== "failed" ||
+      prior.inflight_run_id ||
+      this.manager.hasActiveExecution(prior.id) ||
+      !replaceableFailures.includes(prior.error_code ?? "") ||
+      node.depends_on.length ||
+      node.organization_wait ||
+      binding.organization_management ||
+      binding.organization_communication?.inbox_sequences.length ||
+      binding.organization_communication?.recipient_assignment_ids.length ||
+      this.works.runtime.artifacts(project, owner, prior.id).some((a) => a.published)
+    )
+      return null;
+    return { node, prior, grant };
+  }
+
+  replacementCandidates(
+    graph: WorkDag,
+    plan: OrganizationTaskPlan,
+    org: StarsOrganization,
+    nodeId: string
+  ) {
+    const node = graph.nodes.find((item) => item.id === nodeId);
+    if (
+      !node ||
+      node.status !== "failed" ||
+      node.attempts.length !== 1 ||
+      graph.mode !== "active" ||
+      graph.archived_at ||
+      plan.reports.length ||
+      graph.organization_stage?.plan_version !== plan.version ||
+      !this.replacementSource(graph, plan, nodeId, node.attempts[0]!.work_id)
+    )
+      return [];
+    const candidates = organizationReassignmentCandidates(org, graph, nodeId);
+    if (!graph.organization_parallel) return candidates;
+    const slots = this.works.organizationActiveSlots(graph.owner_id, org);
+    return candidates.filter((candidate) => !slots.get(candidate.participant_id));
+  }
+
   reassignOrganizationNode(
     project: string,
     owner: string,
@@ -2190,42 +2296,13 @@ export class WorkDagCoordinator {
       this.manager.schedulingBlock(project, owner)
     )
       throw new WorkDagConflict("ORGANIZATION_DISPATCH_REVOKED");
-    const node = graph.nodes.find((n) => n.id === nodeId);
-    const prior = this.works.get(previousWorkId, owner);
-    const binding = prior?.dag_binding;
+    const source = this.replacementSource(graph, plan, nodeId, previousWorkId);
     const candidate = organizationReassignmentCandidates(org, graph, nodeId).find(
       (a) => a.assignment_id === replacementAssignmentId
     );
-    if (
-      graph.organization_parallel ||
-      !node ||
-      !prior ||
-      !binding?.organization_dispatch ||
-      binding.organization_meeting_turn ||
-      binding.organization_initiative?.manager_review ||
-      !binding.bound ||
-      binding.graph_id !== graph.id ||
-      binding.node_id !== nodeId ||
-      binding.attempt !== 1 ||
-      node.attempts[0]?.work_id !== prior.id ||
-      prior.project_id !== project ||
-      prior.status !== "failed" ||
-      prior.inflight_run_id ||
-      this.manager.hasActiveExecution(prior.id) ||
-      !["CRITIC_REJECTED", "INVALID_MODEL_OUTPUT", "INVALID_ARTIFACT_CONTENT"].includes(
-        prior.error_code ?? ""
-      ) ||
-      node.depends_on.length ||
-      node.organization_wait ||
-      binding.organization_management ||
-      binding.organization_communication?.inbox_sequences.length ||
-      binding.organization_communication?.recipient_assignment_ids.length ||
-      this.works.runtime.artifacts(project, owner, prior.id).some((a) => a.published) ||
-      !candidate ||
-      !reason.trim() ||
-      reason.length > 2000
-    )
+    if (!source || !candidate || !reason.trim() || reason.length > 2000)
       throw new WorkDagConflict("ORGANIZATION_REASSIGNMENT_INVALID");
+    const { node, prior, grant } = source;
     const reassignment = {
       previous_work_id: prior.id,
       assignment_id: candidate.assignment_id,
@@ -2245,6 +2322,8 @@ export class WorkDagCoordinator {
     }
     if (graph.version !== graphVersion) throw new WorkDagConflict("STALE_DAG");
     if (
+      (grant &&
+        (this.works.organizationActiveSlots(owner, org).get(candidate.participant_id) ?? 0) > 0) ||
       node.attempts.length !== 1 ||
       node.status !== "failed" ||
       graph.nodes.some(
@@ -2280,6 +2359,14 @@ export class WorkDagCoordinator {
         task_only: true,
         organization_dispatch: true,
         organization_reassignment: reassignment,
+        ...(grant
+          ? {
+              organization_parallel: {
+                policy_version: grant.policy_version,
+                dependency_artifact_ids: []
+              }
+            }
+          : {}),
         organization_communication: { recipient_assignment_ids: [], inbox_sequences: [] }
       }
     );

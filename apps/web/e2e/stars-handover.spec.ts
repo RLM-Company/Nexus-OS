@@ -129,7 +129,7 @@ for (const width of [1440, 390])
             title: "Проверить расчёты",
             status: "blocked",
             blocked_reason: "ORGANIZATION_PARALLEL_PAUSED",
-            attempts: [],
+            attempts: [] as { work_id: string }[],
             artifacts: [],
             depends_on: []
           }
@@ -204,5 +204,59 @@ for (const width of [1440, 390])
       await expect(resume).toBeDisabled();
       expect(receipts[1]).toEqual({ graph_id: graph.id, expected_graph_version: 6 });
       expect(receipts).toHaveLength(2);
+      const old = crypto.randomUUID();
+      graph.nodes[0]!.attempts.push({ work_id: old });
+      graph.nodes[0]!.status = "failed";
+      graph.nodes[0]!.blocked_reason = "CRITIC_REJECTED";
+      graph.organization_parallel.reason = "PARALLEL_TASK_FAILED";
+      graph.version++;
+      let attempts = 0;
+      await page.route("**" + url + "/" + planId + "/reassignment-candidates?*", (route) =>
+        route.fulfill({
+          json: {
+            graph_version: graph.version,
+            candidates:
+              ++attempts === 1 ? [] : [{ assignment_id: "a1", name: "Вега", title: "Аналитик" }],
+            authorized: false
+          }
+        })
+      );
+      await page.route("**" + url + "/" + planId + "/reassign", (route) => {
+        receipts.push(route.request().postDataJSON());
+        const id = crypto.randomUUID();
+        graph.nodes[0]!.attempts.push({ work_id: id });
+        graph.nodes[0]!.status = "running";
+        graph.nodes[0]!.blocked_reason = "EXECUTOR_QUEUE";
+        graph.version++;
+        return route.fulfill({ json: { graph_id: graph.id, work_id: id, status: "queued" } });
+      });
+      await page.getByRole("button", { name: "Обновить графы", exact: true }).click();
+      await expect(page.getByText("Задача не прошла проверку", { exact: true })).toBeVisible();
+      await expect(resume).toHaveCount(0);
+      await page.getByText("Расширенное управление задачами и качеством", { exact: true }).click();
+      await page.getByRole("combobox", { name: "Операция", exact: true }).selectOption("reassign");
+      await page.getByRole("combobox", { name: "Узел графа" }).selectOption("check");
+      const loadCandidates = page.getByRole("button", { name: "Получить допустимых исполнителей" });
+      await loadCandidates.click();
+      await expect(page.getByText(/сейчас нет доступных исполнителей на замену/)).toBeVisible();
+      await loadCandidates.click();
+      await page.getByRole("combobox", { name: "Новый исполнитель" }).selectOption("a1");
+      await page.getByLabel("Причина замены").fill("Проверьте источники");
+      await page
+        .getByLabel("Подтверждаю выбранное действие и возможный расход модельных запросов")
+        .check();
+      const submit = page.getByRole("button", { name: "Выполнить операцию", exact: true });
+      await submit.evaluate((el) => el.scrollIntoView({ block: "end" }));
+      await page.screenshot({ path: info.outputPath("replace.png"), animations: "disabled" });
+      await submit.click();
+      await expect(page.getByText("Замена назначена", { exact: true })).toBeVisible();
+      await expect(resume).toBeDisabled();
+      expect(receipts).toHaveLength(3);
+      expect(receipts[2]).toMatchObject({
+        node_id: "check",
+        previous_work_id: old,
+        replacement_assignment_id: "a1",
+        expected_graph_version: 8
+      });
     }
   );

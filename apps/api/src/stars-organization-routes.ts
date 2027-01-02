@@ -61,7 +61,6 @@ import {
 } from "@cosmora/contracts";
 import {
   organizationTaskPlanView,
-  organizationReassignmentCandidates,
   validateOrganizationTaskPlan,
   validateOrganizationTaskUpdate,
   validateOrganizationTaskTransfer,
@@ -1108,14 +1107,7 @@ export function registerStarsOrganizationRoutes(
           request.query.expected_plan_version,
           (plan, org) => ({
             graph_version: graph.version,
-            candidates:
-              graph.organization_stage?.plan_version === plan.version &&
-              graph.nodes.some(
-                (n) =>
-                  n.id === request.query.node_id && n.status === "failed" && n.attempts.length === 1
-              )
-                ? organizationReassignmentCandidates(org, graph, request.query.node_id)
-                : [],
+            candidates: dag.replacementCandidates(graph, plan, org, request.query.node_id),
             authorized: false
           })
         );

@@ -4,21 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { OrganizationTaskPlanView, StarsOrganization, WorkDag } from "@cosmora/contracts";
 import { MemberRequestError, membershipRequest } from "./organization-members";
+import { statuses } from "./organization-task-status";
 import styles from "./organization.module.css";
 import { OrganizationAdvancedExecution } from "./organization-advanced-execution";
 import { useProposalInbox } from "../../custom-integrations/[projectId]/proposal-inbox";
 
 type ProjectChoice = { id: string; title: string };
 const enc = encodeURIComponent;
-const statuses: Record<WorkDag["nodes"][number]["status"], string> = {
-  pending: "Ожидает",
-  blocked: "Заблокирована",
-  running: "В работе",
-  completed: "Завершена",
-  failed: "Ошибка",
-  cancelled: "Отменена"
-};
-
 export function OrganizationExecution({
   organization,
   plan,
@@ -47,7 +39,11 @@ export function OrganizationExecution({
   const batch = current?.organization_parallel;
   const resumable =
     batch?.status === "paused" &&
-    (batch.reason === "RESTART_REQUIRES_RESUME" || batch.reason === "OWNER_PAUSED");
+    (batch.reason === "RESTART_REQUIRES_RESUME" ||
+      batch.reason === "OWNER_PAUSED" ||
+      batch.reason === "PARALLEL_TASK_FAILED");
+  const failed =
+    resumable && current?.nodes.some((n) => batch.node_ids.includes(n.id) && n.status === "failed");
   const proposalCards = useProposalInbox(
     current?.project_id,
     "stars",
@@ -375,10 +371,21 @@ export function OrganizationExecution({
             {resumable ? (
               <div role="status">
                 <strong>
-                  {batch.reason === "OWNER_PAUSED"
-                    ? "Запуск следующих задач приостановлен"
-                    : "План приостановлен после перезапуска"}
+                  {failed
+                    ? "Задача не прошла проверку"
+                    : batch.reason === "PARALLEL_TASK_FAILED"
+                      ? "Замена назначена"
+                      : batch.reason === "OWNER_PAUSED"
+                        ? "Запуск следующих задач приостановлен"
+                        : "План приостановлен после перезапуска"}
                 </strong>
+                {failed && (
+                  <p>
+                    Откройте «Расширенное управление задачами и качеством» и выберите «Замена
+                    исполнителя». Если доступен другой исполнитель, укажите причину и подтвердите
+                    замену. Запуск нужно подтвердить отдельно.
+                  </p>
+                )}
                 {batch.reason === "OWNER_PAUSED" && (
                   <p>Дождитесь завершения начатых задач и обновите графы перед продолжением.</p>
                 )}
@@ -409,7 +416,7 @@ export function OrganizationExecution({
                 </p>
               )
             )}
-            {(!batch || resumable) && (
+            {(!batch || (resumable && !failed)) && (
               <>
                 <label>
                   <span>
@@ -488,7 +495,7 @@ export function OrganizationExecution({
                   Приостановить очередь
                 </button>
               )}
-              {resumable && (
+              {resumable && !failed && (
                 <button
                   type="button"
                   disabled={disabled || stale || !cost || !sharing || current.mode !== "active"}
