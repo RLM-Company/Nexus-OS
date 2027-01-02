@@ -225,3 +225,61 @@ test("Orbit gallery and viewer fit desktop and mobile with reduced motion", asyn
     await viewer.press("Escape");
   }
 });
+
+for (const width of [1440, 390])
+  test("gallery labels, favorites and confirmed removal at " + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 844 });
+    const first = images[0]!;
+    let removed = 0;
+    let edits = 0;
+    await page.route("**/api/v1/media/gallery", (route) =>
+      route.fulfill({ json: { items: [{ ...first, source_chat_id: "chat-test" }, images[1]] } })
+    );
+    await page.route("**/api/v1/media/gallery/" + first.id, (route) => {
+      expect(route.request().method()).toBe("PUT");
+      expect(route.request().postDataJSON()).toEqual({
+        title: "Лунный маяк",
+        favorite: true,
+        expected_version: 0
+      });
+      edits++;
+      return route.fulfill({
+        json: { gallery_title: "Лунный маяк", gallery_favorite: true, gallery_version: 1 }
+      });
+    });
+    await page.route("**/api/v1/media/assets/" + first.id, (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      removed++;
+      return route.fulfill({ json: { deleted: true } });
+    });
+    const gallery = await openGallery(page);
+    await gallery.getByRole("button", { name: "Открыть изображение 00000001" }).click();
+    const viewer = page.getByRole("dialog");
+    await expect(viewer.getByRole("link", { name: "Открыть исходный чат" })).toHaveAttribute(
+      "href",
+      "/?chat=chat-test"
+    );
+    await viewer.getByLabel("Название изображения").fill("Лунный маяк");
+    await viewer.getByLabel("В избранном").check();
+    await viewer.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(viewer.getByText("Сохранено", { exact: true })).toBeVisible();
+    await viewer.press("Escape");
+    await gallery.getByRole("button", { name: /★ Избранное/ }).click();
+    await expect(gallery.getByRole("listitem")).toHaveCount(1);
+    const search = gallery.getByLabel("Поиск в галерее");
+    await search.fill("океан");
+    await expect(gallery.getByRole("listitem")).toHaveCount(0);
+    await search.fill("МАЯК");
+    const card = gallery.getByRole("button", { name: "Открыть лунный маяк" });
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("gallery-" + width + ".png") });
+    await card.click();
+    await viewer.getByRole("button", { name: "Удалить изображение" }).click();
+    await viewer.getByRole("button", { name: "Отмена", exact: true }).click();
+    expect(removed).toBe(0);
+    await viewer.getByRole("button", { name: "Удалить изображение" }).click();
+    await viewer.getByRole("button", { name: "Удалить навсегда" }).click();
+    await expect(viewer).toHaveCount(0);
+    await expect(card).toHaveCount(0);
+    expect([edits, removed]).toEqual([1, 1]);
+  });

@@ -105,6 +105,8 @@
   color: var(--muted);
   font-size: 12px;
 }
+.metadata input[type="text"],
+.toolbar input,
 .toolbar select {
   min-height: 40px;
   padding: 8px 12px;
@@ -290,4 +292,38 @@
   .gallery a {
     transition: none;
   }
+}
+
+.metadata {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+  font-size: 13px;
+}
+.metadata label:first-child {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.metadata input[type="text"],
+.toolbar input {
+  color: var(--text);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.toolbar label {
+  min-width: 0;
+  max-width: 100%;
+}
+.toolbar button[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--bg);
+}
+.caption strong,
+.viewerHeading h3 {
+  overflow-wrap: anywhere;
 }

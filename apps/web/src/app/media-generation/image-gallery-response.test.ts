@@ -51,3 +51,14 @@ describe("image gallery response boundary", () => {
       expect(() => parseImageGallery({ items: [{ ...image, asset }] })).toThrow();
   });
 });
+
+it("rejects malformed links and metadata from gallery responses", () => {
+  for (const fields of [
+    { source_chat_id: "x&project=y" },
+    { gallery_favorite: "false" },
+    { gallery_title: 12 },
+    { gallery_version: -1 }
+  ]) {
+    expect(() => parseImageGallery({ items: [{ ...image, ...fields }] })).toThrow();
+  }
+});
