@@ -1511,14 +1511,54 @@ it.each([
   }
 });
 
-it.each(["replace", "failed replacement", "roster revoked", "reject live task"] as const)(
+it.each([
+  "replace",
+  "failed replacement",
+  "roster revoked",
+  "reject live task",
+  "shared experience",
+  "experience declined",
+  "experience link removed"
+] as const)(
   "reassigns only a failed independent task to a permitted fallback: %s",
   async (scenario) => {
+    const testExperience = scenario.startsWith("experience") || scenario === "shared experience";
+    const includeExperience = testExperience && scenario !== "experience declined";
+    const mentorLesson = "Verify currency before totaling";
+    const learnedResult = "Adapted currency verification";
     let reviews = 0;
     const f = await fixture({
       output: (request) => {
+        if (request.task_type === "manager_work_draft" && testExperience) {
+          const input = String(request.messages[1]?.content);
+          for (const [marker, lesson] of [
+            ["Mentor seed", mentorLesson],
+            ["Personal seed", "Private rounding workflow"],
+            ["Other team seed", "Foreign currency workflow"]
+          ]) {
+            if (input.includes(marker!))
+              return {
+                files: [
+                  { name: "result.md", content: "Restricted source file 82461" },
+                  {
+                    name: "stars-case.json",
+                    content: JSON.stringify({
+                      situation: "Verify supplier currency",
+                      action: "Audit supplier currency",
+                      outcome: "Totals reconciled",
+                      lesson,
+                      result: "worked"
+                    })
+                  }
+                ]
+              };
+          }
+          if (input.includes(mentorLesson))
+            return { files: [{ name: "result.md", content: learnedResult }] };
+        }
         if (
           request.task_type === "manager_work_review" &&
+          !String(request.messages[1]?.content).includes(" seed") &&
           (++reviews === 1 || scenario === "failed replacement")
         )
           return { verdict: "FAIL", reason: "Result does not satisfy the task" };
@@ -1560,6 +1600,59 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
       ]
     };
     const org = orgStore.createOrganization(owner, owner, "recovery", configuration);
+    if (testExperience) {
+      orgStore.saveOrganizationCanvas(org.team_scope, owner, {
+        expected_organization_version: org.version,
+        expected_version: 0,
+        canvas: {
+          nodes: [],
+          viewport: { zoom: 1, x: 0, y: 0 },
+          edges: [{ id: "peer", from: "b", to: "c", kind: "collaboration", label: "" }]
+        }
+      });
+      const other = orgStore.createOrganization(owner, owner, "unrelated", configuration);
+      for (const [team, marker, experience] of [
+        [org, "Mentor seed", "network"],
+        [org, "Personal seed", "personal"],
+        [other, "Other team seed", "network"]
+      ] as const) {
+        const plan = orgStore.createOrganizationTaskPlan(
+          team.team_scope,
+          owner,
+          owner,
+          {
+            client_request_id: marker.replaceAll(" ", "-"),
+            expected_version: team.version,
+            title: marker,
+            nodes: [
+              {
+                id: "seed",
+                title: marker,
+                goal: marker + " for supplier currency",
+                depends_on: [],
+                assignment_id: "c"
+              }
+            ]
+          },
+          validateOrganizationTaskPlan
+        );
+        const graph = f.dag.stageOrganizationPlan(f.project.id, owner, owner, plan, team);
+        const work = f.dag.dispatchOrganizationNode(
+          f.project.id,
+          owner,
+          owner,
+          graph.id,
+          graph.version,
+          "seed",
+          plan,
+          team,
+          { experience, inbox_sequences: [], recipient_assignment_ids: [] }
+        );
+        await f.coordinator.execute(work.id, owner);
+        expect(f.store.get(work.id, owner)?.status).toBe("completed");
+      }
+      f.calls.length = 0;
+    }
     const plan = orgStore.createOrganizationTaskPlan(
       org.team_scope,
       owner,
@@ -1572,7 +1665,9 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
           {
             id: "brief",
             title: "Brief",
-            goal: "Create a verified report",
+            goal: testExperience
+              ? "Verify supplier currency for a new report"
+              : "Create a verified report",
             depends_on: [],
             assignment_id: "a"
           }
@@ -1627,7 +1722,8 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
         expected_graph_version: f.dag.get(graph.id, owner)!.version,
         previous_work_id: first,
         replacement_assignment_id: "b",
-        reason: "Independent second review"
+        reason: "Independent second review",
+        ...(includeExperience ? { include_team_experience: true } : {})
       });
       expect((await replace(request())).statusCode).toBe(409);
       if (scenario === "reject live task") {
@@ -1674,11 +1770,22 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
         expect(f.store.list(f.project.id, owner)).toHaveLength(1);
         return;
       }
+      expect((await replace({ ...payload, include_team_experience: "personal" })).statusCode).toBe(
+        400
+      );
       const accepted = await replace(payload);
       expect(accepted.statusCode).toBe(200);
       const receipt = accepted.json<{ work_id: string; status: string }>();
       expect(receipt.status).toBe("queued");
       expect((await replace(payload)).json()).toEqual(accepted.json());
+      const withoutConsent = { ...payload, include_team_experience: undefined };
+      expect(
+        (
+          await replace(
+            includeExperience ? withoutConsent : { ...payload, include_team_experience: true }
+          )
+        ).statusCode
+      ).toBe(409);
       expect((await replace({ ...payload, reason: "different" })).statusCode).toBe(409);
       expect(f.store.organizationWorkAllowed(f.store.get(first, owner)!)).toBe(false);
       const queued = f.store.get(receipt.work_id, owner)!;
@@ -1686,6 +1793,13 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
       expect(JSON.stringify(queued.materials)).toContain("Replacement investigator");
       expect(queued.dag_binding?.organization_communication?.inbox_sequences).toEqual([]);
       expect(f.dag.get(graph.id, owner)?.nodes[0]?.attempts[0]).toEqual(snapshot);
+      if (scenario === "experience link removed") {
+        orgStore.saveOrganizationCanvas(org.team_scope, owner, {
+          expected_organization_version: org.version,
+          expected_version: 1,
+          canvas: { nodes: [], viewport: { zoom: 1, x: 0, y: 0 }, edges: [] }
+        });
+      }
       await f.coordinator.execute(receipt.work_id, owner);
       const current = f.dag.get(graph.id, owner)!;
       expect(current.nodes[0]?.attempts).toHaveLength(2);
@@ -1695,11 +1809,23 @@ it.each(["replace", "failed replacement", "roster revoked", "reject live task"] 
       expect(f.store.get(first, owner)?.status).toBe("failed");
       const drafts = f.calls.filter((call) => call.task_type === "manager_work_draft");
       expect(drafts).toHaveLength(2);
+      if (testExperience) {
+        expect(JSON.stringify(drafts[0])).not.toContain(mentorLesson);
+        const input = String(drafts[1]?.messages[1]?.content);
+        expect(input.includes(mentorLesson)).toBe(scenario === "shared experience");
+        expect(input).not.toMatch(
+          /Private rounding workflow|Foreign currency workflow|Restricted source file/
+        );
+        expect(f.store.file(receipt.work_id, owner, "result.md") === learnedResult).toBe(
+          scenario === "shared experience"
+        );
+        expect(f.store.file(receipt.work_id, owner, "stars-case.json")).toBeNull();
+      }
       expect(drafts[0]?.agent_id).not.toBe(drafts[1]?.agent_id);
       expect((await replace({ ...payload, previous_work_id: receipt.work_id })).statusCode).toBe(
         409
       );
-      expect(f.store.list(f.project.id, owner)).toHaveLength(2);
+      expect(f.store.list(f.project.id, owner)).toHaveLength(testExperience ? 5 : 2);
     } finally {
       await app.close();
     }

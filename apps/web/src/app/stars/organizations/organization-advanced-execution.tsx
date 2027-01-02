@@ -66,6 +66,7 @@ export function OrganizationAdvancedExecution({
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [reason, setReason] = useState("");
   const [minutes, setMinutes] = useState(15);
+  const [teamExperience, setTeamExperience] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [quality, setQuality] = useState<QualityResult | null>(null);
   const [qualityText, setQualityText] = useState("");
@@ -172,6 +173,7 @@ export function OrganizationAdvancedExecution({
     setSequence("");
     setCandidate("");
     setCandidates(null);
+    setTeamExperience(false);
     setSourceId("");
     setReason("");
     setQuality(null);
@@ -298,6 +300,7 @@ export function OrganizationAdvancedExecution({
           node_id: nodeId,
           previous_work_id: lastWork,
           replacement_assignment_id: candidate,
+          ...(teamExperience ? { include_team_experience: true } : {}),
           reason: reason.trim()
         };
         break;
@@ -550,6 +553,19 @@ export function OrganizationAdvancedExecution({
                   </option>
                 ))}
               </select>
+            </label>
+            <label>
+              <span>
+                <input
+                  type="checkbox"
+                  checked={teamExperience}
+                  onChange={(e) => {
+                    setTeamExperience(e.target.checked);
+                    setConfirmed(false);
+                  }}
+                />
+                Разрешаю использовать опубликованный опыт связанной команды
+              </span>
             </label>
           </>
         )}

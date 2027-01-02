@@ -2288,7 +2288,8 @@ export class WorkDagCoordinator {
     replacementAssignmentId: string,
     reason: string,
     plan: OrganizationTaskPlan,
-    org: StarsOrganization
+    org: StarsOrganization,
+    includeTeamExperience = false
   ) {
     this.works.assertWritable(owner);
     let graph = this.works.dag.get(graphId, owner);
@@ -2330,6 +2331,8 @@ export class WorkDagCoordinator {
       const replacement = this.works.get(node.attempts[1]!.work_id, owner);
       if (
         !replacement ||
+        (replacement.dag_binding?.organization_communication?.experience === "network") !==
+          includeTeamExperience ||
         JSON.stringify(replacement.dag_binding?.organization_reassignment) !==
           JSON.stringify(reassignment)
       )
@@ -2393,7 +2396,11 @@ export class WorkDagCoordinator {
               }
             }
           : {}),
-        organization_communication: { recipient_assignment_ids: [], inbox_sequences: [] }
+        organization_communication: {
+          recipient_assignment_ids: [],
+          inbox_sequences: [],
+          ...(includeTeamExperience ? { experience: "network" as const } : {})
+        }
       }
     );
     if (!child) throw new WorkDagConflict("PROJECT_NOT_FOUND");

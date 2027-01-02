@@ -255,10 +255,20 @@ for (const width of [1440, 390])
       await loadCandidates.click();
       await page.getByRole("combobox", { name: "Новый исполнитель" }).selectOption("a1");
       await page.getByLabel("Причина замены").fill("Проверьте источники");
-      await page
-        .getByLabel("Подтверждаю выбранное действие и возможный расход модельных запросов")
-        .check();
+      const confirm = page.getByLabel(
+        "Подтверждаю выбранное действие и возможный расход модельных запросов"
+      );
+      const experience = page.getByLabel(
+        "Разрешаю использовать опубликованный опыт связанной команды"
+      );
       const submit = page.getByRole("button", { name: "Выполнить операцию", exact: true });
+      await expect(experience).not.toBeChecked();
+      await confirm.check();
+      if (width === 1440) {
+        await experience.check();
+        await expect(submit).toBeDisabled();
+        await confirm.check();
+      }
       await submit.evaluate((el) => el.scrollIntoView({ block: "end" }));
       await page.screenshot({ path: info.outputPath("replace.png"), animations: "disabled" });
       await submit.click();
@@ -270,7 +280,9 @@ for (const width of [1440, 390])
         node_id: "check",
         previous_work_id: old,
         replacement_assignment_id: "a1",
-        expected_graph_version: 8
+        expected_graph_version: 8,
+        ...(width === 1440 ? { include_team_experience: true } : {})
       });
+      if (width === 390) expect(receipts[2]).not.toHaveProperty("include_team_experience");
     }
   );

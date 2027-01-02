@@ -1003,6 +1003,7 @@ export function registerStarsOrganizationRoutes(
       previous_work_id: string;
       replacement_assignment_id: string;
       reason: string;
+      include_team_experience?: true;
       confirm: true;
       acknowledge_cost: true;
     };
@@ -1026,6 +1027,7 @@ export function registerStarsOrganizationRoutes(
             previous_work_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
             replacement_assignment_id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,80}$" }),
             reason: Type.String({ minLength: 1, maxLength: 2000, pattern: "\\S" }),
+            include_team_experience: Type.Optional(Type.Literal(true)),
             confirm: Type.Literal(true),
             acknowledge_cost: Type.Literal(true)
           },
@@ -1054,7 +1056,8 @@ export function registerStarsOrganizationRoutes(
               body.replacement_assignment_id,
               body.reason,
               plan,
-              org
+              org,
+              body.include_team_experience
             );
             return { graph_id: body.graph_id, work_id: work.id, status: work.status };
           }
