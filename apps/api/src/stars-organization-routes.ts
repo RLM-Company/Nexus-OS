@@ -1262,49 +1262,58 @@ export function registerStarsOrganizationRoutes(
         );
       })
   );
-  app.post<{
-    Params: { teamScope: string; planId: string };
-    Body: { graph_id: string; expected_graph_version: number };
-  }>(
-    base + "/:teamScope/task-plans/:planId/stop-parallel",
-    {
-      validatorCompiler: TypeBoxValidatorCompiler,
-      schema: {
-        params: Type.Object({
-          teamScope: Scope,
-          planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
-        }),
-        body: Type.Object(
-          {
-            graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
-            expected_graph_version: Version
-          },
-          { additionalProperties: false }
-        )
-      }
-    },
-    (request, reply) =>
-      ownerOnly(request, reply, (identity) => {
-        if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
-        const graph = dag.get(request.body.graph_id, identity.owner_id);
-        if (
-          !graph?.organization_stage ||
-          graph.organization_stage.team_scope !== request.params.teamScope ||
-          graph.organization_stage.plan_id !== request.params.planId
-        )
-          return reply.code(404).send({ error: "DAG_NOT_FOUND" });
-        const saved = dag.stopOrganizationParallel(
-          graph.id,
-          identity.owner_id,
-          request.body.expected_graph_version
-        );
-        return {
-          graph_id: saved.id,
-          graph_version: saved.version,
-          parallel: saved.organization_parallel
-        };
-      })
-  );
+  for (const action of ["pause", "stop"] as const) {
+    app.post<{
+      Params: { teamScope: string; planId: string };
+      Body: { graph_id: string; expected_graph_version: number };
+    }>(
+      base + "/:teamScope/task-plans/:planId/" + action + "-parallel",
+      {
+        validatorCompiler: TypeBoxValidatorCompiler,
+        schema: {
+          params: Type.Object({
+            teamScope: Scope,
+            planId: Type.String({ pattern: "^[a-f0-9-]{36}$" })
+          }),
+          body: Type.Object(
+            {
+              graph_id: Type.String({ pattern: "^[a-f0-9-]{36}$" }),
+              expected_graph_version: Version
+            },
+            { additionalProperties: false }
+          )
+        }
+      },
+      (request, reply) =>
+        ownerOnly(request, reply, (identity) => {
+          if (!dag) return reply.code(503).send({ error: "WORK_RUNTIME_UNAVAILABLE" });
+          const graph = dag.get(request.body.graph_id, identity.owner_id);
+          if (
+            !graph?.organization_stage ||
+            graph.organization_stage.team_scope !== request.params.teamScope ||
+            graph.organization_stage.plan_id !== request.params.planId
+          )
+            return reply.code(404).send({ error: "DAG_NOT_FOUND" });
+          const saved =
+            action === "pause"
+              ? dag.pauseOrganizationParallel(
+                  graph.id,
+                  identity.owner_id,
+                  request.body.expected_graph_version
+                )
+              : dag.stopOrganizationParallel(
+                  graph.id,
+                  identity.owner_id,
+                  request.body.expected_graph_version
+                );
+          return {
+            graph_id: saved.id,
+            graph_version: saved.version,
+            parallel: saved.organization_parallel
+          };
+        })
+    );
+  }
   app.post<{
     Params: { teamScope: string; planId: string };
     Body: {

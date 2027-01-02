@@ -45,7 +45,9 @@ export function OrganizationExecution({
   const lock = useRef(false);
   const current = graphs.find((g) => g.id === graphId);
   const batch = current?.organization_parallel;
-  const restart = batch?.status === "paused" && batch.reason === "RESTART_REQUIRES_RESUME";
+  const resumable =
+    batch?.status === "paused" &&
+    (batch.reason === "RESTART_REQUIRES_RESUME" || batch.reason === "OWNER_PAUSED");
   const proposalCards = useProposalInbox(
     current?.project_id,
     "stars",
@@ -126,13 +128,13 @@ export function OrganizationExecution({
       if (!signal.aborted) setReceipt("Граф подготовлен. Модель не запущена.");
     }, true);
   };
-  const act = (kind: "dispatch" | "parallel" | "stop" | "resume") => {
-    if (!current || disabled || stale || (kind !== "stop" && !cost)) return;
+  const act = (kind: "dispatch" | "parallel" | "stop" | "resume" | "pause") => {
+    if (!current || disabled || stale || (kind !== "stop" && kind !== "pause" && !cost)) return;
     if (kind === "dispatch" && nodeIds.length !== 1) return;
     if (kind === "parallel" && (!sharing || !nodeIds.length || nodeIds.length > 16)) return;
     if (
       kind === "resume" &&
-      (!sharing || !restart || !(Date.parse(batch.expires_at) > Date.now()))
+      (!sharing || !resumable || !(Date.parse(batch.expires_at) > Date.now()))
     ) {
       setIssue("Продолжение недоступно. Проверьте срок разрешения и обновите графы.");
       resetConfirmations();
@@ -156,14 +158,13 @@ export function OrganizationExecution({
         signal
       );
       if (!valid(fresh, project) || fresh.version !== captured.version) throw Error("STALE_GRAPH");
-      const suffix =
-        kind === "dispatch"
-          ? "/dispatch"
-          : kind === "parallel"
-            ? "/run-parallel"
-            : kind === "resume"
-              ? "/resume-parallel"
-              : "/stop-parallel";
+      const suffix = {
+        dispatch: "/dispatch",
+        parallel: "/run-parallel",
+        stop: "/stop-parallel",
+        resume: "/resume-parallel",
+        pause: "/pause-parallel"
+      }[kind];
       const body =
         kind === "dispatch"
           ? { ...common, node_id: nodeIds[0] }
@@ -187,13 +188,14 @@ export function OrganizationExecution({
       await loadGraphs(signal, project, captured.id);
       if (!signal.aborted)
         setReceipt(
-          kind === "dispatch"
-            ? "Сервер принял Work: " + (result.work_id ?? "") + " · " + (result.status ?? "")
-            : kind === "parallel"
-              ? "Сервер зарегистрировал параллельный допуск."
-              : kind === "resume"
-                ? "Сервер подтвердил продолжение плана."
-                : "Сервер подтвердил остановку допуска."
+          {
+            dispatch:
+              "Сервер принял Work: " + (result.work_id ?? "") + " · " + (result.status ?? ""),
+            parallel: "Сервер зарегистрировал параллельный допуск.",
+            resume: "Сервер подтвердил продолжение плана.",
+            pause: "Очередь приостановлена. Начатые задачи могут завершиться.",
+            stop: "Сервер подтвердил остановку допуска."
+          }[kind]
         );
     }, true);
   };
@@ -323,7 +325,7 @@ export function OrganizationExecution({
                       }}
                     />
                     {n.title} ·{" "}
-                    {restart &&
+                    {resumable &&
                     batch.node_ids.includes(n.id) &&
                     (!n.attempts.length || n.blocked_reason === "EXECUTOR_QUEUE")
                       ? "Ожидает подтверждения"
@@ -331,7 +333,7 @@ export function OrganizationExecution({
                   </span>
                   {n.blocked_reason &&
                     !(
-                      restart &&
+                      resumable &&
                       ["ORGANIZATION_PARALLEL_PAUSED", "EXECUTOR_QUEUE"].includes(n.blocked_reason)
                     ) && <small>{n.blocked_reason}</small>}
                   {n.attempts.at(-1) && <small>Work: {n.attempts.at(-1)!.work_id}</small>}
@@ -370,9 +372,16 @@ export function OrganizationExecution({
                     ))}
               </div>
             ))}
-            {restart ? (
+            {resumable ? (
               <div role="status">
-                <strong>План приостановлен после перезапуска</strong>
+                <strong>
+                  {batch.reason === "OWNER_PAUSED"
+                    ? "Запуск следующих задач приостановлен"
+                    : "План приостановлен после перезапуска"}
+                </strong>
+                {batch.reason === "OWNER_PAUSED" && (
+                  <p>Дождитесь завершения начатых задач и обновите графы перед продолжением.</p>
+                )}
                 <p>
                   План продолжится с незавершённых задач. Готовые результаты сохранятся. Если исход
                   начатой работы неизвестен, сервер отклонит продолжение.
@@ -400,7 +409,7 @@ export function OrganizationExecution({
                 </p>
               )
             )}
-            {(!batch || restart) && (
+            {(!batch || resumable) && (
               <>
                 <label>
                   <span>
@@ -474,7 +483,12 @@ export function OrganizationExecution({
               </>
             )}
             <div className={styles.bar}>
-              {restart && (
+              {batch?.status === "running" && (
+                <button type="button" disabled={disabled || stale} onClick={() => act("pause")}>
+                  Приостановить очередь
+                </button>
+              )}
+              {resumable && (
                 <button
                   type="button"
                   disabled={disabled || stale || !cost || !sharing || current.mode !== "active"}

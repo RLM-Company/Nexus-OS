@@ -1964,7 +1964,7 @@ export class WorkDagCoordinator {
     if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
     if (
       grant.status !== "paused" ||
-      grant.reason !== "RESTART_REQUIRES_RESUME" ||
+      !["RESTART_REQUIRES_RESUME", "OWNER_PAUSED"].includes(grant.reason ?? "") ||
       !(Date.parse(grant.expires_at) > Date.now()) ||
       graph.mode !== "active" ||
       graph.archived_at ||
@@ -2008,7 +2008,28 @@ export class WorkDagCoordinator {
     delete grant.reason;
     return this.works.dag.save(
       graph,
-      "Владелец подтвердил продолжение после перезапуска",
+      "Владелец подтвердил продолжение параллельного исполнения",
+      false,
+      false,
+      false,
+      false,
+      true
+    );
+  }
+
+  pauseOrganizationParallel(graphId: string, owner: string, version: number): WorkDag {
+    this.works.assertWritable(owner);
+    const graph = this.works.dag.get(graphId, owner);
+    if (!graph?.organization_stage || !graph.organization_parallel)
+      throw new WorkDagConflict("DAG_NOT_FOUND");
+    if (graph.version !== version) throw new WorkDagConflict("STALE_DAG");
+    if (graph.organization_parallel.status !== "running")
+      throw new WorkDagConflict("ORGANIZATION_PARALLEL_INVALID");
+    graph.organization_parallel.status = "paused";
+    graph.organization_parallel.reason = "OWNER_PAUSED";
+    return this.works.dag.save(
+      graph,
+      "Владелец приостановил запуск следующих задач",
       false,
       false,
       false,

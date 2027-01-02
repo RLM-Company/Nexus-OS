@@ -1718,6 +1718,7 @@ const parallelScenarios = [
   "interrupted attempt",
   "simultaneous",
   "two organizations",
+  "pause during execution",
   "suspended agent"
 ] as const;
 it.each(parallelScenarios)(
@@ -1726,6 +1727,10 @@ it.each(parallelScenarios)(
     const directory = mkdtempSync(join(tmpdir(), "stars-parallel-"));
     cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
     const path = join(directory, "parallel.db");
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     let entered = 0;
     let unlock!: () => void;
     const together = new Promise<void>((resolve) => {
@@ -1735,6 +1740,10 @@ it.each(parallelScenarios)(
       path,
       maxConcurrentWork: 2,
       onCall: async (request) => {
+        if (scenario === "pause during execution" && request.task_type === "manager_work_plan") {
+          started();
+          await together;
+        }
         if (
           ["simultaneous", "two organizations"].includes(scenario) &&
           request.task_type === "manager_work_plan" &&
@@ -1928,6 +1937,37 @@ it.each(parallelScenarios)(
       expect(wave.nodes.find((n) => n.id === "join")?.attempts).toHaveLength(0);
       expect(f.store.list(f.project.id, owner)).toHaveLength(2);
       expect(f.calls).toHaveLength(0);
+      if (scenario === "pause during execution") {
+        const execution = f.coordinator.execute(left, owner);
+        await running;
+        try {
+          const version = f.dag.get(graph.id, owner)!.version;
+          const response = await app.inject({
+            method: "POST",
+            url: base + "/pause-parallel",
+            payload: { graph_id: graph.id, expected_graph_version: version }
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          expect(f.store.pending()).toEqual([]);
+          await f.coordinator.execute(right, owner);
+          expect(f.store.get(right, owner)?.status).toBe("queued");
+          expect(f.calls).toHaveLength(1);
+        } finally {
+          unlock();
+          await execution;
+        }
+        f.dag.advance();
+        expect(f.store.get(left, owner)?.status).toBe("completed");
+        expect(f.calls).toHaveLength(3);
+        const paused = f.dag.get(graph.id, owner)!;
+        expect(paused.organization_parallel?.reason).toBe("OWNER_PAUSED");
+        f.dag.resumeOrganizationParallel(f.project.id, owner, graph.id, paused.version, plan, org);
+        expect(f.store.pending().map((w) => w.id)).toEqual([right]);
+        await f.coordinator.execute(right, owner);
+        f.dag.advance();
+        expect(f.store.list(f.project.id, owner)).toHaveLength(3);
+        return;
+      }
       if (scenario === "simultaneous") {
         await Promise.all([
           f.coordinator.execute(left, owner),

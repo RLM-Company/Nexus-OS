@@ -191,6 +191,18 @@ for (const width of [1440, 390])
           acknowledge_dependency_sharing: true
         }
       ]);
+      await page.route("**" + url + "/" + planId + "/pause-parallel", (route) => {
+        receipts.push(route.request().postDataJSON());
+        graph.version++;
+        graph.organization_parallel.status = "paused";
+        graph.organization_parallel.reason = "OWNER_PAUSED";
+        return route.fulfill({ json: { graph_id: graph.id } });
+      });
       await expect(resume).toHaveCount(0);
+      await page.getByRole("button", { name: "Приостановить очередь" }).click();
+      await expect(page.getByText("Запуск следующих задач приостановлен")).toBeVisible();
+      await expect(resume).toBeDisabled();
+      expect(receipts[1]).toEqual({ graph_id: graph.id, expected_graph_version: 6 });
+      expect(receipts).toHaveLength(2);
     }
   );
