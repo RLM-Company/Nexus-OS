@@ -206,9 +206,14 @@ for (const width of [1440, 390])
       expect(receipts).toHaveLength(2);
       const old = crypto.randomUUID();
       graph.nodes[0]!.attempts.push({ work_id: old });
-      graph.nodes[0]!.status = "failed";
-      graph.nodes[0]!.blocked_reason = "CRITIC_REJECTED";
-      graph.organization_parallel.reason = "PARALLEL_TASK_FAILED";
+      if (width === 1440) {
+        graph.nodes[0]!.status = "failed";
+        graph.nodes[0]!.blocked_reason = "CRITIC_REJECTED";
+        graph.organization_parallel.reason = "PARALLEL_TASK_FAILED";
+      } else {
+        graph.nodes[0]!.status = "running";
+        graph.nodes[0]!.blocked_reason = "EXECUTOR_QUEUE";
+      }
       graph.version++;
       let attempts = 0;
       await page.route("**" + url + "/" + planId + "/reassignment-candidates?*", (route) =>
@@ -231,8 +236,11 @@ for (const width of [1440, 390])
         return route.fulfill({ json: { graph_id: graph.id, work_id: id, status: "queued" } });
       });
       await page.getByRole("button", { name: "Обновить графы", exact: true }).click();
-      await expect(page.getByText("Задача не прошла проверку", { exact: true })).toBeVisible();
-      await expect(resume).toHaveCount(0);
+      if (width === 1440) {
+        await expect(page.getByText("Задача не прошла проверку", { exact: true })).toBeVisible();
+        await expect(resume).toHaveCount(0);
+      } else
+        await expect(page.getByText(/Проверить расчёты · Ожидает подтверждения/)).toBeVisible();
       await page.getByText("Расширенное управление задачами и качеством", { exact: true }).click();
       await page.getByRole("combobox", { name: "Операция", exact: true }).selectOption("reassign");
       await page.getByRole("combobox", { name: "Узел графа" }).selectOption("check");
@@ -249,7 +257,8 @@ for (const width of [1440, 390])
       await submit.evaluate((el) => el.scrollIntoView({ block: "end" }));
       await page.screenshot({ path: info.outputPath("replace.png"), animations: "disabled" });
       await submit.click();
-      await expect(page.getByText("Замена назначена", { exact: true })).toBeVisible();
+      if (width === 1440)
+        await expect(page.getByText("Замена назначена", { exact: true })).toBeVisible();
       await expect(resume).toBeDisabled();
       expect(receipts).toHaveLength(3);
       expect(receipts[2]).toMatchObject({

@@ -1721,6 +1721,7 @@ const parallelScenarios = [
   "pause during execution",
   "suspended agent",
   "parallel replacement",
+  "queued handoff",
   "restart with replacement",
   "replacement rejected"
 ] as const;
@@ -1741,9 +1742,11 @@ it.each(parallelScenarios)(
     });
     const repair = [
       "parallel replacement",
+      "queued handoff",
       "restart with replacement",
       "replacement rejected"
     ].includes(scenario);
+    const queuedHandoff = scenario === "queued handoff";
     let reviews = 0;
     const f = await fixture({
       path,
@@ -1751,6 +1754,7 @@ it.each(parallelScenarios)(
       output: (request) => {
         if (
           repair &&
+          !queuedHandoff &&
           request.task_type === "manager_work_review" &&
           (++reviews === 2 || (reviews === 3 && scenario === "replacement rejected"))
         )
@@ -1986,12 +1990,15 @@ it.each(parallelScenarios)(
       expect(f.calls).toHaveLength(0);
       if (repair) {
         await f.coordinator.execute(left, owner);
-        await f.coordinator.execute(right, owner);
+        if (queuedHandoff) {
+          const fresh = f.dag.get(graph.id, owner)!;
+          f.dag.pauseOrganizationParallel(graph.id, owner, fresh.version);
+        } else await f.coordinator.execute(right, owner);
         f.dag.advance();
         const paused = f.dag.get(graph.id, owner)!;
         expect(paused.organization_parallel).toMatchObject({
           status: "paused",
-          reason: "PARALLEL_TASK_FAILED"
+          reason: queuedHandoff ? "OWNER_PAUSED" : "PARALLEL_TASK_FAILED"
         });
         const common = {
           project_id: f.project.id,
@@ -2024,7 +2031,7 @@ it.each(parallelScenarios)(
               acknowledge_dependency_sharing: true
             }
           });
-        expect((await resume()).statusCode).toBe(409);
+        if (!queuedHandoff) expect((await resume()).statusCode).toBe(409);
         const candidates = () =>
           app.inject({
             method: "GET",
@@ -2051,7 +2058,16 @@ it.each(parallelScenarios)(
         expect((await candidates()).json<{ candidates: unknown[] }>().candidates).toEqual([]);
         expect((await replace("a")).statusCode).toBe(409);
         await f.coordinator.execute(replacement, owner);
-        expect(f.calls).toHaveLength(6);
+        expect(f.calls).toHaveLength(queuedHandoff ? 3 : 6);
+        if (queuedHandoff) {
+          expect(f.store.get(right, owner)).toMatchObject({
+            status: "failed",
+            error_code: "REPLACED_BEFORE_START",
+            model_requests: 0
+          });
+          await f.coordinator.execute(right, owner);
+          expect(f.calls).toHaveLength(3);
+        }
         expect(f.store.pending()).toEqual([]);
         if (scenario === "restart with replacement") {
           const original = f.store.runtime
@@ -2121,7 +2137,7 @@ it.each(parallelScenarios)(
         await f.coordinator.execute(joined.attempts[0]!.work_id, owner);
         f.dag.advance();
         expect(f.dag.get(graph.id, owner)?.organization_parallel?.status).toBe("completed");
-        expect(f.calls).toHaveLength(12);
+        expect(f.calls).toHaveLength(queuedHandoff ? 9 : 12);
         return;
       }
       if (scenario === "pause during execution") {
@@ -6880,7 +6896,14 @@ describe("executable durable Work DAG", () => {
 
   it("refuses to resume a Stars mission after recovery finds an unknown dispatch", async () => {
     const f = await fixture();
-    let graph = arm(f, f.create());
+    let graph = arm(
+      f,
+      f.dag.create(f.project.id, owner, owner, {
+        client_request_id: "stars:" + "1".repeat(64),
+        title: "Recovery",
+        nodes
+      })
+    );
     f.dag.advance();
     graph = f.dag.get(graph.id, owner)!;
     const queued = f.store.get(graph.nodes[0]!.attempts[0]!.work_id, owner)!;
@@ -6891,6 +6914,18 @@ describe("executable durable Work DAG", () => {
     expect(graph.nodes[0]!.blocked_reason).toBe("RECOVERY_REQUIRED");
     expect(() =>
       f.dag.controlMissionMode(graph.id, owner, graph.project_id, graph.version, "resume")
+    ).toThrow("RECOVERY_REQUIRED");
+    expect(() =>
+      f.dag.control(graph.id, owner, { version: graph.version, action: "stop_plan" })
+    ).not.toThrow();
+    graph = f.dag.get(graph.id, owner)!;
+    expect(() =>
+      f.dag.control(graph.id, owner, {
+        version: graph.version,
+        action: "retry",
+        node_id: graph.nodes[0]!.id,
+        acknowledge_cost: true
+      })
     ).toThrow("RECOVERY_REQUIRED");
     f.dag.advance();
     expect(f.calls).toHaveLength(0);

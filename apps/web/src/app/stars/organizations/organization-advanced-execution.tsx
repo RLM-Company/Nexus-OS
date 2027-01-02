@@ -140,8 +140,7 @@ export function OrganizationAdvancedExecution({
                         ["armed", "paused"].includes(coordination.status)
                       )
                     : op === "reassign"
-                      ? node?.status === "failed" &&
-                        Boolean(
+                      ? Boolean(
                           lastWork &&
                           candidate &&
                           candidates?.some((c) => c.assignment_id === candidate) &&
