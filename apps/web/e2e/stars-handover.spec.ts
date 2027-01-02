@@ -244,6 +244,11 @@ for (const width of [1440, 390])
       await page.getByText("Расширенное управление задачами и качеством", { exact: true }).click();
       await page.getByRole("combobox", { name: "Операция", exact: true }).selectOption("reassign");
       await page.getByRole("combobox", { name: "Узел графа" }).selectOption("check");
+      if (width === 390) {
+        await expect(
+          page.locator("p").filter({ hasText: "Проверить расчёты · Ожидает подтверждения" })
+        ).toBeVisible();
+      }
       const loadCandidates = page.getByRole("button", { name: "Получить допустимых исполнителей" });
       await loadCandidates.click();
       await expect(page.getByText(/сейчас нет доступных исполнителей на замену/)).toBeVisible();

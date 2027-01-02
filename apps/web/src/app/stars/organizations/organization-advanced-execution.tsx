@@ -502,7 +502,12 @@ export function OrganizationAdvancedExecution({
           <>
             {node && (
               <p className={styles.muted}>
-                {node.title} · {statuses[node.status]}
+                {node.title} ·{" "}
+                {graph.organization_parallel?.status === "paused" &&
+                graph.organization_parallel.node_ids.includes(node.id) &&
+                node.blocked_reason === "EXECUTOR_QUEUE"
+                  ? "Ожидает подтверждения"
+                  : statuses[node.status]}
               </p>
             )}
             {candidates?.length === 0 && (
