@@ -3,6 +3,7 @@
   "compilerOptions": { "incremental": false, "noEmit": true },
   "include": [
     "e2e/stars-handover.spec.ts",
+    "e2e/stars-membership.spec.ts",
     "e2e/composer-controls.spec.ts",
     "e2e/mirage.spec.ts",
     "e2e/image-gallery.spec.ts",

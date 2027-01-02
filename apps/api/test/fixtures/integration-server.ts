@@ -1,3 +1,4 @@
+import { IdentityStore, openDatabase, runMigrations } from "@cosmora/db";
 import { createHash } from "node:crypto";
 import { MediaFileStore } from "../../src/media/media-store.js";
 import { pcmWav } from "./media.js";
@@ -46,6 +47,18 @@ process.env.KOSMORA_DOCUMENTS_V2_ENABLED = "true";
 process.env.KOSMORA_DOCUMENTS_V2_GENERATION_ENABLED = "true";
 // A separate synthetic owner may import a completed recording through the real HTTP route.
 const fixtureOwner = "e2e-chat-owner-b";
+const testDatabase = process.env.DATABASE_URL;
+if (testDatabase && /^file:\.\/data\/e2e-b0\.1-\d+-\d+\.db$/u.test(testDatabase)) {
+  // Organization invitations require a registered account in addition to the
+  // separate request identity provided by the browser test server.
+  const database = openDatabase(testDatabase);
+  try {
+    await runMigrations(database);
+    new IdentityStore(database.sqlite).registerActor(fixtureOwner, fixtureOwner, "owner");
+  } finally {
+    database.close();
+  }
+}
 const recordings = new MediaFileStore(media);
 const recording = recordings.create(fixtureOwner, "transcription", {
   parameters: { audio_sha256: createHash("sha256").update(pcmWav()).digest("hex") }
